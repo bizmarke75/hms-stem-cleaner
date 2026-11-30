@@ -1105,6 +1105,16 @@ def _attach_individual_stem_picker_to_bridge():
 _attach_individual_stem_picker_to_bridge()
 # === HMS_INDIVIDUAL_STEM_PICKER_BRIDGE_END ===
 
+
+# === HMS_WAV_TELEMETRY_HOOK_START ===
+try:
+    import hms_wav_telemetry as _hms_wav_telemetry
+    _hms_wav_telemetry.attach_telemetry_to_launcher(globals())
+except Exception:
+    print("[ERROR] Failed attaching hms_wav_telemetry to launcher:")
+    print(traceback.format_exc())
+# === HMS_WAV_TELEMETRY_HOOK_END ===
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="HMS Unified Studio Suite v1.4 Desktop Launcher")
     parser.add_argument("--test-bridge", action="store_true", help="Verify HMSWebDawBridge in isolation")

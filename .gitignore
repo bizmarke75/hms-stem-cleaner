@@ -27,3 +27,5 @@ installer_out/
 *.exe
 *.zip
 *.rar
+
+_hms_web_daw_telemetry_runtime.html
