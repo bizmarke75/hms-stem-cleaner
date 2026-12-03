@@ -1,7 +1,7 @@
 {
   "project": "HMS Stem Cleaner & HMS Unified Studio Suite",
   "owner": "Charles Pinkerton Sr. / 337 West Productions",
-  "version": "v1.4.1",
+  "version": "v1.5.0",
   "entries": [
     {
       "id": "FIX-141-01",
@@ -172,12 +172,12 @@
         "test_v15_track1_render.py"
       ],
       "description": "Built v1.5.0 Track 1 DSP core (Voice-Activated Ducking, Sub-145 Hz Bass Mono, 4x True Peak Limiter) and preview renderer",
-      "status": "VERIFIED",
-      "updated_at": "2026-12-02 20:35",
+      "status": "PUSHED",
+      "updated_at": "2026-12-03 02:44",
       "live_sync": {
         "source": "OK",
-        "exe": "Stale",
-        "git": "Uncommitted"
+        "exe": "Not built",
+        "git": "Branch 2481637"
       }
     },
     {
@@ -185,15 +185,33 @@
       "category": "UPGRADE",
       "modules": [
         "hms_stem_cleaner_app.py",
-        "patch_v15_track1_into_app.py"
+        "hms_web_daw_launcher.py"
       ],
-      "description": "Wired v1.5.0 Track 1 DSP (Voice-Activated Ducking, Sub-145 Hz Bass Mono, 4x True Peak Limiter) into hms_stem_cleaner_app.py",
-      "status": "VERIFIED",
-      "updated_at": "2026-12-02 20:53",
+      "description": "Integrated Track 1 DSP and glue_only override forwarding into the render path",
+      "status": "PUSHED",
+      "updated_at": "2026-12-03 02:44",
       "live_sync": {
         "source": "OK",
-        "exe": "Stale",
-        "git": "Uncommitted"
+        "exe": "Not built",
+        "git": "Branch 2481637"
+      }
+    },
+    {
+      "id": "UPG-150-03",
+      "category": "UPGRADE",
+      "modules": [
+        "hms_stem_cleaner_app.py",
+        "hms_web_daw_launcher.py",
+        "337_west_hms_unified_studio_web_daw_v1.4.html",
+        "hms_mix_json_manager.py"
+      ],
+      "description": "Completed Track 2 vocal rider/de-esser controls, presets, A/B file audition, and Sub-Bass UI integration; automated tests passed",
+      "status": "PUSHED",
+      "updated_at": "2026-12-03 02:44",
+      "live_sync": {
+        "source": "OK",
+        "exe": "Not built",
+        "git": "Branch 2481637"
       }
     }
   ]

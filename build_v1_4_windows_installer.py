@@ -1,6 +1,6 @@
 # Save as: C:\github\projects\hms-stem-cleaner\build_v1_4_windows_installer.py
 # Isolated .iss Verification : python.exe -u C:\github\projects\hms-stem-cleaner\build_v1_4_windows_installer.py --iss-only
-# Full v1.4.1 Compilation    : python.exe -u C:\github\projects\hms-stem-cleaner\build_v1_4_windows_installer.py
+# Full v1.5.0 Compilation    : python.exe -u C:\github\projects\hms-stem-cleaner\build_v1_4_windows_installer.py
 
 import os
 import shutil
@@ -10,7 +10,7 @@ import traceback
 from pathlib import Path
 
 HMS_REPO_DIR = r"C:\github\projects\hms-stem-cleaner"
-APP_VERSION = "1.4.1"
+APP_VERSION = "1.5.0"
 APP_NAME = "HMS Unified Studio Suite"
 APP_EXE_BASENAME = "HMS_Studio_Suite"
 V14_HTML_NAME = "337_west_hms_unified_studio_web_daw_v1.4.html"
@@ -68,7 +68,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [InstallDelete]
-; Clear stale PyInstaller _internal runtime files before copying the new v1.4.1 bundle
+; Clear stale PyInstaller _internal runtime files before copying the new v1.5.0 bundle
 Type: filesandordirs; Name: "{app}\_internal"
 
 [Files]
@@ -92,7 +92,7 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 def validate_bundle_and_find_iscc(repo_dir=HMS_REPO_DIR, app_exe_basename=APP_EXE_BASENAME):
     """
     Validates that the compiled PyInstaller --onedir bundle exists, confirms the
-    bundled v1.4 HTML contains the UI layout order fix, and locates ISCC.exe.
+    bundled Web-DAW HTML contains the UI layout order fix, and locates ISCC.exe.
     """
     norm_repo = os.path.normpath(repo_dir)
     bundle_dir = os.path.join(norm_repo, "dist", app_exe_basename)
@@ -224,7 +224,7 @@ def generate_inno_setup_script(bundle_info, repo_dir=HMS_REPO_DIR, version=APP_V
 
 
 # ==============================================================================
-# FUNCTION 3: COMPILE HMS_STUDIO_SUITE_V1.4.1_SETUP.EXE VIA ISCC.EXE
+# FUNCTION 3: COMPILE HMS_STUDIO_SUITE_V1.5.0_SETUP.EXE VIA ISCC.EXE
 # ==============================================================================
 def compile_windows_installer(iss_path, iscc_path, version=APP_VERSION):
     """

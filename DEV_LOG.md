@@ -196,3 +196,12 @@ This utility automates the sorting, de-echoing, VST3 DSP cleanup, bus gluing, an
 - **Native Topmost JSON File Pickers:** Added `browse_json_file()` to `HMSWebDawBridge` and intercepted `.json` `<input type="file">` elements in `337_west_hms_unified_studio_web_daw_v1.4.html` so desktop Load JSON / Load Recipe JSON never dim or lock the WebView2 surface.
 - **Full v1.4 Bridge & AI Recipe Generator:** Attached `get_keys_status`, `save_keys`, `generate_recipe`, `execute_stem_cleanup`, `start_mvsep_single_pass`, `run_single_pass`, and `run_all_passes` before `if __name__ == "__main__":`. Verified end-to-end 4-pass recipe generation and master rendering on `C.R.E.A.M. (Blues).wav`.
 - **API Bridge & Docs Hygiene:** Fixed `log_callback` typo in `hms_ai_api_bridge.py`, added `CHANGELOG.md`, archived stray `.rar`/test files, and bumped installer builder to `v1.4.1`.
+
+---
+
+## 11. v1.5.0 Track 1 + Track 2 DSP and Web-DAW Integration (2026-12-03)
+- **Track 1:** Integrated voice-activated music ducking, Sub-Bass Mono/Weight, and the 4x oversampled true-peak limiter into master rendering, including `glue_only` override forwarding.
+- **Track 2:** Added an adaptive vocal rider and 5.5–8.5 kHz de-esser to the vocal bus. The Web-DAW exposes rider range (0–9 dB, default ±4 dB) and maximum de-esser reduction (0–12 dB, default 4 dB); both effects run automatically during backend cleanup/render and can be disabled at zero.
+- **Web-DAW controls:** Added resettable/persisted Sub-Bass sliders and independent A/B audio-file slots. The A/B selector switches files at the current playback position when possible; BYPASS/DSP is a separate preview mode.
+- **Verification:** Track 1 DSP, Track 1 Tier 2/Tier 3 render, Track 2 DSP, JSON preset round-trip, Python syntax, inline JavaScript syntax, Sub-Bass reset/import/payload, A/B switching, and `git diff --check` passed.
+- **Release caveats:** Track 2 tests use synthetic fixtures; real-vocal listening remains pending. The local browser A/B player does not execute backend Track 2 DSP. Installer metadata is set to 1.5.0, but the Windows installer has not been built.

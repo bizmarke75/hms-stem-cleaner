@@ -41,6 +41,7 @@ HMS_REPO_DIR = _HMS_PATHS.get("bundle_dir") or (
 if os.path.isdir(HMS_REPO_DIR) and HMS_REPO_DIR not in sys.path:
     sys.path.insert(0, HMS_REPO_DIR)
 
+APP_VERSION = "1.5.0"
 V14_HTML_NAME = "337_west_hms_unified_studio_web_daw_v1.4.html"
 LEGACY_HTML_NAME = "hms_web_daw.html"
 
@@ -49,7 +50,7 @@ LEGACY_HTML_NAME = "hms_web_daw.html"
 # COMPONENT 1: FROZEN-SAFE HTML UI ASSET RESOLVER
 # ==============================================================================
 def resolve_v1_4_ui_html(override_path=None):
-    """Locates the v1.4 Web-DAW HTML across _MEIPASS, install_dir, repo, and Downloads."""
+    """Locates the active Web-DAW HTML across _MEIPASS, install_dir, repo, and Downloads."""
     if override_path and os.path.isfile(override_path):
         return os.path.normpath(override_path)
 
@@ -84,7 +85,7 @@ def resolve_v1_4_ui_html(override_path=None):
 # ==============================================================================
 class HMSWebDawBridge:
     """
-    Self-contained v1.4 bridge connecting the Web-DAW UI to HMS Stem Cleaner,
+    Self-contained v1.5.0 bridge connecting the Web-DAW UI to HMS Stem Cleaner,
     JSON Mix Presets, Gemini Tuner, and Free-Tier Safe MVSep Multi-Pass Queue.
     """
 
@@ -103,7 +104,7 @@ class HMSWebDawBridge:
 
     def _load_backend_modules(self):
         print("=" * 75)
-        print(f"[RUN] Initializing Self-Contained v1.4 HMSWebDawBridge in: {self.repo_dir}")
+        print(f"[RUN] Initializing Self-Contained v{APP_VERSION} HMSWebDawBridge in: {self.repo_dir}")
         print("=" * 75)
 
         for attr, mod_name, required in (
@@ -373,7 +374,7 @@ def launch_hms_web_daw_desktop(html_path=None, width=1520, height=920):
     try:
         import webview
         window = webview.create_window(
-            title="337 West Productions — HMS Unified Studio Suite v1.4 (Web-DAW)",
+            title=f"337 West Productions — HMS Unified Studio Suite v{APP_VERSION} (Web-DAW)",
             url=resolved_html,
             js_api=bridge,
             width=width,
@@ -562,7 +563,7 @@ def _hms_attach_v1_4_bridge_methods():
     _cands.sort(key=lambda x: x[0], reverse=True)
     _cls = _cands[0][2]
     globals().setdefault("HMSWebDawBridge", _cls)
-    print(f"[INFO] Attaching v1.4 API methods to bridge class: {_cls.__name__}")
+    print(f"[INFO] Attaching v{APP_VERSION} API methods to bridge class: {_cls.__name__}")
 
     def _mask_key(val):
         s = str(val or "").strip()
@@ -757,7 +758,7 @@ def _hms_attach_v1_4_bridge_methods():
             return {"status": "error", "error": err}
 
     def execute_stem_cleanup(self, payload=None):
-        """Maps v1.4 HTML console actions to run_clean()."""
+        """Maps Web-DAW console actions to run_clean()."""
         if isinstance(payload, str):
             payload = _json.loads(payload)
         payload = dict(payload or {})
@@ -1125,7 +1126,7 @@ except Exception:
 # === HMS_WAV_TELEMETRY_HOOK_END ===
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="HMS Unified Studio Suite v1.4 Desktop Launcher")
+    parser = argparse.ArgumentParser(description=f"HMS Unified Studio Suite v{APP_VERSION} Desktop Launcher")
     parser.add_argument("--test-bridge", action="store_true", help="Verify HMSWebDawBridge in isolation")
     parser.add_argument("--test-server", action="store_true", help="Verify Local REST API (:8765)")
     parser.add_argument("--html", type=str, default=None, help="Optional explicit HTML path")
@@ -1137,7 +1138,7 @@ if __name__ == "__main__":
         assert st.get("status") == "ok" and st.get("engine_loaded") is True
         blocked = b.start_mvsep_separation({"sep_type": 26, "output_format": 1, "free_tier_safe": True})
         assert blocked.get("status") == "error" and "Free-Tier Safe Mode" in blocked.get("message", "")
-        print("[SUCCESS] v1.4 SELF-CONTAINED BRIDGE & FREE-TIER GUARDRAILS PASSED 100%!")
+        print(f"[SUCCESS] v{APP_VERSION} SELF-CONTAINED BRIDGE & FREE-TIER GUARDRAILS PASSED 100%!")
     elif args.test_server:
         ok, srv = ensure_local_rest_server_running(port=8765)
         assert ok is True

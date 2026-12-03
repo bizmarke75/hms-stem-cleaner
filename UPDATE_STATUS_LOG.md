@@ -1,8 +1,8 @@
 # HMS Unified Studio Suite — Repair, Upgrade & Update Status Log
 **Owner:** Charles Pinkerton Sr. / 337 West Productions
-**Active Release Target:** `v1.4.1`
-**Last Audited:** 2026-12-02 20:53
-**Lifecycle Summary:** `OPEN`: 0 | `PATCHED`: 0 | `VERIFIED`: 2 | `BUILT`: 0 | `PUSHED`: 10
+**Active Release Target:** `v1.5.0`
+**Last Audited:** 2026-12-03 03:12
+**Lifecycle Summary:** `OPEN`: 0 | `PATCHED`: 0 | `VERIFIED`: 0 | `BUILT`: 0 | `PUSHED`: 13
 
 ---
 
@@ -11,7 +11,7 @@
 - **`PATCHED`**: Code or UI updated in local repository (`C:\github\projects\hms-stem-cleaner`).
 - **`VERIFIED`**: Passed syntax (`ast.parse`), `--test-bridge`, or runtime audit.
 - **`BUILT`**: Compiled into `dist\HMS_Studio_Suite\` and `installer_out\HMS_Studio_Suite_*_Setup.exe`.
-- **`PUSHED`**: Committed, tagged, and pushed to `origin/main` (`bizmarke75/hms-stem-cleaner`).
+- **`PUSHED`**: Committed and pushed to the tracked origin branch. A release tag, installer build, and public release are separate steps.
 
 ---
 
@@ -29,8 +29,9 @@
 | `2026-12-02 19:07` | `UPG-141-08` | **UPGRADE** | `hms_telemetry_bridge.py`, `telemetry_ui.py`, `337_west_hms_unified_studio_web_daw_v1.4.html` | Added 12s sliding-RMS Hotzone detector, 80-bar energy envelope, and renderTelemetryResult() UI panel | `PUSHED` | `OK` | `v1.4.1` | `Synced` |
 | `2026-12-02 19:07` | `FIX-141-09` | **REPAIR** | `hms_telemetry_bridge.py`, `telemetry_ui.py`, `337_west_hms_unified_studio_web_daw_v1.4.html` | Added 120-bin RMS Energy Curve, 16-band log Spectral Heatmap, and Hotzone window canvas rendering | `PUSHED` | `OK` | `v1.4.1` | `Synced` |
 | `2026-12-02 19:07` | `FIX-141-10` | **REPAIR** | `337_west_hms_unified_studio_web_daw_v1.4.html`, `hms_wav_telemetry.py` | Excluded Telemetry canvases from L4957 A/B mirror loop, purged stacked patch blocks, and wired 120-bin RMS + 16-band Heatmap + Hotzone DSP | `PUSHED` | `OK` | `v1.4.1` | `Synced` |
-| `2026-12-02 20:35` | `UPG-150-01` | **UPGRADE** | `hms_dsp_v15_core.py`, `test_v15_track1_render.py` | Built v1.5.0 Track 1 DSP core (Voice-Activated Ducking, Sub-145 Hz Bass Mono, 4x True Peak Limiter) and preview renderer | `VERIFIED` | `OK` | `Stale` | `Uncommitted` |
-| `2026-12-02 20:53` | `UPG-150-02` | **UPGRADE** | `hms_stem_cleaner_app.py`, `patch_v15_track1_into_app.py` | Wired v1.5.0 Track 1 DSP (Voice-Activated Ducking, Sub-145 Hz Bass Mono, 4x True Peak Limiter) into hms_stem_cleaner_app.py | `VERIFIED` | `OK` | `Stale` | `Uncommitted` |
+| `2026-12-03 02:44` | `UPG-150-01` | **UPGRADE** | `hms_dsp_v15_core.py`, `test_v15_track1_render.py` | Built and verified v1.5.0 Track 1 DSP core and Tier 2/Tier 3 preview renderer | `PUSHED` | `OK` | `Not built` | `Branch 2481637` |
+| `2026-12-03 02:44` | `UPG-150-02` | **UPGRADE** | `hms_stem_cleaner_app.py`, `hms_web_daw_launcher.py` | Integrated Track 1 DSP and `glue_only` override forwarding into the render path | `PUSHED` | `OK` | `Not built` | `Branch 2481637` |
+| `2026-12-03 02:44` | `UPG-150-03` | **UPGRADE** | `hms_stem_cleaner_app.py`, `hms_web_daw_launcher.py`, `337_west_hms_unified_studio_web_daw_v1.4.html`, `hms_mix_json_manager.py` | Completed Track 2 vocal rider/de-esser controls, presets, A/B file audition, and Sub-Bass UI integration; automated tests passed | `PUSHED` | `OK` | `Not built` | `Branch 2481637` |
 
 ---
 

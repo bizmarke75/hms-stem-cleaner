@@ -1,5 +1,5 @@
 @echo off
-title 337 West Productions - HMS Unified Studio Suite (v1.4 Web-DAW)
+title 337 West Productions - HMS Unified Studio Suite (v1.5.0 Web-DAW)
 cd /d "C:\github\projects\hms-stem-cleaner"
 
 :: Route WebView2 cache to writable %LOCALAPPDATA% and prevent GPU dark-lock
