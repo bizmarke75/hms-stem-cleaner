@@ -16,7 +16,7 @@
 ## Quick Start (Any Skill Level)
 
 ### Option A: Windows Installer (Recommended — No Python Required)
-1. When the v1.5.0 installer is published, download and run **`HMS_Studio_Suite_v1.5.0_Setup.exe`** from **GitHub Releases**. The installer builder is versioned for 1.5.0; a setup binary has not yet been built.
+1. When published, download and run **`HMS_Studio_Suite_v1.5.0_Setup.exe`** from **GitHub Releases**. A local v1.5.0 installer build is available under `installer_out`; it has not yet been published as a release.
 2. Approve the Administrator prompt to install into `C:\Program Files\HMS Studio Suite` (or pick any drive/folder during setup).
 3. *(Optional, Recommended)* Install the 3 free 64-bit `.vst3` plugins into `C:\Program Files\Common Files\VST3`:
    - **TDR Nova** (Dynamic EQ)
@@ -30,6 +30,19 @@ pip install -r requirements.txt
 python.exe hms_web_daw_launcher.py          # Current v1.5.0 WebView2 desktop UI
 ```
 The Chrome launcher is a legacy compatibility path, not a v1.5.0 alternative: it uses the older `hms_web_daw.html` UI, which lacks the v1.5 Track 2, Sub-Bass, and A/B controls, and its source checkout path is hard-coded. Use the WebView2 launcher for the documented v1.5.0 workflow.
+
+### Build the Portable App and Installer
+The portable build is a folder-based **PyInstaller `--onedir`** app; distribute the entire `dist\HMS_Studio_Suite` folder (or zip it), not only the `.exe`. To build both artifacts on Windows:
+```powershell
+py -3.12 -m venv .venv-packaging
+.\.venv-packaging\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+python .\fix_v1_4_html_and_rebuild.py
+winget install JRSoftware.InnoSetup
+python .\build_v1_4_windows_installer.py
+```
+The installer is written to `installer_out\HMS_Studio_Suite_v1.5.0_Setup.exe`. If that exact installer already exists, the builder preserves a timestamped backup in `installer_out\backups` before replacing it. The build scripts use their own repository location, so they can be run from any checkout.
 
 ---
 
@@ -62,4 +75,4 @@ The Chrome launcher is a legacy compatibility path, not a v1.5.0 alternative: it
 - `fix_v1_4_html_and_rebuild.py` & `build_v1_4_windows_installer.py` — PyInstaller `--onedir` bundle compiler and Inno Setup 6 Admin installer builder.
 - `DEV_LOG.md` — Complete engineering notebook, VST3 C++ parameter tables, and troubleshooting history.
 
-The Web-DAW HTML filename retains its historical `v1.4` suffix for packaging/runtime compatibility; the application and installer metadata are **1.5.0**. The Windows installer has not been built, and real-vocal listening sign-off remains outstanding.
+The Web-DAW HTML filename retains its historical `v1.4` suffix for packaging/runtime compatibility; the application and installer metadata are **1.5.0**. A local Windows installer has been built; clean-machine install testing, publication, and real-vocal listening sign-off remain outstanding.

@@ -14,7 +14,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.4.1",
+        "exe": "v1.5.0",
         "git": "Synced"
       }
     },
@@ -24,12 +24,12 @@
       "modules": [
         "build_v1_4_windows_installer.py"
       ],
-      "description": "Upgraded Inno Setup builder to true Admin elevation (PrivilegesRequired=admin) and pre-build UI check",
+      "description": "Updated v1.5.0 packaging paths and UI validation; staged installer replacement, embedded version metadata, and preserved a backup of the prior local setup",
       "status": "PUSHED",
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.4.1",
+        "exe": "v1.5.0 Setup",
         "git": "Synced"
       }
     },
@@ -44,7 +44,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.4.1",
+        "exe": "v1.5.0",
         "git": "Synced"
       }
     },
@@ -60,7 +60,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.4.1",
+        "exe": "v1.5.0",
         "git": "Synced"
       }
     },
@@ -77,7 +77,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.4.1",
+        "exe": "v1.5.0",
         "git": "Synced"
       }
     },
@@ -94,7 +94,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.4.1",
+        "exe": "v1.5.0",
         "git": "Synced"
       }
     },
@@ -110,7 +110,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.4.1",
+        "exe": "v1.5.0",
         "git": "Synced"
       }
     },
@@ -127,7 +127,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.4.1",
+        "exe": "v1.5.0",
         "git": "Synced"
       }
     },
@@ -144,7 +144,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.4.1",
+        "exe": "v1.5.0",
         "git": "Synced"
       }
     },
@@ -160,7 +160,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.4.1",
+        "exe": "v1.5.0",
         "git": "Synced"
       }
     },
@@ -176,8 +176,8 @@
       "updated_at": "2026-12-03 02:44",
       "live_sync": {
         "source": "OK",
-        "exe": "Not built",
-        "git": "Merged to main (b61993e)"
+        "exe": "v1.5.0",
+        "git": "Synced"
       }
     },
     {
@@ -192,8 +192,8 @@
       "updated_at": "2026-12-03 02:44",
       "live_sync": {
         "source": "OK",
-        "exe": "Not built",
-        "git": "Merged to main (b61993e)"
+        "exe": "v1.5.0",
+        "git": "Synced"
       }
     },
     {
@@ -210,8 +210,8 @@
       "updated_at": "2026-12-03 02:44",
       "live_sync": {
         "source": "OK",
-        "exe": "Not built",
-        "git": "Merged to main (b61993e)"
+        "exe": "v1.5.0",
+        "git": "Synced"
       }
     }
   ]

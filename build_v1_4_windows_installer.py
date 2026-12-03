@@ -1,19 +1,20 @@
-# Save as: C:\github\projects\hms-stem-cleaner\build_v1_4_windows_installer.py
-# Isolated .iss Verification : python.exe -u C:\github\projects\hms-stem-cleaner\build_v1_4_windows_installer.py --iss-only
-# Full v1.5.0 Compilation    : python.exe -u C:\github\projects\hms-stem-cleaner\build_v1_4_windows_installer.py
+# Build installer script : python.exe -u .\build_v1_4_windows_installer.py
+# Validate .iss generation: python.exe -u .\build_v1_4_windows_installer.py --iss-only
 
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import traceback
+from datetime import datetime
 from pathlib import Path
 
-HMS_REPO_DIR = r"C:\github\projects\hms-stem-cleaner"
+HMS_REPO_DIR = str(Path(__file__).resolve().parent)
 APP_VERSION = "1.5.0"
 APP_NAME = "HMS Unified Studio Suite"
 APP_EXE_BASENAME = "HMS_Studio_Suite"
-V14_HTML_NAME = "337_west_hms_unified_studio_web_daw_v1.4.html"
+CURRENT_UI_HTML_NAME = "337_west_hms_unified_studio_web_daw_v1.4.html"
 
 # Placeholder template avoids Python f-string vs Inno Setup {constant} brace collisions
 INNO_SCRIPT_TEMPLATE = r"""; ==============================================================================
@@ -34,9 +35,15 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} v{#MyAppVersion}
 AppPublisher={#MyAppPublisher}
+VersionInfoVersion=1.5.0.0
+VersionInfoProductVersion={#MyAppVersion}
+VersionInfoProductName={#MyAppName}
+VersionInfoCompany={#MyAppPublisher}
+VersionInfoDescription=HMS Unified Studio Suite Setup
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
+UninstallDisplayIcon={app}\{#MyAppExeName}
 
 ; Elevate cleanly for C:\Program Files\HMS Studio Suite (prevents Access Denied & split installs)
 PrivilegesRequired=admin
@@ -56,7 +63,7 @@ Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
 
-OutputDir=__OUTPUT_DIR__
+OutputDir="__OUTPUT_DIR__"
 OutputBaseFilename=HMS_Studio_Suite_v__APP_VERSION___Setup
 __LICENSE_LINE__
 __ICON_LINE__
@@ -97,7 +104,7 @@ def validate_bundle_and_find_iscc(repo_dir=HMS_REPO_DIR, app_exe_basename=APP_EX
     norm_repo = os.path.normpath(repo_dir)
     bundle_dir = os.path.join(norm_repo, "dist", app_exe_basename)
     exe_path = os.path.join(bundle_dir, f"{app_exe_basename}.exe")
-    internal_html = os.path.join(bundle_dir, "_internal", V14_HTML_NAME)
+    internal_html = os.path.join(bundle_dir, "_internal", CURRENT_UI_HTML_NAME)
 
     print("=" * 75)
     print(f"[RUN] Function 1: Validating v{APP_VERSION} --onedir bundle & locating ISCC.exe")
@@ -116,9 +123,17 @@ def validate_bundle_and_find_iscc(repo_dir=HMS_REPO_DIR, app_exe_basename=APP_EX
         html_text = Path(internal_html).read_text(encoding="utf-8", errors="ignore")
         has_ui_fix = ("HMS_DOM_ORDER_GUARD_V1_4_2" in html_text) or ("HMS_LAYOUT_ORDER_FIX_V1_4_1" in html_text)
         has_bad_prepend = "host.prepend(card);" in html_text
-        if not has_ui_fix or has_bad_prepend:
-            print(f"[ERROR] Bundled HTML failed UI layout check (UIFix={has_ui_fix}, BadPrepend={has_bad_prepend})!")
-            print("[INFO] Re-run fix_ui_order_final.py and fix_v1_4_html_and_rebuild.py first.")
+        has_v15_controls = (
+            "HMS_V15_SUB_BASS_UI_MARKER_CONTROLS_START" in html_text
+            and "function applyRecipeMixSettings" in html_text
+            and "v15_deesser_max_reduction_db" in html_text
+        )
+        if not has_ui_fix or has_bad_prepend or not has_v15_controls:
+            print(
+                f"[ERROR] Bundled HTML validation failed "
+                f"(UIFix={has_ui_fix}, BadPrepend={has_bad_prepend}, V15Controls={has_v15_controls})!"
+            )
+            print("[INFO] Rebuild from the current v1.5.0 HTML using fix_v1_4_html_and_rebuild.py.")
             return None
 
         print(f"[SUCCESS] Verified --onedir EXE : {exe_path}")
@@ -183,8 +198,9 @@ def generate_inno_setup_script(bundle_info, repo_dir=HMS_REPO_DIR, version=APP_V
     try:
         os.makedirs(out_dir, exist_ok=True)
 
-        license_line = f'LicenseFile={bundle_info["license_path"]}' if bundle_info.get("license_path") else "; No LICENSE file"
-        icon_line = f'SetupIconFile={bundle_info["icon_path"]}' if bundle_info.get("icon_path") else "; Default installer icon"
+        license_line = f'LicenseFile="{bundle_info["license_path"]}"' if bundle_info.get("license_path") else "; No LICENSE file"
+        icon_path = bundle_info.get("icon_path")
+        icon_line = f'SetupIconFile="{icon_path}"' if icon_path else "; Default installer icon"
 
         extra_doc_lines = [
             f'Source: "{doc_path}"; DestDir: "{{app}}\\docs"; Flags: ignoreversion'
@@ -228,7 +244,8 @@ def generate_inno_setup_script(bundle_info, repo_dir=HMS_REPO_DIR, version=APP_V
 # ==============================================================================
 def compile_windows_installer(iss_path, iscc_path, version=APP_VERSION):
     """
-    Compiles the generated .iss script via ISCC.exe and verifies the output Setup.exe.
+    Compiles to a staging directory, backs up an existing installer, and replaces it
+    only after the new Setup.exe has been verified.
     """
     out_dir = os.path.dirname(os.path.abspath(iss_path))
     expected_setup_exe = os.path.join(out_dir, f"HMS_Studio_Suite_v{version}_Setup.exe")
@@ -242,15 +259,33 @@ def compile_windows_installer(iss_path, iscc_path, version=APP_VERSION):
         return None
 
     try:
-        if os.path.isfile(expected_setup_exe):
-            os.remove(expected_setup_exe)
+        os.makedirs(out_dir, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".hms-installer-build-", dir=out_dir) as staging_dir:
+            staged_setup_exe = os.path.join(staging_dir, os.path.basename(expected_setup_exe))
+            print(f'[INFO] Executing: "{iscc_path}" /O"{staging_dir}" "{iss_path}"')
+            subprocess.run([iscc_path, f"/O{staging_dir}", iss_path], check=True)
 
-        print(f'[INFO] Executing: "{iscc_path}" "{iss_path}"')
-        subprocess.run([iscc_path, iss_path], check=True)
+            if not os.path.isfile(staged_setup_exe):
+                print(f"[ERROR] ISCC exited 0, but Setup.exe was not found at: {staged_setup_exe}")
+                return None
 
-        if not os.path.isfile(expected_setup_exe):
-            print(f"[ERROR] ISCC exited 0, but Setup.exe was not found at: {expected_setup_exe}")
-            return None
+            if os.path.isfile(expected_setup_exe):
+                backup_dir = os.path.join(out_dir, "backups")
+                os.makedirs(backup_dir, exist_ok=True)
+                timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+                backup_path = os.path.join(
+                    backup_dir,
+                    f"HMS_Studio_Suite_v{version}_Setup_{timestamp}.exe",
+                )
+                if os.path.exists(backup_path):
+                    backup_path = os.path.join(
+                        backup_dir,
+                        f"HMS_Studio_Suite_v{version}_Setup_{timestamp}-{os.getpid()}.exe",
+                    )
+                shutil.copy2(expected_setup_exe, backup_path)
+                print(f"[INFO] Backed up existing installer -> {backup_path}")
+
+            os.replace(staged_setup_exe, expected_setup_exe)
 
         size_mb = round(os.path.getsize(expected_setup_exe) / (1024 * 1024), 2)
         print("=" * 75)
