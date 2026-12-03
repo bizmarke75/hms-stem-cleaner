@@ -1650,3 +1650,56 @@ if __name__ == "__main__":
         raise SystemExit(0 if ok else 1)
     else:
         parser.print_help()
+
+# === HMS_WAV_TELEMETRY_GRAPH_HOOK_V1_4_1 ===
+_HMS_LAST_TELEMETRY_WAV_PATH = None
+
+def _hms_attach_graph_payload(target_dict: dict) -> dict:
+    global _HMS_LAST_TELEMETRY_WAV_PATH
+    if not isinstance(target_dict, dict):
+        return target_dict
+    wav_candidate = (
+        target_dict.get("file_path")
+        or target_dict.get("wav_path")
+        or target_dict.get("path")
+        or _HMS_LAST_TELEMETRY_WAV_PATH
+    )
+    if not wav_candidate or "rms_curve_db" in target_dict:
+        return target_dict
+    try:
+        from repair_telemetry_isolation_and_graphs_v141 import compute_full_graph_telemetry
+        g = compute_full_graph_telemetry(str(wav_candidate))
+        if g:
+            target_dict["rms_curve_db"] = g["rms_curve_db"]
+            target_dict["rms_curve"] = g["rms_curve_db"]
+            target_dict["peak_curve_db"] = g["peak_curve_db"]
+            target_dict["spectral_heatmap_16"] = g["spectral_heatmap_16"]
+            target_dict["spectral_heatmap"] = g["spectral_heatmap_16"]
+            target_dict["hotzone"] = g["hotzone"]
+            hz = g["hotzone"]
+            print(f"[SUCCESS] Graph & Hotzone DSP -> {len(g['rms_curve_db'])} bins | Hotzone {hz['start_sec']}s-{hz['end_sec']}s ({hz['window_rms_db']} dB RMS, {hz['window_peak_dbfs']} dBFS peak)")
+    except Exception as _g_err:
+        print(f"[ERROR] Graph & Hotzone DSP enrichment failed: {_g_err}")
+    return target_dict
+
+if "read_pcm_wav_channels" in globals() and not getattr(read_pcm_wav_channels, "__hms_path_wrapped__", False):
+    _orig_read_pcm = read_pcm_wav_channels
+    def read_pcm_wav_channels(wav_path, *args, **kwargs):
+        global _HMS_LAST_TELEMETRY_WAV_PATH
+        _HMS_LAST_TELEMETRY_WAV_PATH = str(wav_path)
+        return _orig_read_pcm(wav_path, *args, **kwargs)
+    read_pcm_wav_channels.__hms_path_wrapped__ = True
+
+if "compute_telemetry_metrics" in globals() and not getattr(compute_telemetry_metrics, "__hms_metrics_wrapped__", False):
+    _orig_compute_metrics = compute_telemetry_metrics
+    def compute_telemetry_metrics(*args, **kwargs):
+        res = _orig_compute_metrics(*args, **kwargs)
+        return _hms_attach_graph_payload(res)
+    compute_telemetry_metrics.__hms_metrics_wrapped__ = True
+
+if "compare_against_baseline" in globals() and not getattr(compare_against_baseline, "__hms_baseline_wrapped__", False):
+    _orig_compare_baseline = compare_against_baseline
+    def compare_against_baseline(*args, **kwargs):
+        res = _orig_compare_baseline(*args, **kwargs)
+        return _hms_attach_graph_payload(res)
+    compare_against_baseline.__hms_baseline_wrapped__ = True

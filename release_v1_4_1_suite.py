@@ -398,6 +398,9 @@ if __name__ == "__main__":
         notes_file = HMS_REPO_DIR / "release_upload" / f"RELEASE_NOTES_{VERSION_TAG}.md"
         print("\n" + "=" * 75)
         print(f"[SUCCESS] {VERSION_TAG} REBUILD & GIT PUSH COMPLETE!")
+        from pathlib import Path as _StatusPath
+        from log_suite_status import sync_all_entries_with_repo as _sync_status
+        _sync_status(repo_dir=_StatusPath(__file__).resolve().parent, promote_pushed=True)
         if setup_exe and Path(setup_exe).is_file():
             print(f"[INFO] Install upgrade locally:\n       & \"{setup_exe}\"")
             print(

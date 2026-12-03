@@ -1,0 +1,168 @@
+{
+  "project": "HMS Stem Cleaner & HMS Unified Studio Suite",
+  "owner": "Charles Pinkerton Sr. / 337 West Productions",
+  "version": "v1.4.1",
+  "entries": [
+    {
+      "id": "FIX-141-01",
+      "category": "REPAIR",
+      "modules": [
+        "hms_ai_api_bridge.py"
+      ],
+      "description": "Restored 23.57 KB bridge module, :8765 health endpoint, and log_callback keyword wiring",
+      "status": "BUILT",
+      "updated_at": "2026-12-02 15:28",
+      "live_sync": {
+        "source": "OK",
+        "exe": "v1.4.1",
+        "git": "Synced"
+      }
+    },
+    {
+      "id": "UPG-141-02",
+      "category": "UPGRADE",
+      "modules": [
+        "build_v1_4_windows_installer.py"
+      ],
+      "description": "Upgraded Inno Setup builder to true Admin elevation (PrivilegesRequired=admin) and pre-build UI check",
+      "status": "BUILT",
+      "updated_at": "2026-12-02 15:28",
+      "live_sync": {
+        "source": "OK",
+        "exe": "v1.4.1",
+        "git": "Uncommitted"
+      }
+    },
+    {
+      "id": "UPD-141-03",
+      "category": "UPDATE",
+      "modules": [
+        "hms_gemini_tuner.py"
+      ],
+      "description": "Updated Gemini model fallback chain to gemini-3.8-flash -> 3.6-flash -> 3.5-flash-lite -> 3.1-flash-lite",
+      "status": "BUILT",
+      "updated_at": "2026-12-02 15:28",
+      "live_sync": {
+        "source": "OK",
+        "exe": "v1.4.1",
+        "git": "Synced"
+      }
+    },
+    {
+      "id": "UPG-141-04",
+      "category": "UPGRADE",
+      "modules": [
+        "hms_web_daw_launcher.py",
+        "hms_wav_telemetry.py"
+      ],
+      "description": "Self-contained WebView2 launcher, persistent WebView2Cache storage, and WAV telemetry engine",
+      "status": "BUILT",
+      "updated_at": "2026-12-02 15:28",
+      "live_sync": {
+        "source": "OK",
+        "exe": "v1.4.1",
+        "git": "Synced, Uncommitted"
+      }
+    },
+    {
+      "id": "FIX-141-05",
+      "category": "REPAIR",
+      "modules": [
+        "337_west_hms_unified_studio_web_daw_v1.4.html",
+        "patch_web_daw_free_tier_ui.py",
+        "graft_telemetry_tab_v14.py"
+      ],
+      "description": "Installed HMS_DOM_ORDER_GUARD_V1_4_2, Free-Tier UI layout fixes, and Telemetry tab grafting",
+      "status": "BUILT",
+      "updated_at": "2026-12-02 15:28",
+      "live_sync": {
+        "source": "OK",
+        "exe": "v1.4.1",
+        "git": "Uncommitted, Synced"
+      }
+    },
+    {
+      "id": "UPG-141-06",
+      "category": "UPGRADE",
+      "modules": [
+        "hms_stem_picker_engine.py",
+        "hms_telemetry_bridge.py",
+        "telemetry_ui.py"
+      ],
+      "description": "Added stem quarantine/keep picker engine and live Web-DAW telemetry bridge",
+      "status": "BUILT",
+      "updated_at": "2026-12-02 15:28",
+      "live_sync": {
+        "source": "OK",
+        "exe": "v1.4.1",
+        "git": "Synced, Uncommitted"
+      }
+    },
+    {
+      "id": "FIX-141-07",
+      "category": "REPAIR",
+      "modules": [
+        "fix_mvsep_wait_timeout.py",
+        "audit_v1_4_ui_wiring.py"
+      ],
+      "description": "Added MVSep ConnectTimeoutError retry guard and v1.4 UI wiring audit checks",
+      "status": "BUILT",
+      "updated_at": "2026-12-02 15:28",
+      "live_sync": {
+        "source": "OK",
+        "exe": "v1.4.1",
+        "git": "Synced"
+      }
+    },
+    {
+      "id": "UPG-141-08",
+      "category": "UPGRADE",
+      "modules": [
+        "hms_telemetry_bridge.py",
+        "telemetry_ui.py",
+        "337_west_hms_unified_studio_web_daw_v1.4.html"
+      ],
+      "description": "Added 12s sliding-RMS Hotzone detector, 80-bar energy envelope, and renderTelemetryResult() UI panel",
+      "status": "BUILT",
+      "updated_at": "2026-12-02 19:04",
+      "live_sync": {
+        "source": "OK",
+        "exe": "v1.4.1",
+        "git": "Uncommitted, Synced"
+      }
+    },
+    {
+      "id": "FIX-141-09",
+      "category": "REPAIR",
+      "modules": [
+        "hms_telemetry_bridge.py",
+        "telemetry_ui.py",
+        "337_west_hms_unified_studio_web_daw_v1.4.html"
+      ],
+      "description": "Added 120-bin RMS Energy Curve, 16-band log Spectral Heatmap, and Hotzone window canvas rendering",
+      "status": "BUILT",
+      "updated_at": "2026-12-02 19:04",
+      "live_sync": {
+        "source": "OK",
+        "exe": "v1.4.1",
+        "git": "Uncommitted, Synced"
+      }
+    },
+    {
+      "id": "FIX-141-10",
+      "category": "REPAIR",
+      "modules": [
+        "337_west_hms_unified_studio_web_daw_v1.4.html",
+        "hms_wav_telemetry.py"
+      ],
+      "description": "Excluded Telemetry canvases from L4957 A/B mirror loop, purged stacked patch blocks, and wired 120-bin RMS + 16-band Heatmap + Hotzone DSP",
+      "status": "BUILT",
+      "updated_at": "2026-12-02 19:04",
+      "live_sync": {
+        "source": "OK",
+        "exe": "v1.4.1",
+        "git": "Uncommitted"
+      }
+    }
+  ]
+}

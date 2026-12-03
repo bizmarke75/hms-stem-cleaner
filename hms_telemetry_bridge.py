@@ -105,3 +105,75 @@ if __name__ == "__main__":
         print("Usage: python hms_telemetry_bridge.py <path_to_wav>")
         raise SystemExit(1)
     print(json.dumps(analyze_wav_telemetry(sys.argv[1]), indent=2))
+
+# === HMS_BRIDGE_HOTZONE_WRAPPER_V1_4_1 ===
+def _hms_compute_hotzone_for_bridge(wav_path: str) -> dict:
+    try:
+        from upgrade_telemetry_hotzone_v141 import compute_wav_hotzone
+        return compute_wav_hotzone(wav_path)
+    except Exception:
+        return {}
+
+if "analyze_wav_telemetry" in globals() and not getattr(analyze_wav_telemetry, "__hms_hz_wrapped__", False):
+    _orig_analyze_wav_telemetry = analyze_wav_telemetry
+    def analyze_wav_telemetry(*args, **kwargs):
+        res = _orig_analyze_wav_telemetry(*args, **kwargs)
+        try:
+            wav_arg = kwargs.get("wav_path") or kwargs.get("file_path") or (args[0] if args else None)
+            if isinstance(res, dict) and wav_arg:
+                hz = _hms_compute_hotzone_for_bridge(str(wav_arg))
+                if hz:
+                    res["hotzone"] = hz
+                    if isinstance(res.get("report"), dict):
+                        res["report"]["hotzone"] = hz
+                    if isinstance(res.get("data"), dict):
+                        res["data"]["hotzone"] = hz
+                    print(f"[SUCCESS] Hotzone -> {hz['start_sec']}s to {hz['end_sec']}s | Window RMS {hz['window_rms_db']} dB | Peak {hz['window_peak_dbfs']} dBFS")
+        except Exception as _hz_err:
+            print(f"[ERROR] Hotzone enrichment skipped: {_hz_err}")
+        return res
+    analyze_wav_telemetry.__hms_hz_wrapped__ = True
+
+# === HMS_BRIDGE_CLASS_GRAPH_HOOK_V1_4_1 ===
+def _hms_enrich_telemetry_dict(res: dict, wav_path: str) -> dict:
+    try:
+        from fix_telemetry_graphs_v141 import compute_full_graph_telemetry
+        g = compute_full_graph_telemetry(str(wav_path))
+        if not g:
+            return res
+        # Populate canonical keys + all legacy UI aliases
+        res["rms_curve_db"] = g["rms_curve_db"]
+        res["rms_curve"] = g["rms_curve_db"]
+        res["rms_timeline"] = g["rms_curve_db"]
+        res["peak_curve_db"] = g["peak_curve_db"]
+        res["spectral_heatmap_16"] = g["spectral_heatmap_16"]
+        res["spectral_heatmap"] = g["spectral_heatmap_16"]
+        res["heatmap"] = g["spectral_heatmap_16"]
+        res["hotzone"] = g["hotzone"]
+        res["hot_zone"] = g["hotzone"]
+        for sub_key in ("report", "data", "metrics"):
+            if isinstance(res.get(sub_key), dict):
+                res[sub_key].update(g)
+        hz = g["hotzone"]
+        print(f"[SUCCESS] Graph & Hotzone DSP -> {len(g['rms_curve_db'])} bins | Hotzone {hz['start_sec']}s-{hz['end_sec']}s ({hz['window_rms_db']} dB RMS, {hz['window_peak_dbfs']} dBFS peak)")
+    except Exception as _err:
+        print(f"[ERROR] Graph telemetry enrichment failed: {_err}")
+    return res
+
+if "attach_telemetry_to_launcher" in globals() and not getattr(attach_telemetry_to_launcher, "__hms_graph_hooked__", False):
+    _orig_attach_telemetry = attach_telemetry_to_launcher
+    def attach_telemetry_to_launcher(bridge_cls, *args, **kwargs):
+        out = _orig_attach_telemetry(bridge_cls, *args, **kwargs)
+        orig_method = getattr(bridge_cls, "analyze_wav_telemetry", None)
+        if callable(orig_method) and not getattr(orig_method, "__hms_graph_wrapped__", False):
+            def _wrapped_analyze_wav_telemetry(self, wav_path=None, *m_args, **m_kwargs):
+                res = orig_method(self, wav_path, *m_args, **m_kwargs)
+                target_wav = wav_path or m_kwargs.get("wav_path") or m_kwargs.get("file_path")
+                if isinstance(res, dict) and target_wav:
+                    res = _hms_enrich_telemetry_dict(res, target_wav)
+                return res
+            _wrapped_analyze_wav_telemetry.__hms_graph_wrapped__ = True
+            setattr(bridge_cls, "analyze_wav_telemetry", _wrapped_analyze_wav_telemetry)
+            print("[SUCCESS] Wrapped HMSWebDawBridge.analyze_wav_telemetry with RMS Curve, 16-Band Heatmap & Hotzone DSP.")
+        return out
+    attach_telemetry_to_launcher.__hms_graph_hooked__ = True

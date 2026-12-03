@@ -1,0 +1,39 @@
+# HMS Unified Studio Suite — Repair, Upgrade & Update Status Log
+**Owner:** Charles Pinkerton Sr. / 337 West Productions
+**Active Release Target:** `v1.4.1`
+**Last Audited:** 2026-12-02 19:04
+**Lifecycle Summary:** `OPEN`: 0 | `PATCHED`: 0 | `VERIFIED`: 0 | `BUILT`: 10 | `PUSHED`: 0
+
+---
+
+## Status Lifecycle Legend
+- **`OPEN`**: Issue or enhancement identified and queued.
+- **`PATCHED`**: Code or UI updated in local repository (`C:\github\projects\hms-stem-cleaner`).
+- **`VERIFIED`**: Passed syntax (`ast.parse`), `--test-bridge`, or runtime audit.
+- **`BUILT`**: Compiled into `dist\HMS_Studio_Suite\` and `installer_out\HMS_Studio_Suite_*_Setup.exe`.
+- **`PUSHED`**: Committed, tagged, and pushed to `origin/main` (`bizmarke75/hms-stem-cleaner`).
+
+---
+
+## Tracked Repairs, Upgrades & Updates
+
+| Updated | ID | Type | Target Module(s) | Description | Status | Source | EXE / Setup | Git |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `2026-12-02 15:28` | `FIX-141-01` | **REPAIR** | `hms_ai_api_bridge.py` | Restored 23.57 KB bridge module, :8765 health endpoint, and log_callback keyword wiring | `BUILT` | `OK` | `v1.4.1` | `Synced` |
+| `2026-12-02 15:28` | `UPG-141-02` | **UPGRADE** | `build_v1_4_windows_installer.py` | Upgraded Inno Setup builder to true Admin elevation (PrivilegesRequired=admin) and pre-build UI check | `BUILT` | `OK` | `v1.4.1` | `Uncommitted` |
+| `2026-12-02 15:28` | `UPD-141-03` | **UPDATE** | `hms_gemini_tuner.py` | Updated Gemini model fallback chain to gemini-3.8-flash -> 3.6-flash -> 3.5-flash-lite -> 3.1-flash-lite | `BUILT` | `OK` | `v1.4.1` | `Synced` |
+| `2026-12-02 15:28` | `UPG-141-04` | **UPGRADE** | `hms_web_daw_launcher.py`, `hms_wav_telemetry.py` | Self-contained WebView2 launcher, persistent WebView2Cache storage, and WAV telemetry engine | `BUILT` | `OK` | `v1.4.1` | `Synced, Uncommitted` |
+| `2026-12-02 15:28` | `FIX-141-05` | **REPAIR** | `337_west_hms_unified_studio_web_daw_v1.4.html`, `patch_web_daw_free_tier_ui.py`, `graft_telemetry_tab_v14.py` | Installed HMS_DOM_ORDER_GUARD_V1_4_2, Free-Tier UI layout fixes, and Telemetry tab grafting | `BUILT` | `OK` | `v1.4.1` | `Uncommitted, Synced` |
+| `2026-12-02 15:28` | `UPG-141-06` | **UPGRADE** | `hms_stem_picker_engine.py`, `hms_telemetry_bridge.py`, `telemetry_ui.py` | Added stem quarantine/keep picker engine and live Web-DAW telemetry bridge | `BUILT` | `OK` | `v1.4.1` | `Synced, Uncommitted` |
+| `2026-12-02 15:28` | `FIX-141-07` | **REPAIR** | `fix_mvsep_wait_timeout.py`, `audit_v1_4_ui_wiring.py` | Added MVSep ConnectTimeoutError retry guard and v1.4 UI wiring audit checks | `BUILT` | `OK` | `v1.4.1` | `Synced` |
+| `2026-12-02 19:04` | `UPG-141-08` | **UPGRADE** | `hms_telemetry_bridge.py`, `telemetry_ui.py`, `337_west_hms_unified_studio_web_daw_v1.4.html` | Added 12s sliding-RMS Hotzone detector, 80-bar energy envelope, and renderTelemetryResult() UI panel | `BUILT` | `OK` | `v1.4.1` | `Uncommitted, Synced` |
+| `2026-12-02 19:04` | `FIX-141-09` | **REPAIR** | `hms_telemetry_bridge.py`, `telemetry_ui.py`, `337_west_hms_unified_studio_web_daw_v1.4.html` | Added 120-bin RMS Energy Curve, 16-band log Spectral Heatmap, and Hotzone window canvas rendering | `BUILT` | `OK` | `v1.4.1` | `Uncommitted, Synced` |
+| `2026-12-02 19:04` | `FIX-141-10` | **REPAIR** | `337_west_hms_unified_studio_web_daw_v1.4.html`, `hms_wav_telemetry.py` | Excluded Telemetry canvases from L4957 A/B mirror loop, purged stacked patch blocks, and wired 120-bin RMS + 16-band Heatmap + Hotzone DSP | `BUILT` | `OK` | `v1.4.1` | `Uncommitted` |
+
+---
+
+## CLI Quick Reference
+- **Refresh live Source/EXE/Git audit:** `python.exe .\log_suite_status.py --sync`
+- **Log a new repair/upgrade/update:** `python.exe .\log_suite_status.py --log REPAIR hms_ai_api_bridge.py "Fixed port check" --status VERIFIED`
+- **Mark verified items built after Inno Setup:** `python.exe .\log_suite_status.py --sync --mark-built`
+- **Mark built items pushed after Git push:** `python.exe .\log_suite_status.py --sync --mark-pushed`
