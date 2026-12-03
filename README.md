@@ -16,7 +16,7 @@
 ## Quick Start (Any Skill Level)
 
 ### Option A: Windows Installer (Recommended — No Python Required)
-1. When published, download and run **`HMS_Studio_Suite_v1.5.0_Setup.exe`** from **GitHub Releases**. A local v1.5.0 installer build is available under `installer_out`; it has not yet been published as a release.
+1. Download **`HMS_Studio_Suite_v1.5.0_Setup.exe`** from [GitHub Releases](https://github.com/bizmarke75/hms-stem-cleaner/releases/tag/v1.5.0) and run it.
 2. Approve the Administrator prompt to install into `C:\Program Files\HMS Studio Suite` (or pick any drive/folder during setup).
 3. *(Optional, Recommended)* Install the 3 free 64-bit `.vst3` plugins into `C:\Program Files\Common Files\VST3`:
    - **TDR Nova** (Dynamic EQ)
@@ -75,4 +75,4 @@ The installer is written to `installer_out\HMS_Studio_Suite_v1.5.0_Setup.exe`. I
 - `fix_v1_4_html_and_rebuild.py` & `build_v1_4_windows_installer.py` — PyInstaller `--onedir` bundle compiler and Inno Setup 6 Admin installer builder.
 - `DEV_LOG.md` — Complete engineering notebook, VST3 C++ parameter tables, and troubleshooting history.
 
-The Web-DAW HTML filename retains its historical `v1.4` suffix for packaging/runtime compatibility; the application and installer metadata are **1.5.0**. A local Windows installer has been built; clean-machine install testing, publication, and real-vocal listening sign-off remain outstanding.
+The Web-DAW HTML filename retains its historical `v1.4` suffix for packaging/runtime compatibility; the application and installer metadata are **1.5.0**. The Windows installer and portable ZIP are published in the v1.5.0 release. Clean-machine install testing and real-vocal listening sign-off remain outstanding.
