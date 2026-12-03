@@ -12,11 +12,11 @@
 
 ### Packaging
 - Updated the Windows build scripts to use the current checkout, validate the v1.5 UI, and avoid silently substituting the legacy interface.
-- The Inno Setup builder now stages replacement builds, embeds v1.5.0 file metadata, and backs up an existing same-version installer before replacement. A local setup was built but has not been published.
+- The Inno Setup builder now stages replacement builds, embeds v1.5.0 file metadata, and backs up an existing same-version installer before replacement. The installer and portable ZIP are published in GitHub Release `v1.5.0`.
 
 ### Release notes
 - The browser A/B deck does not run backend Track 1/2 processing; its DSP toggle is only a lightweight gain/music-pocket preview. Compare a rendered output in the A/B deck.
-- Clean-machine installer testing, public release, and real-vocal listening sign-off remain pending.
+- Clean-machine installer testing and real-vocal listening sign-off remain pending.
 
 ## [1.4.1] - 2026-11-22
 ### Added
