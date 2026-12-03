@@ -1,5 +1,18 @@
 # Changelog — HMS Unified Studio Suite
 
+## [1.5.0] - 2026-12-03
+### Added
+- Track 1 master processing: voice-activated music ducking, Sub-Bass Mono/Weight, and a 4x oversampled true-peak limiter.
+- Track 2 vocal-bus processing: adaptive vocal rider and 5.5–8.5 kHz de-esser with adjustable controls, presets, and `glue_only` payload forwarding.
+- A/B audition source slots for loading and switching between two separate audio files; Sub-Bass controls now use styled, live-updating sliders.
+
+### Verified
+- Track 1 DSP and Tier 2/Tier 3 render tests, Track 2 synthetic DSP test, mix preset round-trip, and UI reset/preset/A-B behavior.
+
+### Release notes
+- Track 2 is applied during backend cleanup/render; the browser A/B player does not preview those backend vocal effects. Compare a rendered output in the A/B deck.
+- Real-vocal listening sign-off and the v1.5.0 Windows installer build remain pending.
+
 ## [1.4.1] - 2026-11-22
 ### Added
 - Collapsible panel toggles (▾ / ▸) with persistent localStorage state across the Waveform Monitor, Stereo PCM Deck, Group A/B Mixer Racks, MVSep/Multi-Pass/Recipe Cards, and Telemetry Console.

@@ -1,6 +1,6 @@
 # Save as: C:\github\projects\hms-stem-cleaner\hms_runtime_paths.py
 # Purpose: Decouples read-only installation paths from writable Windows user data
-#          so HMS Studio Suite v1.4 can be installed anywhere (e.g., Program Files or D:\Apps).
+#          so HMS Studio Suite v1.5.0 can be installed anywhere (e.g., Program Files or D:\Apps).
 
 import os
 import sys
@@ -89,7 +89,7 @@ def resolve_hms_runtime_paths(app_name="HMS Studio Suite"):
             "config_path": config_path,
         }
 
-        print("[SUCCESS] All HMS v1.4 runtime paths resolved cleanly.")
+        print("[SUCCESS] All HMS v1.5.0 runtime paths resolved cleanly.")
         return paths
 
     except Exception:
