@@ -10,9 +10,13 @@
 ### Verified
 - Track 1 DSP and Tier 2/Tier 3 render tests, Track 2 synthetic DSP test, mix preset round-trip, and UI reset/preset/A-B behavior.
 
+### Packaging
+- Updated the Windows build scripts to use the current checkout, validate the v1.5 UI, and avoid silently substituting the legacy interface.
+- The Inno Setup builder now stages replacement builds, embeds v1.5.0 file metadata, and backs up an existing same-version installer before replacement. A local setup was built but has not been published.
+
 ### Release notes
 - The browser A/B deck does not run backend Track 1/2 processing; its DSP toggle is only a lightweight gain/music-pocket preview. Compare a rendered output in the A/B deck.
-- Real-vocal listening sign-off and the v1.5.0 Windows installer build remain pending.
+- Clean-machine installer testing, public release, and real-vocal listening sign-off remain pending.
 
 ## [1.4.1] - 2026-11-22
 ### Added
