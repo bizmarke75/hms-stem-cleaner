@@ -1004,11 +1004,11 @@
 
       <!-- THE 11-CONTROL HARDWARE MIXING CONSOLE & ROTARY VST3 RACK -->
 
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
 
         <!-- GROUP A: 3 ILLUMINATED MOTOR-FADER STEM BUS STRIPS -->
 
-        <section class="lg:col-span-5 rack-panel rounded-xl p-3.5 flex flex-col justify-between relative">
+        <section class="lg:col-span-5 rack-panel rounded-xl p-3.5 flex flex-col self-start h-fit relative">
 
           <div class="flex items-center justify-between border-b border-slate-800 pb-2 mb-3">
 
@@ -1034,7 +1034,7 @@
 
 
 
-          <div class="flex flex-col gap-3.5 my-auto">
+          <div class="flex flex-col gap-3.5 mt-1">
 
             <!-- 1. VOCALS BUS LEVEL -->
 
@@ -1564,7 +1564,7 @@
 
               <p id="recipe-overview" class="text-xs text-slate-400 font-mono mt-0.5">
 
-                Pick a Master Audio File above, then click Generate Recipe (Gemini) or drag-and-drop a .hms_recipe.json file here.
+                Recipes save your current mix and Track 1/2 settings; loading them restores those controls for a later master render.
 
               </p>
 
@@ -2426,7 +2426,15 @@
 
       try {
 
-        const res = await window.pywebview.api.generate_recipe(audioPath, styleHint);
+        const currentMix = buildCurrentMixPayload();
+        const mixSettings = {
+          schema_version: currentMix.schema_version,
+          mix_style: currentMix.mix_style,
+          vocal_gate_db: currentMix.vocal_gate_db,
+          bus_weights: currentMix.bus_weights,
+          vst_overrides: currentMix.vst_overrides
+        };
+        const res = await window.pywebview.api.generate_recipe(audioPath, styleHint, mixSettings);
 
         if (res && res.status === 'ok' && res.recipe) {
 
@@ -2496,9 +2504,64 @@
 
 
 
+    function applyRecipeMixSettings(settings) {
+
+      if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return false;
+      let applied = false;
+
+      const styleSelect = document.getElementById('mix-style-select');
+      const validStyles = ['auto', 'heavy', 'acoustic'];
+      if (styleSelect && validStyles.includes(settings.mix_style)) {
+        styleSelect.value = settings.mix_style;
+        onMixStyleChanged(settings.mix_style);
+        applied = true;
+      }
+
+      const ranges = {
+        vocals_weight: [0.4, 1.6],
+        rhythm_weight: [0.4, 1.6],
+        music_weight: [0.4, 1.6],
+        vocal_gate_db: [-48, -18],
+        nova_music_pocket_db: [-6, 0],
+        mjuc_compress: [0, 40],
+        mjuc_makeup: [0, 6],
+        rhythm_tape_drive: [0, 1],
+        master_ceiling_db: [-2, -0.1],
+        v15_sub_xover_hz: [60, 250],
+        v15_sub_weight_db: [-3, 3],
+        v15_deesser_max_reduction_db: [0, 12],
+        v15_vocal_rider_range_db: [0, 9]
+      };
+      const applyNumber = (key, value) => {
+        const range = ranges[key];
+        if (!range || typeof value !== 'number' || !Number.isFinite(value)) return false;
+        const numeric = value;
+        updateParam(key, Math.max(range[0], Math.min(range[1], numeric)));
+        applied = true;
+      };
+
+      if (settings.bus_weights && typeof settings.bus_weights === 'object') {
+        applyNumber('vocals_weight', settings.bus_weights.Vocals);
+        applyNumber('rhythm_weight', settings.bus_weights.Rhythm);
+        applyNumber('music_weight', settings.bus_weights.Music);
+      }
+      applyNumber('vocal_gate_db', settings.vocal_gate_db);
+
+      if (settings.vst_overrides && typeof settings.vst_overrides === 'object') {
+        Object.entries(settings.vst_overrides).forEach(([key, value]) => applyNumber(key, value));
+      }
+      if (applied && typeof window.hmsApplyV15SubBassPreset === 'function') {
+        window.hmsApplyV15SubBassPreset(settings);
+      }
+
+      return applied;
+    }
+
+
     function loadRecipeIntoUI(recipe) {
 
       currentRecipe = recipe;
+      const hasMixSettings = applyRecipeMixSettings(recipe.mix_settings);
 
       document.getElementById('recipe-title').innerHTML =
 
@@ -2507,6 +2570,9 @@
       document.getElementById('recipe-overview').textContent = recipe.end_user_overview || '';
 
       document.getElementById('run-all-passes-btn').disabled = false;
+      if (hasMixSettings) {
+        logConsole('[INFO] Recipe mix settings applied to the mixer. Track 1/2 DSP runs later during master rendering, not during MVSep stem splitting.');
+      }
 
 
 
@@ -4278,7 +4344,7 @@
 
       logConsole('[SUCCESS] 337 West Productions — HMS Unified Studio Suite (v1.5.0 LIVE Web-DAW) Initialized.');
 
-      logConsole('[INFO] 9 Hardware Controls + Real API Vault + FLAC-Streamed MVSEP + Multi-Pass Recipe Chainer Ready.');
+      logConsole('[INFO] 11 Mixer Controls + Sub-Bass Sliders + Real API Vault + FLAC-Streamed MVSEP + Multi-Pass Recipe Chainer Ready.');
 
 
 
@@ -7641,7 +7707,7 @@
 
       logConsole('========================================================================');
       logConsole('[SUCCESS] 337 West Productions — HMS Unified Studio Suite (v1.5.0 LIVE Web-DAW) Initialized.');
-      logConsole('[INFO] 9 Hardware Controls + Real API Vault + FLAC-Streamed MVSEP + Multi-Pass Recipe Chainer + Telemetry Tab Ready.');
+      logConsole('[INFO] 11 Mixer Controls + Sub-Bass Sliders + Real API Vault + FLAC-Streamed MVSEP + Multi-Pass Recipe Chainer + Telemetry Tab Ready.');
 
       initBridgeOnce();
       setTimeout(() => {

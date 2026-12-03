@@ -1,9 +1,10 @@
 # HMS Stem Cleaner & Headless VST3 Master Engine — Engineering Notebook
 **Owner:** Charles Pinkerton Sr. / 337 West Productions
-**Last Updated:** 2026-11-13 07:49
-**Current Version:** `v1.0.0` (Standalone Win64 Release)
+**Last Updated:** 2026-12-03
+**Current Product Version:** `v1.5.0` (installer not yet built)
+**Historical Scope:** Sections 1–7 describe the original v1.0-era architecture; later sections record subsequent releases and changes.
 **Local Repository Path:** `C:\github\projects\hms-stem-cleaner`
-**GitHub Remote URL:** `[https://github.com/bizmarke75/hms-stem-cleaner](https://github.com/bizmarke75/hms-stem-cleaner)`
+**GitHub Remote URL:** `https://github.com/bizmarke75/hms-stem-cleaner`
 **Original Workspace:** `H:\suno projects` (Diagnostic clutter archived to `_archive_diagnostics\`)
 
 ---
@@ -85,7 +86,7 @@ This utility automates the sorting, de-echoing, VST3 DSP cleanup, bus gluing, an
 
 ---
 
-## 5. Single-File Architecture Map (`hms_stem_cleaner_app.py`)
+## 5. Original v1.0 Single-File Architecture Map (`hms_stem_cleaner_app.py`)
 1. **Layer 1A (`get_app_base_dir`):** PyInstaller-safe path resolver (`sys.frozen` check).
 2. **Layer 1B (`write_wav_atomic`):** Writes to `.tmp_<PID>.wav` first, checks `> 44 bytes`, then executes atomic `os.replace()` so interrupted renders never corrupt existing `.wav` files.
 3. **Layer 1C (`create_song_checkpoint` & `restore_song_checkpoint`):** Backs up raw source `.wav` stems to `_HMS_Rollback_Vault\<Song_Name>\snapshot_<Timestamp>\` before any move or DSP render.
@@ -101,16 +102,18 @@ This utility automates the sorting, de-echoing, VST3 DSP cleanup, bus gluing, an
 - [x] **Phase 3:** Compiled standalone `dist\HMS_Stem_Cleaner.exe` via `build_standalone_exe.py`.
 - [x] **Phase 4:** Committed `v1.0.0`, packaged `release_upload\HMS_Stem_Cleaner_v1.0.0_Win64_Standalone.zip`, and pushed to `[https://github.com/bizmarke75/hms-stem-cleaner](https://github.com/bizmarke75/hms-stem-cleaner)`.
 
-### Common PowerShell Commands
-- **Launch GUI from source:** `python.exe C:\github\projects\hms-stem-cleaner\hms_stem_cleaner_app.py`
-- **Run Headless Self-Test:** `python.exe C:\github\projects\hms-stem-cleaner\hms_stem_cleaner_app.py --test-layer2b`
-- **Rebuild Standalone EXE:** `python.exe C:\github\projects\hms-stem-cleaner\build_standalone_exe.py`
-- **Update & Push DEV_LOG.md:** `python.exe C:\github\projects\hms-stem-cleaner\update_dev_notebook.py --push`
+### Current v1.5.0 PowerShell Commands
+- **Launch the current Web-DAW:** `python.exe .\hms_web_daw_launcher.py`
+- **Run the Track 2 DSP self-test:** `python.exe .\hms_stem_cleaner_app.py --self-test-track2`
+- **Run the Track 1 DSP self-test:** `python.exe .\hms_dsp_v15_core.py --self-test`
+- **Run the Track 1 render tests:** `python.exe .\test_v15_track1_render.py --self-test`
+- **Verify the bridge:** `python.exe .\hms_web_daw_launcher.py --test-bridge`
+- **Build the Windows installer:** `python.exe .\build_v1_4_windows_installer.py` (requires the build tools described in that script)
 
 ---
 
 ## 7. Quick Copy-Paste Prompt for Future AI Chat Sessions
-> We are working on the HMS Stem Cleaner & Headless VST3 Master Engine (v1.0.0) at C:\github\projects\hms-stem-cleaner (GitHub: [https://github.com/bizmarke75/hms-stem-cleaner](https://github.com/bizmarke75/hms-stem-cleaner)). Please read the attached DEV_LOG.md for our single-file Layer 1-3 architecture (hms_stem_cleaner_app.py), verified VST3 C++ parameter keys, and anti-echo DSP math, and follow the modular-python-builder skill (one function at a time with [RUN]/[SUCCESS]/[ERROR] logs and isolated verification snippets).
+> We are working on the HMS Unified Studio Suite v1.5.0 in the `bizmarke75/hms-stem-cleaner` repository. Read `README.md` for current setup and workflow details, and `HANDOFF_COPILOT_v1.5.0.md` for Track 1/2 implementation status and known validation gaps. Treat the early sections of `DEV_LOG.md` as historical v1.0 notes; do not assume the old single-file architecture or commands still describe the current suite.
 
 
 ---
@@ -201,7 +204,7 @@ This utility automates the sorting, de-echoing, VST3 DSP cleanup, bus gluing, an
 
 ## 11. v1.5.0 Track 1 + Track 2 DSP and Web-DAW Integration (2026-12-03)
 - **Track 1:** Integrated voice-activated music ducking, Sub-Bass Mono/Weight, and the 4x oversampled true-peak limiter into master rendering, including `glue_only` override forwarding.
-- **Track 2:** Added an adaptive vocal rider and 5.5–8.5 kHz de-esser to the vocal bus. The Web-DAW exposes rider range (0–9 dB, default ±4 dB) and maximum de-esser reduction (0–12 dB, default 4 dB); both effects run automatically during backend cleanup/render and can be disabled at zero.
-- **Web-DAW controls:** Added resettable/persisted Sub-Bass sliders and independent A/B audio-file slots. The A/B selector switches files at the current playback position when possible; BYPASS/DSP is a separate preview mode.
+- **Track 2:** Added an adaptive vocal rider and 5.5–8.5 kHz de-esser to the vocal bus during master rendering. The Web-DAW exposes rider range (0–9 dB, default ±4 dB) and maximum de-esser reduction (0–12 dB, default 4 dB); both effects can be disabled at zero.
+- **Web-DAW controls:** Added resettable/persisted Sub-Bass sliders and independent A/B audio-file slots. The A/B selector switches files at the current playback position when possible; BYPASS/DSP is a separate preview mode. Generated multi-pass recipes now carry current mix and Track 1/2 render settings and restore them when loaded.
 - **Verification:** Track 1 DSP, Track 1 Tier 2/Tier 3 render, Track 2 DSP, JSON preset round-trip, Python syntax, inline JavaScript syntax, Sub-Bass reset/import/payload, A/B switching, and `git diff --check` passed.
 - **Release caveats:** Track 2 tests use synthetic fixtures; real-vocal listening remains pending. The local browser A/B player does not execute backend Track 2 DSP. Installer metadata is set to 1.5.0, but the Windows installer has not been built.
