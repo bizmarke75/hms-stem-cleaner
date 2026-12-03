@@ -3,7 +3,7 @@ import os
 import time
 import traceback
 
-# Default 9-lever mixer and VST3 configuration
+# Default mixer controls and VST3 configuration
 DEFAULT_MIX_PRESET = {
     "mix_style": "heavy",
     "vocal_gate_db": -33.0,
@@ -18,6 +18,8 @@ DEFAULT_MIX_PRESET = {
         "mjuc_makeup": 1.5,
         "chow_rhythm_drive": 0.35,
         "master_ceiling_db": -0.3,
+        "v15_deesser_max_reduction_db": 4.0,
+        "v15_vocal_rider_range_db": 4.0,
     },
 }
 
@@ -162,9 +164,16 @@ if __name__ == "__main__":
             bus_weights={"Vocals": 1.08, "Rhythm": 1.04, "Music": 0.90},
             vocal_gate_db=-33.0,
             mix_style="heavy",
-            vst_overrides={"nova_music_pocket_db": -2.8, "chow_rhythm_drive": 0.40},
+            vst_overrides={
+                "nova_music_pocket_db": -2.8,
+                "chow_rhythm_drive": 0.40,
+                "v15_deesser_max_reduction_db": 5.2,
+                "v15_vocal_rider_range_db": 3.8,
+            },
         )
         loaded_dict = load_song_mix_json(tmp_dir)
         assert loaded_dict is not None, "Failed to load saved JSON!"
         assert loaded_dict["bus_weights"]["Music"] == 0.90, "Music weight mismatch!"
+        assert loaded_dict["vst_overrides"]["v15_deesser_max_reduction_db"] == 5.2, "De-esser setting mismatch!"
+        assert loaded_dict["vst_overrides"]["v15_vocal_rider_range_db"] == 3.8, "Vocal rider setting mismatch!"
         print("[SUCCESS] Isolated JSON Save/Load verification passed 100%!")

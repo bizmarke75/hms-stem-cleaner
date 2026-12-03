@@ -9,7 +9,7 @@
 ## What This Suite Does
 1. **Splits full songs into stems** directly inside the Web-DAW via MVSep Cloud (Single-Pass or Free-Tier Safe Sequential Multi-Pass).
 2. **Cleans stem bleed, mud, harshness, and slapback echo** headlessly in 64-bit C++ memory using **TDR Nova**, **MJUCjr**, and **CHOWTapeModel** (with automatic native Pedalboard DSP fallback if any VST3 is not installed).
-3. **Glues stems into Vocals, Rhythm, and Music buses** and renders a phase-tight **24-bit Master WAV** (`<Song_Name>_MASTER_MIX.wav`) with real-time stereo L/R PCM waveform auditing.
+3. **Glues stems into Vocals, Rhythm, and Music buses**, applies adaptive vocal level riding and 5.5–8.5 kHz de-essing before master summing, then renders a phase-tight **24-bit Master WAV** (`<Song_Name>_MASTER_MIX.wav`) with real-time stereo L/R PCM waveform auditing.
 
 ---
 

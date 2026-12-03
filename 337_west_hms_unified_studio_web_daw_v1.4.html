@@ -546,7 +546,7 @@
 
         <button onclick="switchMainTab('console')" id="tab-btn-console" class="studio-btn px-3 py-1.5 rounded-md font-mono font-semibold text-xs bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 shadow-[0_0_12px_rgba(0,255,136,0.15)]">
 
-          <i class="fa-solid fa-sliders mr-1.5"></i>9-SLIDER VST3 CONSOLE
+          <i class="fa-solid fa-sliders mr-1.5"></i>11-CONTROL MIX CONSOLE
 
         </button>
 
@@ -726,9 +726,19 @@
 
               <i class="fa-solid fa-folder-open"></i>
 
-              <span>Load WAV / Master</span>
+              <span>Load A</span>
 
-              <input id="audio-file-input" type="file" accept="audio/*" class="hidden" onchange="loadUserAudioFile(event)" />
+              <input id="audio-file-a-input" type="file" accept="audio/*" class="hidden" onchange="loadUserAudioFile(event, 'A')" />
+
+            </label>
+
+            <label class="studio-btn px-2.5 py-1 rounded bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 font-mono text-[11px] cursor-pointer flex items-center gap-1">
+
+              <i class="fa-solid fa-folder-open"></i>
+
+              <span>Load B</span>
+
+              <input id="audio-file-b-input" type="file" accept="audio/*" class="hidden" onchange="loadUserAudioFile(event, 'B')" />
 
             </label>
 
@@ -738,7 +748,7 @@
 
           <span id="loaded-track-badge" class="font-mono text-[11px] text-slate-400 bg-[#090b10] px-2.5 py-1 rounded border border-slate-800 truncate max-w-[260px]">
 
-            Audition Deck: Ready (Load WAV or Click Test Signal)
+            A: No file | B: No file
 
           </span>
 
@@ -746,21 +756,41 @@
 
 
 
-        <!-- Right: A/B Bypass & Mix Style Mode Selector -->
+        <!-- Right: A/B File Selector, DSP Mode & Mix Style Mode Selector -->
 
         <div class="flex flex-wrap items-center gap-2">
 
+          <div class="flex items-center gap-1 bg-[#090b10] p-0.5 rounded-lg border border-sky-500/40 font-mono text-[11px]">
+
+            <span class="px-1 text-sky-300 font-semibold">AUDITION:</span>
+
+            <button onclick="setAuditionSource('A')" id="ab-source-a-btn" aria-pressed="true" class="px-2.5 py-1 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40 font-semibold">
+
+              A
+
+            </button>
+
+            <button onclick="setAuditionSource('B')" id="ab-source-b-btn" aria-pressed="false" class="px-2.5 py-1 rounded text-slate-400 hover:text-white">
+
+              B
+
+            </button>
+
+          </div>
+
           <div class="flex items-center bg-[#090b10] p-0.5 rounded-lg border border-slate-800 font-mono text-[11px]">
+
+            <span class="px-1 text-slate-400 font-semibold">PROCESS:</span>
 
             <button onclick="setABMode('raw')" id="ab-raw-btn" class="px-2.5 py-1 rounded text-slate-400 hover:text-white">
 
-              A: RAW STEMS
+              BYPASS
 
             </button>
 
             <button onclick="setABMode('master')" id="ab-master-btn" class="px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-semibold">
 
-              B: HMS 24-BIT MASTER
+              DSP
 
             </button>
 
@@ -880,7 +910,7 @@
 
     <!-- ======================================================================= -->
 
-    <!-- TAB 1: 9-SLIDER VST3 CONSOLE & HEADLESS EXECUTION ENGINE                -->
+    <!-- TAB 1: 11-CONTROL MIX CONSOLE & HEADLESS EXECUTION ENGINE               -->
 
     <!-- ======================================================================= -->
 
@@ -958,7 +988,7 @@
 
             </label>
 
-            <button onclick="resetAll9Sliders()" class="studio-btn px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 font-mono text-[11px]" title="Reset All 9 Sliders to HMS Defaults">
+            <button onclick="resetAllMixerControls()" class="studio-btn px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 font-mono text-[11px]" title="Reset All Mixer Controls to HMS Defaults">
 
               <i class="fa-solid fa-rotate-left"></i>
 
@@ -972,7 +1002,7 @@
 
 
 
-      <!-- THE 9-SLIDER HARDWARE MIXING CONSOLE & ROTARY VST3 RACK -->
+      <!-- THE 11-CONTROL HARDWARE MIXING CONSOLE & ROTARY VST3 RACK -->
 
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
 
@@ -1187,6 +1217,56 @@
         </section>
 
       </div>
+
+      <!-- HMS_V15_SUB_BASS_UI_MARKER_CONTROLS_START -->
+      <section class="rack-panel rounded-xl p-3.5 border border-emerald-500/25 bg-gradient-to-br from-slate-900 via-[#10151f] to-[#1a1712] shadow-[0_0_24px_rgba(16,185,129,0.06)]" aria-labelledby="sub-bass-controls-title">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2 mb-3">
+          <div>
+            <h2 id="sub-bass-controls-title" class="font-mono font-bold text-xs tracking-wider text-emerald-300 uppercase">
+              <i class="fa-solid fa-wave-square mr-1.5"></i>V15 SUB-BASS MONO &amp; WEIGHT
+            </h2>
+            <p class="font-mono text-[10px] text-slate-400 mt-1">Low-frequency crossover and weight for the rendered master</p>
+          </div>
+          <span class="font-mono text-[10px] text-amber-300 bg-amber-500/10 px-2.5 py-1 rounded-full border border-amber-500/25">
+            SUB CONTROL · 60–250 Hz · ±3 dB
+          </span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div class="bg-gradient-to-br from-cyan-950/30 to-[#0a0d14] p-3.5 rounded-lg border border-cyan-500/25 hover:border-cyan-400/50 transition-colors">
+            <div class="flex items-center justify-between gap-2 mb-2">
+              <label for="slider-v15_sub_xover_hz" class="font-mono font-bold text-[11px] text-cyan-200">SUB MONO CROSSOVER</label>
+              <output id="val-v15_sub_xover_hz" for="slider-v15_sub_xover_hz" class="font-mono font-bold text-xs text-cyan-200 bg-[#090b10] px-2 py-0.5 rounded border border-cyan-500/30">145 Hz</output>
+            </div>
+            <input id="slider-v15_sub_xover_hz" name="v15_sub_xover_hz" type="range" min="60" max="250" step="1" value="145"
+              aria-label="Sub-bass mono crossover frequency"
+              class="fader-input"
+              style="--thumb-glow: rgba(34,211,238,0.8);"
+              oninput="updateParam('v15_sub_xover_hz', this.value)"
+              ondblclick="updateParam('v15_sub_xover_hz', 145)" />
+            <div class="flex justify-between text-[10px] font-mono text-slate-500 mt-1">
+              <span>60 Hz</span><span>Default: 145 Hz</span><span>250 Hz</span>
+            </div>
+          </div>
+
+          <div class="bg-gradient-to-br from-amber-950/25 to-[#0a0d14] p-3.5 rounded-lg border border-amber-500/25 hover:border-amber-400/50 transition-colors">
+            <div class="flex items-center justify-between gap-2 mb-2">
+              <label for="slider-v15_sub_weight_db" class="font-mono font-bold text-[11px] text-amber-200">SUB WEIGHT</label>
+              <output id="val-v15_sub_weight_db" for="slider-v15_sub_weight_db" class="font-mono font-bold text-xs text-amber-200 bg-[#090b10] px-2 py-0.5 rounded border border-amber-500/30">+1.1 dB</output>
+            </div>
+            <input id="slider-v15_sub_weight_db" name="v15_sub_weight_db" type="range" min="-3" max="3" step="0.1" value="1.1"
+              aria-label="Sub-bass weight in decibels"
+              class="fader-input"
+              style="--thumb-glow: rgba(251,191,36,0.8);"
+              oninput="updateParam('v15_sub_weight_db', this.value)"
+              ondblclick="updateParam('v15_sub_weight_db', 1.1)" />
+            <div class="flex justify-between text-[10px] font-mono text-slate-500 mt-1">
+              <span>-3.0 dB</span><span class="text-amber-300/70">Default: +1.1 dB</span><span>+3.0 dB</span>
+            </div>
+          </div>
+        </div>
+      </section>
+      <!-- HMS_V15_SUB_BASS_UI_MARKER_CONTROLS_END -->
 
 
 
@@ -1750,7 +1830,7 @@
 
   <!-- ========================================================================= -->
 
-  <!-- UNIFIED v1.4 ENGINE: 9-SLIDER RACK + REAL VAULT + FLAC MVSEP + RECIPES    -->
+  <!-- UNIFIED v1.5 ENGINE: 11-CONTROL RACK + REAL VAULT + FLAC MVSEP + RECIPES -->
 
   <!-- ========================================================================= -->
 
@@ -1758,7 +1838,7 @@
 
     // -------------------------------------------------------------------------
 
-    // 1. STUDIO STATE & 9-SLIDER CONFIGURATION
+    // 1. STUDIO STATE & 11-CONTROL CONFIGURATION
 
     // -------------------------------------------------------------------------
 
@@ -1780,7 +1860,15 @@
 
       rhythm_tape_drive: 0.35,
 
-      master_ceiling_db: -0.3, v15_sub_xover_hz: 145.0, v15_sub_weight_db: 1.1
+      master_ceiling_db: -0.3,
+
+      v15_sub_xover_hz: 145.0,
+
+      v15_sub_weight_db: 1.1,
+
+      v15_deesser_max_reduction_db: 4.0,
+
+      v15_vocal_rider_range_db: 4.0
 
     };
 
@@ -1812,7 +1900,11 @@
 
       { key: 'rhythm_tape_drive', num: '8', title: 'CHOWTAPE RHYTHM DRIVE', subtitle: 'Analog Tape Saturation', min: 0.0, max: 1.0, step: 0.01, unit: '', color: '#fab387', decimals: 2 },
 
-      { key: 'master_ceiling_db', num: '9', title: 'MASTER BRICKWALL CEILING', subtitle: '24-Bit True Peak Limiter', min: -2.0, max: -0.1, step: 0.1, unit: ' dB', color: '#a6e3a1', decimals: 1 }
+      { key: 'master_ceiling_db', num: '9', title: 'MASTER BRICKWALL CEILING', subtitle: '24-Bit True Peak Limiter', min: -2.0, max: -0.1, step: 0.1, unit: ' dB', color: '#a6e3a1', decimals: 1 },
+
+      { key: 'v15_deesser_max_reduction_db', num: '10', title: 'VOCAL DE-ESSER', subtitle: '5.5–8.5 kHz Max Attenuation', min: 0.0, max: 12.0, step: 0.1, unit: ' dB', color: '#89dceb', decimals: 1 },
+
+      { key: 'v15_vocal_rider_range_db', num: '11', title: 'DYNAMIC VOCAL RIDER', subtitle: 'Adaptive Vocal Level Range ±', min: 0.0, max: 9.0, step: 0.1, unit: ' dB', color: '#cba6f7', decimals: 1 }
 
     ];
 
@@ -2634,7 +2726,7 @@
 
     // -------------------------------------------------------------------------
 
-    // 6. HARDWARE ROTARY KNOBS & 9-SLIDER SYNC
+    // 6. HARDWARE ROTARY KNOBS & 11-CONTROL SYNC
 
     // -------------------------------------------------------------------------
 
@@ -2852,9 +2944,12 @@
 
     function updateParam(key, rawValue) {
 
-      const val = parseFloat(rawValue);
+      let val = parseFloat(rawValue);
 
       if (Number.isNaN(val)) return;
+
+      if (key === 'v15_sub_xover_hz') val = Math.max(60, Math.min(250, val));
+      if (key === 'v15_sub_weight_db') val = Math.max(-3, Math.min(3, val));
 
       studioState[key] = val;
 
@@ -2872,7 +2967,15 @@
 
       if (badge) {
 
-        badge.textContent = rotaryCfg ? `${val.toFixed(rotaryCfg.decimals)}${rotaryCfg.unit}` : val.toFixed(2);
+        if (rotaryCfg) {
+          badge.textContent = `${val.toFixed(rotaryCfg.decimals)}${rotaryCfg.unit}`;
+        } else if (key === 'v15_sub_xover_hz') {
+          badge.textContent = `${val.toFixed(0)} Hz`;
+        } else if (key === 'v15_sub_weight_db') {
+          badge.textContent = `${val >= 0 ? '+' : ''}${val.toFixed(1)} dB`;
+        } else {
+          badge.textContent = val.toFixed(2);
+        }
 
       }
 
@@ -2896,11 +2999,11 @@
 
 
 
-    function resetAll9Sliders() {
+    function resetAllMixerControls() {
 
       Object.entries(STUDIO_DEFAULTS).forEach(([k, v]) => updateParam(k, v));
 
-      logConsole('[INFO] Reset all 9 VST3 & Bus Sliders to HMS Studio defaults.');
+      logConsole('[INFO] Reset all mixer controls to HMS Studio defaults.');
 
     }
 
@@ -2967,6 +3070,9 @@
       const destDir = document.getElementById('input-dest-dir').value.trim();
 
       const mixStyle = document.getElementById('mix-style-select').value;
+      const subBassOverrides = typeof window.hmsGetV15SubBassOverrides === "function"
+        ? window.hmsGetV15SubBassOverrides()
+        : { v15_sub_xover_hz: 145.0, v15_sub_weight_db: 1.1 };
 
       return {
 
@@ -2999,11 +3105,13 @@
           mjuc_compress: studioState.mjuc_compress,
 
           mjuc_makeup: studioState.mjuc_makeup,
-
           rhythm_tape_drive: studioState.rhythm_tape_drive,
           master_ceiling_db: studioState.master_ceiling_db,
-          v15_sub_xover_hz: (typeof window.hmsGetV15SubBassOverrides === "function" ? window.hmsGetV15SubBassOverrides().v15_sub_xover_hz : 145.0),
-          v15_sub_weight_db: (typeof window.hmsGetV15SubBassOverrides === "function" ? window.hmsGetV15SubBassOverrides().v15_sub_weight_db : 1.1)
+          v15_sub_xover_hz: subBassOverrides.v15_sub_xover_hz,
+          v15_sub_weight_db: subBassOverrides.v15_sub_weight_db,
+
+          v15_deesser_max_reduction_db: studioState.v15_deesser_max_reduction_db,
+          v15_vocal_rider_range_db: studioState.v15_vocal_rider_range_db
 
         }
 
@@ -3035,7 +3143,7 @@
 
       URL.revokeObjectURL(url);
 
-      logConsole(`[SUCCESS] Saved 9-Slider Mix Preset -> ${fileName}`);
+      logConsole(`[SUCCESS] Saved 11-Control Mix Preset -> ${fileName}`);
 
     }
 
@@ -3074,8 +3182,10 @@
             Object.entries(data.vst_overrides).forEach(([k, v]) => updateParam(k, v));
 
           }
-
-          logConsole(`[SUCCESS] Loaded 9-Slider Mix JSON from "${file.name}".`);
+          if (typeof window.hmsApplyV15SubBassPreset === 'function') {
+            window.hmsApplyV15SubBassPreset(data);
+          }
+          logConsole(`[SUCCESS] Loaded Mix JSON from "${file.name}".`);
 
         } catch (err) {
 
@@ -3108,6 +3218,12 @@
     let audioElement = null;
 
     let mediaSourceNode = null;
+
+    const auditionSources = { A: null, B: null };
+
+    let activeAuditionSlot = 'A';
+
+    let audioSourceLoadToken = 0;
 
     let synthInterval = null;
 
@@ -3215,41 +3331,114 @@
 
 
 
-    function loadUserAudioFile(event) {
+    function updateAuditionDeckUI() {
+
+      const sourceAButton = document.getElementById('ab-source-a-btn');
+      const sourceBButton = document.getElementById('ab-source-b-btn');
+      const badge = document.getElementById('loaded-track-badge');
+      const fileA = auditionSources.A ? auditionSources.A.file.name : 'No file';
+      const fileB = auditionSources.B ? auditionSources.B.file.name : 'No file';
+
+      if (badge) {
+        badge.textContent = `A: ${fileA} | B: ${fileB} | Active: ${activeAuditionSlot}`;
+        badge.title = `A: ${fileA}\nB: ${fileB}`;
+      }
+      if (sourceAButton) {
+        const active = activeAuditionSlot === 'A';
+        sourceAButton.setAttribute('aria-pressed', String(active));
+        sourceAButton.className = active
+          ? 'px-2.5 py-1 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40 font-semibold'
+          : 'px-2.5 py-1 rounded text-slate-400 hover:text-white';
+      }
+      if (sourceBButton) {
+        const active = activeAuditionSlot === 'B';
+        sourceBButton.setAttribute('aria-pressed', String(active));
+        sourceBButton.className = active
+          ? 'px-2.5 py-1 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40 font-semibold'
+          : 'px-2.5 py-1 rounded text-slate-400 hover:text-white';
+      }
+    }
+
+
+    function setAuditionSource(slot, autoplay = false) {
+
+      const source = auditionSources[slot];
+      if (!source) {
+        logConsole(`[WARN] Load an audio file into slot ${slot} before selecting it.`);
+        return;
+      }
+
+      const wasPlaying = Boolean(audioElement && !audioElement.paused);
+      const resumeAt = audioElement && Number.isFinite(audioElement.currentTime)
+        ? audioElement.currentTime
+        : 0;
+      const shouldPlay = autoplay || wasPlaying;
+
+      activeAuditionSlot = slot;
+      updateAuditionDeckUI();
+      ensureAudioContext();
+      stopSynthDemo();
+
+      if (!audioElement) {
+        audioElement = new Audio();
+        audioElement.crossOrigin = 'anonymous';
+        mediaSourceNode = audioCtx.createMediaElementSource(audioElement);
+        mediaSourceNode.connect(pocketFilterNode);
+        audioElement.addEventListener('ended', () => stopAudioPlayback());
+      }
+
+      if (audioElement.src === source.url) {
+        if (autoplay && audioElement.paused) {
+          audioElement.play().then(() => setTransportState(true)).catch((error) => {
+            logConsole(`[ERROR] Could not play slot ${slot}: ${error.message}`);
+          });
+        }
+        return;
+      }
+
+      audioElement.pause();
+      setTransportState(false);
+      const loadToken = ++audioSourceLoadToken;
+      audioElement.addEventListener('loadedmetadata', () => {
+        if (loadToken !== audioSourceLoadToken || activeAuditionSlot !== slot) return;
+        if (Number.isFinite(audioElement.duration)) {
+          audioElement.currentTime = Math.min(resumeAt, Math.max(0, audioElement.duration - 0.01));
+          playheadProgress = audioElement.duration > 0
+            ? audioElement.currentTime / audioElement.duration
+            : 0;
+        }
+        drawWaveformCanvas();
+        if (shouldPlay) {
+          audioElement.play().then(() => setTransportState(true)).catch((error) => {
+            logConsole(`[ERROR] Could not play slot ${slot}: ${error.message}`);
+          });
+        }
+      }, { once: true });
+      audioElement.addEventListener('error', () => {
+        if (loadToken !== audioSourceLoadToken) return;
+        setTransportState(false);
+        logConsole(`[ERROR] Could not decode audio file in slot ${slot}.`);
+      }, { once: true });
+      audioElement.src = source.url;
+      audioElement.load();
+    }
+
+
+    function loadUserAudioFile(event, slot) {
 
       const file = event.target.files[0];
 
       if (!file) return;
 
-      ensureAudioContext();
-
-      stopSynthDemo();
-
-
-
       const url = URL.createObjectURL(file);
 
-      if (!audioElement) {
-
-        audioElement = new Audio();
-
-        audioElement.crossOrigin = 'anonymous';
-
-        mediaSourceNode = audioCtx.createMediaElementSource(audioElement);
-
-        mediaSourceNode.connect(pocketFilterNode);
-
-        audioElement.addEventListener('ended', () => stopAudioPlayback());
-
-      }
-
-      audioElement.src = url;
-
-      document.getElementById('loaded-track-badge').textContent = `Track: ${file.name}`;
-
-      logConsole(`[SUCCESS] Loaded local audio "${file.name}" into Web Audio A/B Deck.`);
-
-      toggleAudioPlayback(true);
+      const previousSource = auditionSources[slot];
+      auditionSources[slot] = { file, url };
+      updateAuditionDeckUI();
+      logConsole(`[SUCCESS] Loaded "${file.name}" into A/B audition slot ${slot}.`);
+      setAuditionSource(slot, true);
+      if (previousSource) URL.revokeObjectURL(previousSource.url);
+      event.target.value = '';
 
     }
 
@@ -3329,7 +3518,7 @@
 
       document.getElementById('btn-synth-demo').classList.add('ring-2', 'ring-emerald-400');
 
-      logConsole('[RUN] Test Stem Signal active — move the 9 sliders to audition real-time EQ/gain.');
+      logConsole('[RUN] Test Stem Signal active — adjust mixer controls to audition real-time DSP.');
 
 
 
@@ -3895,7 +4084,7 @@
 
         mstBtn.className = 'px-2.5 py-1 rounded text-slate-400 hover:text-white';
 
-        logConsole('[INFO] A/B Audition switched to A: RAW UNCLEANED STEMS.');
+        logConsole('[INFO] Processing mode set to BYPASS.');
 
       } else {
 
@@ -3903,7 +4092,7 @@
 
         rawBtn.className = 'px-2.5 py-1 rounded text-slate-400 hover:text-white';
 
-        logConsole('[INFO] A/B Audition switched to B: HMS 24-BIT MASTER.');
+        logConsole('[INFO] Processing mode set to DSP.');
 
       }
 
@@ -3971,7 +4160,7 @@
 
       navigator.clipboard?.writeText(JSON.stringify(buildCurrentMixPayload(), null, 2));
 
-      logConsole('[SUCCESS] Copied current 9-Slider JSON payload to clipboard.');
+      logConsole('[SUCCESS] Copied current 11-Control JSON payload to clipboard.');
 
     }
 
@@ -6408,7 +6597,8 @@
             if (data.vst_overrides && typeof updateParam === "function") {
               Object.entries(data.vst_overrides).forEach(([k, v]) => updateParam(k, v));
             }
-            if (typeof logConsole === "function") logConsole(`[SUCCESS] Loaded 9-Slider Mix JSON from "${res.filename}".`);
+            if (typeof window.hmsApplyV15SubBassPreset === "function") window.hmsApplyV15SubBassPreset(data);
+            if (typeof logConsole === "function") logConsole(`[SUCCESS] Loaded Mix JSON from "${res.filename}".`);
           }
         } catch (err) {
           if (typeof logConsole === "function") logConsole(`[ERROR] Failed loading JSON: ${err}`);
@@ -7829,20 +8019,24 @@
     return Number(val.toFixed(2));
   }
 
-  function hmsWriteNum(elId, val, fallbackVal, minVal, maxVal) {
+  function hmsWriteNum(key, val, fallbackVal, minVal, maxVal) {
     if (typeof val !== "number" || !Number.isFinite(val)) return;
     var clamped = val;
     if (typeof minVal === "number" && clamped < minVal) clamped = minVal;
     if (typeof maxVal === "number" && clamped > maxVal) clamped = maxVal;
-    var el = document.getElementById(elId);
+    if (typeof updateParam === "function") {
+      updateParam(key, clamped);
+      return;
+    }
+    var el = document.getElementById("slider-" + key);
     if (el) el.value = clamped.toFixed(1);
   }
 
-  // Reads current Sub Crossover (Hz) and Sub Weight (dB) values from the DOM controls
+  // Reads the live Sub-Bass sliders for mix payloads and presets
   window.hmsGetV15SubBassOverrides = function() {
     return {
-      v15_sub_xover_hz: hmsReadNum("v15-sub-xover-hz", 145.0, 60.0, 250.0),
-      v15_sub_weight_db: hmsReadNum("v15-sub-weight-db", 1.1, -3.0, 3.0)
+      v15_sub_xover_hz: hmsReadNum("slider-v15_sub_xover_hz", 145.0, 60.0, 250.0),
+      v15_sub_weight_db: hmsReadNum("slider-v15_sub_weight_db", 1.1, -3.0, 3.0)
     };
   };
 
@@ -7864,25 +8058,12 @@
     var src = (presetOrOverrides && typeof presetOrOverrides === "object")
       ? (presetOrOverrides.vst_overrides || presetOrOverrides)
       : {};
-    hmsWriteNum("v15-sub-xover-hz", src.v15_sub_xover_hz, 145.0, 60.0, 250.0);
-    hmsWriteNum("v15-sub-weight-db", src.v15_sub_weight_db, 1.1, -3.0, 3.0);
+    hmsWriteNum("v15_sub_xover_hz", src.v15_sub_xover_hz, 145.0, 60.0, 250.0);
+    hmsWriteNum("v15_sub_weight_db", src.v15_sub_weight_db, 1.1, -3.0, 3.0);
   };
 })();
 /* HMS_V15_SUB_BASS_UI_MARKER_JS_END */
 </script>
-
-<!-- HMS_V15_SUB_BASS_UI_MARKER_CONTROLS_START -->
-<div class="hms-v15-sub-bass-panel" data-hms-v15-sub-controls="true" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:10px 0;padding:8px 10px;border:1px solid #2b2f36;border-radius:6px;background:#121417;">
-  <label for="v15-sub-xover-hz" style="display:flex;align-items:center;gap:6px;font-size:12px;color:#d6d0c5;">
-    <span>Sub Crossover (Hz)</span>
-    <input id="v15-sub-xover-hz" name="v15_sub_xover_hz" type="number" step="5.0" min="60.0" max="250.0" value="145.0" style="width:74px;padding:3px 6px;background:#0b0c0e;color:#f5f5f5;border:1px solid #3a3f47;border-radius:4px;" />
-  </label>
-  <label for="v15-sub-weight-db" style="display:flex;align-items:center;gap:6px;font-size:12px;color:#d6d0c5;">
-    <span>Sub Weight (dB)</span>
-    <input id="v15-sub-weight-db" name="v15_sub_weight_db" type="number" step="0.1" min="-3.0" max="3.0" value="1.1" style="width:74px;padding:3px 6px;background:#0b0c0e;color:#f5f5f5;border:1px solid #3a3f47;border-radius:4px;" />
-  </label>
-</div>
-<!-- HMS_V15_SUB_BASS_UI_MARKER_CONTROLS_END -->
 
 
 </body>
