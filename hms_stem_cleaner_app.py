@@ -12,6 +12,8 @@ import shutil
 import argparse
 import threading
 import traceback
+from concurrent.futures import ThreadPoolExecutor
+from functools import wraps
 
 # ==============================================================================
 # MIX SETTINGS JSON MANAGER HOOK (AUTO-SAVE & LOAD PRESETS)
@@ -57,6 +59,27 @@ from pedalboard import (
 from pedalboard.io import AudioFile
 
 DEFAULT_FL_PROJECTS_DIR = Path(r"C:\Users\racer\OneDrive\Documents\Image-Line\FL Studio\Projects")
+
+# JUCE binds its message thread to the first external-plugin load; keep all VST3
+# loading, resetting, and rendering on one persistent worker thread.
+_VST3_HOST_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="HMS-VST3")
+_VST3_HOST_THREAD_ID = None
+
+
+def _vst3_host_thread(function):
+    @wraps(function)
+    def wrapper(*args, **kwargs):
+        if threading.get_ident() == _VST3_HOST_THREAD_ID:
+            return function(*args, **kwargs)
+
+        def invoke():
+            global _VST3_HOST_THREAD_ID
+            _VST3_HOST_THREAD_ID = threading.get_ident()
+            return function(*args, **kwargs)
+
+        return _VST3_HOST_EXECUTOR.submit(invoke).result()
+
+    return wrapper
 
 
 # ==============================================================================
@@ -985,6 +1008,7 @@ def apply_v15_vocal_deesser(
     return _v15_apply_frame_gain(signal, -reduction_db, hop, attenuated_component=band)
 
 
+@_vst3_host_thread
 def render_master_mixdown(
     dest_song_dir,
     song_name=None,
@@ -1337,6 +1361,7 @@ def analyze_and_autotune_song(source_dir):
         return profile
 
 
+@_vst3_host_thread
 def execute_stem_cleanup(
     source_dir,
     dest_root=None,
