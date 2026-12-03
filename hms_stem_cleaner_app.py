@@ -29,6 +29,8 @@ except Exception:
             "mjuc_makeup": 1.5,
             "chow_rhythm_drive": 0.35,
             "master_ceiling_db": -0.3,
+            "v15_deesser_max_reduction_db": 4.0,
+            "v15_vocal_rider_range_db": 4.0,
         },
     }
     def save_song_mix_json(*args, **kwargs):
@@ -830,6 +832,159 @@ def suppress_vocal_bleed_in_music(music_buf, vocals_buf, sr, max_duck_db=-3.2):
         return music_buf
 
 
+def _v15_validate_audio(audio: np.ndarray, sample_rate: int) -> np.ndarray:
+    signal = np.asarray(audio, dtype=np.float32)
+    if signal.ndim != 2 or signal.shape[0] == 0:
+        raise ValueError("Audio must be a non-empty channels-by-frames array.")
+    if sample_rate <= 0:
+        raise ValueError("Sample rate must be greater than zero.")
+    return signal
+
+
+def _v15_frame_rms(audio: np.ndarray, sample_rate: int, frame_ms: float = 10.0) -> tuple[np.ndarray, int]:
+    hop = max(1, int(round(sample_rate * frame_ms / 1000.0)))
+    frame_count = (audio.shape[1] + hop - 1) // hop
+    padded_frames = frame_count * hop
+    padded = np.pad(audio, ((0, 0), (0, padded_frames - audio.shape[1])))
+    frames = padded.reshape(audio.shape[0], frame_count, hop)
+    rms = np.sqrt(np.mean(np.square(frames, dtype=np.float64), axis=(0, 2)))
+    return rms.astype(np.float32), hop
+
+
+def _v15_smooth_frames(
+    values: np.ndarray,
+    sample_rate: int,
+    hop: int,
+    attack_ms: float,
+    release_ms: float,
+    start_at_first: bool = False,
+) -> np.ndarray:
+    if values.size == 0:
+        return values.astype(np.float32, copy=True)
+
+    attack_coeff = np.exp(-hop / (sample_rate * max(attack_ms, 0.1) / 1000.0))
+    release_coeff = np.exp(-hop / (sample_rate * max(release_ms, 0.1) / 1000.0))
+    smoothed = np.empty(values.shape, dtype=np.float32)
+    current = float(values[0]) if start_at_first else 0.0
+    for index, value in enumerate(values):
+        target = float(value)
+        coeff = attack_coeff if target > current else release_coeff
+        current = coeff * current + (1.0 - coeff) * target
+        smoothed[index] = current
+    return smoothed
+
+
+def _v15_apply_frame_gain(
+    audio: np.ndarray,
+    gain_db: np.ndarray,
+    hop: int,
+    attenuated_component: np.ndarray | None = None,
+) -> np.ndarray:
+    output = np.empty_like(audio, dtype=np.float32)
+    for index, frame_gain_db in enumerate(gain_db):
+        start = index * hop
+        end = min(start + hop, audio.shape[1])
+        next_gain_db = float(gain_db[min(index + 1, len(gain_db) - 1)])
+        ramp_db = np.linspace(float(frame_gain_db), next_gain_db, end - start, endpoint=False, dtype=np.float32)
+        gain = np.power(10.0, ramp_db / 20.0).astype(np.float32)
+        if attenuated_component is None:
+            output[:, start:end] = audio[:, start:end] * gain
+        else:
+            output[:, start:end] = audio[:, start:end] - attenuated_component[:, start:end] * (1.0 - gain)
+    return output
+
+
+def _v15_control_value(vst_overrides: dict, key: str, default: float, maximum: float) -> float:
+    try:
+        value = float(vst_overrides.get(key, default))
+    except (TypeError, ValueError) as ex:
+        raise ValueError(f"{key} must be a finite number.") from ex
+    if not np.isfinite(value):
+        raise ValueError(f"{key} must be a finite number.")
+    return float(np.clip(value, 0.0, maximum))
+
+
+def apply_v15_vocal_rider(
+    audio: np.ndarray,
+    sample_rate: int,
+    max_adjustment_db: float = 4.0,
+) -> np.ndarray:
+    signal = _v15_validate_audio(audio, sample_rate)
+    try:
+        max_adjustment_db = float(max_adjustment_db)
+    except (TypeError, ValueError) as ex:
+        raise ValueError("Vocal rider range must be a finite number.") from ex
+    if not np.isfinite(max_adjustment_db):
+        raise ValueError("Vocal rider range must be a finite number.")
+    max_adjustment_db = float(np.clip(max_adjustment_db, 0.0, 9.0))
+    if max_adjustment_db == 0.0 or signal.shape[1] == 0:
+        return signal.copy()
+
+    rms, hop = _v15_frame_rms(signal, sample_rate)
+    envelope = _v15_smooth_frames(rms, sample_rate, hop, attack_ms=35.0, release_ms=220.0, start_at_first=True)
+    envelope_db = 20.0 * np.log10(envelope + 1e-8)
+    active = envelope_db > -58.0
+    if np.count_nonzero(active) < 2:
+        return signal.copy()
+
+    target_db = float(np.median(envelope_db[active]))
+    desired_gain_db = np.clip(target_db - envelope_db, -max_adjustment_db, max_adjustment_db)
+    desired_gain_db[~active] = 0.0
+    smoothed_gain_db = _v15_smooth_frames(
+        desired_gain_db,
+        sample_rate,
+        hop,
+        attack_ms=90.0,
+        release_ms=320.0,
+        start_at_first=True,
+    )
+    return _v15_apply_frame_gain(signal, smoothed_gain_db, hop)
+
+
+def apply_v15_vocal_deesser(
+    audio: np.ndarray,
+    sample_rate: int,
+    max_reduction_db: float = 4.0,
+) -> np.ndarray:
+    signal = _v15_validate_audio(audio, sample_rate)
+    try:
+        max_reduction_db = float(max_reduction_db)
+    except (TypeError, ValueError) as ex:
+        raise ValueError("De-esser reduction must be a finite number.") from ex
+    if not np.isfinite(max_reduction_db):
+        raise ValueError("De-esser reduction must be a finite number.")
+    max_reduction_db = float(np.clip(max_reduction_db, 0.0, 12.0))
+    if max_reduction_db == 0.0 or signal.shape[1] == 0:
+        return signal.copy()
+    if sample_rate <= 17_000:
+        print(f"[INFO] Skipping 5.5–8.5 kHz vocal de-esser at unsupported sample rate: {sample_rate} Hz.")
+        return signal.copy()
+
+    band = Pedalboard([
+        HighpassFilter(cutoff_frequency_hz=5500.0),
+        LowpassFilter(cutoff_frequency_hz=8500.0),
+    ])(signal, sample_rate)
+    band = np.ascontiguousarray(band, dtype=np.float32)
+    band_rms, hop = _v15_frame_rms(band, sample_rate)
+    band_envelope = _v15_smooth_frames(
+        band_rms,
+        sample_rate,
+        hop,
+        attack_ms=4.0,
+        release_ms=85.0,
+    )
+    band_db = 20.0 * np.log10(band_envelope + 1e-8)
+    reduction_db = np.minimum(max_reduction_db, np.maximum(0.0, (band_db + 26.0) * (2.0 / 3.0)))
+    reduction_db = _v15_smooth_frames(
+        reduction_db,
+        sample_rate,
+        hop,
+        attack_ms=3.0,
+        release_ms=90.0,
+    )
+    return _v15_apply_frame_gain(signal, -reduction_db, hop, attenuated_component=band)
+
+
 def render_master_mixdown(
     dest_song_dir,
     song_name=None,
@@ -856,6 +1011,7 @@ def render_master_mixdown(
             "Rhythm": 0.92,
             "Music":  0.76
         }
+    vst_overrides = vst_overrides or {}
 
     print("=" * 75)
     print(f"[RUN] Starting Headless Bus Glue & Master Mixdown for: {song_name}")
@@ -948,6 +1104,21 @@ def render_master_mixdown(
             ])
             bus_buffers["Vocals"] = np.ascontiguousarray(
                 vox_tightener(bus_buffers["Vocals"], target_sr), dtype=np.float32
+            )
+            rider_range_db = _v15_control_value(vst_overrides, "v15_vocal_rider_range_db", 4.0, 9.0)
+            print(f"[RUN] Applying pre-master vocal rider (±{rider_range_db:.1f} dB) to [Vocals] bus...")
+            bus_buffers["Vocals"] = apply_v15_vocal_rider(
+                bus_buffers["Vocals"], target_sr, max_adjustment_db=rider_range_db
+            )
+            deesser_reduction_db = _v15_control_value(
+                vst_overrides, "v15_deesser_max_reduction_db", 4.0, 12.0
+            )
+            print(
+                f"[RUN] Applying 5.5–8.5 kHz vocal de-esser "
+                f"(max {deesser_reduction_db:.1f} dB) to [Vocals] bus..."
+            )
+            bus_buffers["Vocals"] = apply_v15_vocal_deesser(
+                bus_buffers["Vocals"], target_sr, max_reduction_db=deesser_reduction_db
             )
 
         for bus_name, b_buf in bus_buffers.items():
@@ -1279,7 +1450,8 @@ def execute_stem_cleanup(
             dest_song_dir=manifest["dest_song_dir"],
             song_name=manifest["song_name"],
             vst3_status=manifest["vst3_status"],
-            bus_weights=bus_weights
+            bus_weights=bus_weights,
+            vst_overrides=vst_overrides,
         )
         summary["glued_bus_files"] = master_res.get("glued_bus_paths", [])
         summary["master_wav_path"] = master_res.get("master_wav_path")
@@ -2384,15 +2556,120 @@ def _attach_9_sliders_and_json_to_hms_gui():
 _attach_9_sliders_and_json_to_hms_gui()
 
 
+def _run_v15_track2_self_test() -> None:
+    import tempfile
+
+    sample_rate = 48_000
+    print("[RUN] Running isolated v1.5 Track 2 DSP self-test...")
+    try:
+        with tempfile.TemporaryDirectory(prefix="hms_v15_track2_") as temp_dir:
+            sample_count = sample_rate * 4
+            time_axis = np.arange(sample_count, dtype=np.float64) / sample_rate
+            amplitude = np.where(time_axis < 2.0, 0.04, 0.30)
+            rider_source = np.vstack((
+                amplitude * np.sin(2.0 * np.pi * 220.0 * time_axis),
+                amplitude * np.sin(2.0 * np.pi * 220.0 * time_axis),
+            )).astype(np.float32)
+            rider_path = os.path.join(temp_dir, "vocal_rider_fixture.wav")
+            assert write_wav_atomic(rider_path, rider_source, sample_rate), "Could not write rider fixture."
+            with AudioFile(rider_path) as audio_file:
+                rider_fixture = np.ascontiguousarray(audio_file.read(audio_file.frames), dtype=np.float32)
+            rider_fixture_original = rider_fixture.copy()
+
+            rider_result = apply_v15_vocal_rider(rider_fixture, sample_rate, max_adjustment_db=4.0)
+            rider_repeat = apply_v15_vocal_rider(rider_fixture, sample_rate, max_adjustment_db=4.0)
+            assert np.all(np.isfinite(rider_result)), "Vocal rider produced non-finite audio."
+            assert np.allclose(rider_result, rider_repeat), "Vocal rider output is not deterministic."
+            quiet_slice = rider_fixture[:, int(0.25 * sample_rate):int(1.75 * sample_rate)]
+            loud_slice = rider_fixture[:, int(2.25 * sample_rate):int(3.75 * sample_rate)]
+            quiet_after = rider_result[:, int(0.25 * sample_rate):int(1.75 * sample_rate)]
+            loud_after = rider_result[:, int(2.25 * sample_rate):int(3.75 * sample_rate)]
+            input_gap_db = abs(
+                20.0 * np.log10(np.sqrt(np.mean(loud_slice ** 2)) + 1e-8)
+                - 20.0 * np.log10(np.sqrt(np.mean(quiet_slice ** 2)) + 1e-8)
+            )
+            output_gap_db = abs(
+                20.0 * np.log10(np.sqrt(np.mean(loud_after ** 2)) + 1e-8)
+                - 20.0 * np.log10(np.sqrt(np.mean(quiet_after ** 2)) + 1e-8)
+            )
+            assert output_gap_db < input_gap_db - 3.0, "Vocal rider did not reduce the quiet/loud level gap."
+            assert np.array_equal(rider_fixture, rider_fixture_original), "Vocal rider modified its input fixture."
+
+            deesser_time = np.arange(sample_rate * 2, dtype=np.float64) / sample_rate
+            sibilance_gate = ((deesser_time >= 0.5) & (deesser_time < 1.5)).astype(np.float64)
+            deesser_mono = (
+                0.08 * np.sin(2.0 * np.pi * 220.0 * deesser_time)
+                + sibilance_gate * 0.28 * np.sin(2.0 * np.pi * 6800.0 * deesser_time)
+            )
+            deesser_source = np.vstack((deesser_mono, deesser_mono)).astype(np.float32)
+            deesser_path = os.path.join(temp_dir, "deesser_fixture.wav")
+            assert write_wav_atomic(deesser_path, deesser_source, sample_rate), "Could not write de-esser fixture."
+            with AudioFile(deesser_path) as audio_file:
+                deesser_fixture = np.ascontiguousarray(audio_file.read(audio_file.frames), dtype=np.float32)
+            deesser_fixture_original = deesser_fixture.copy()
+
+            deesser_result = apply_v15_vocal_deesser(deesser_fixture, sample_rate, max_reduction_db=4.0)
+            deesser_repeat = apply_v15_vocal_deesser(deesser_fixture, sample_rate, max_reduction_db=4.0)
+            assert np.all(np.isfinite(deesser_result)), "De-esser produced non-finite audio."
+            assert np.allclose(deesser_result, deesser_repeat), "De-esser output is not deterministic."
+
+            def projected_tone_rms(signal: np.ndarray, frequency: float) -> float:
+                start = int(0.75 * sample_rate)
+                end = int(1.25 * sample_rate)
+                segment = signal[0, start:end].astype(np.float64)
+                phase = 2.0 * np.pi * frequency * np.arange(segment.size) / sample_rate
+                cosine = 2.0 * np.mean(segment * np.cos(phase))
+                sine = 2.0 * np.mean(segment * np.sin(phase))
+                return float(np.sqrt(cosine * cosine + sine * sine) / np.sqrt(2.0))
+
+            high_before = projected_tone_rms(deesser_fixture, 6800.0)
+            high_after = projected_tone_rms(deesser_result, 6800.0)
+            low_before = projected_tone_rms(deesser_fixture, 220.0)
+            low_after = projected_tone_rms(deesser_result, 220.0)
+            assert high_after < high_before * 0.85, "De-esser did not reduce the 6.8 kHz sibilance."
+            assert abs(20.0 * np.log10((low_after + 1e-8) / (low_before + 1e-8))) < 0.5, (
+                "De-esser altered the 220 Hz vocal fundamental."
+            )
+            assert np.array_equal(deesser_fixture, deesser_fixture_original), "De-esser modified its input fixture."
+
+            assert np.array_equal(
+                apply_v15_vocal_rider(rider_fixture, sample_rate, max_adjustment_db=0.0),
+                rider_fixture,
+            ), "A zero vocal-rider range must leave audio unchanged."
+            assert np.array_equal(
+                apply_v15_vocal_deesser(deesser_fixture, sample_rate, max_reduction_db=0.0),
+                deesser_fixture,
+            ), "A zero de-esser range must leave audio unchanged."
+            try:
+                apply_v15_vocal_rider(rider_fixture, 0, max_adjustment_db=4.0)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("Vocal rider did not reject a zero sample rate.")
+
+            print(
+                f"[SUCCESS] Track 2 self-test passed: vocal level gap "
+                f"{input_gap_db:.1f} -> {output_gap_db:.1f} dB; "
+                f"6.8 kHz attenuation {20.0 * np.log10(high_after / high_before):.1f} dB."
+            )
+    except Exception:
+        print("[ERROR] v1.5 Track 2 DSP self-test failed:")
+        print(traceback.format_exc())
+        raise
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="HMS Stem Cleaner Single-File Application")
     parser.add_argument("--source", type=str, default=None, help="Run headless CLI cleanup on source folder")
     parser.add_argument("--dest", type=str, default=None, help="Destination root folder for CLI mode")
     parser.add_argument("--live", action="store_true", help="Execute live render in CLI mode")
     parser.add_argument("--test-layer2b", action="store_true", help="Run full headless verification self-test")
+    parser.add_argument("--self-test-track2", action="store_true", help="Run isolated v1.5 Track 2 DSP self-test")
     args = parser.parse_args()
 
-    if args.test_layer2b:
+    if args.self_test_track2:
+        _run_v15_track2_self_test()
+    elif args.test_layer2b:
         _verify_layer2b_full_dsp_pipeline()
     elif args.source:
         execute_stem_cleanup(

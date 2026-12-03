@@ -233,7 +233,16 @@ class HMSWebDawBridge:
                 )
                 return {"status": "ok", "mode": mode, "summary": summary}
             if mode == "glue_only":
-                return {"status": "ok", "mode": "glue_only", "result": self.hms_app.render_master_mixdown(dest_song_dir=song_dir, bus_weights=bus_weights, vocal_gate_db=vocal_gate_db, vst_overrides=vst_overrides)}
+                return {
+                    "status": "ok",
+                    "mode": "glue_only",
+                    "result": self.hms_app.render_master_mixdown(
+                        dest_song_dir=song_dir,
+                        bus_weights=bus_weights,
+                        vocal_gate_db=vocal_gate_db,
+                        vst_overrides=vst_overrides,
+                    ),
+                }
             if mode == "rollback":
                 song_name = os.path.basename(os.path.normpath(song_dir))
                 ok = self.hms_app.restore_song_checkpoint(song_name)
