@@ -177,7 +177,7 @@
       "live_sync": {
         "source": "OK",
         "exe": "Not built",
-        "git": "Branch 2481637"
+        "git": "Merged to main (b61993e)"
       }
     },
     {
@@ -193,7 +193,7 @@
       "live_sync": {
         "source": "OK",
         "exe": "Not built",
-        "git": "Branch 2481637"
+        "git": "Merged to main (b61993e)"
       }
     },
     {
@@ -211,7 +211,7 @@
       "live_sync": {
         "source": "OK",
         "exe": "Not built",
-        "git": "Branch 2481637"
+        "git": "Merged to main (b61993e)"
       }
     }
   ]

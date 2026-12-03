@@ -668,10 +668,87 @@ def _hms_attach_v1_4_bridge_methods():
             self._push_ui_log(f"[ERROR] Native JSON picker failed:\n{err}")
             return {"status": "error", "error": err}
 
-    def generate_recipe(self, audio_path, style_hint="Auto-Detect"):
+    def generate_recipe(self, audio_path, style_hint="Auto-Detect", mix_settings=None):
         """Generates a 4-pass Free-Tier Safe .hms_recipe.json (with Gemini customization if key is set)."""
         self._push_ui_log(f"[RUN] Generating Multi-Pass Recipe ({style_hint}) for: {audio_path}")
         try:
+            import math as _math
+
+            mix_defaults = {
+                "schema_version": "1.5.0",
+                "mix_style": "heavy",
+                "vocal_gate_db": -33.0,
+                "bus_weights": {"Vocals": 1.08, "Rhythm": 1.04, "Music": 0.90},
+                "vst_overrides": {
+                    "nova_music_pocket_db": -2.5,
+                    "mjuc_compress": 18.0,
+                    "mjuc_makeup": 1.5,
+                    "rhythm_tape_drive": 0.35,
+                    "master_ceiling_db": -0.3,
+                    "v15_sub_xover_hz": 145.0,
+                    "v15_sub_weight_db": 1.1,
+                    "v15_deesser_max_reduction_db": 4.0,
+                    "v15_vocal_rider_range_db": 4.0,
+                },
+            }
+            raw_settings = mix_settings if isinstance(mix_settings, dict) else {}
+            raw_weights = raw_settings.get("bus_weights", {})
+            raw_overrides = raw_settings.get("vst_overrides", {})
+
+            def _bounded_number(raw_value, default, minimum, maximum):
+                if isinstance(raw_value, bool):
+                    return default
+                try:
+                    value = float(raw_value)
+                except (TypeError, ValueError):
+                    return default
+                if not _math.isfinite(value):
+                    return default
+                return round(max(minimum, min(maximum, value)), 3)
+
+            style = str(raw_settings.get("mix_style") or "").strip().lower()
+            if style not in ("auto", "heavy", "acoustic"):
+                hint = str(style_hint or "").lower()
+                style = "acoustic" if "acoustic" in hint else "heavy" if "heavy" in hint else "auto"
+            normalized_mix_settings = {
+                "schema_version": "1.5.0",
+                "mix_style": style,
+                "vocal_gate_db": _bounded_number(
+                    raw_settings.get("vocal_gate_db", mix_defaults["vocal_gate_db"]),
+                    mix_defaults["vocal_gate_db"],
+                    -48.0,
+                    -18.0,
+                ),
+                "bus_weights": {},
+                "vst_overrides": {},
+            }
+            for bus_name, default in mix_defaults["bus_weights"].items():
+                normalized_mix_settings["bus_weights"][bus_name] = _bounded_number(
+                    raw_weights.get(bus_name, default) if isinstance(raw_weights, dict) else default,
+                    default,
+                    0.4,
+                    1.6,
+                )
+            override_ranges = {
+                "nova_music_pocket_db": (-6.0, 0.0),
+                "mjuc_compress": (0.0, 40.0),
+                "mjuc_makeup": (0.0, 6.0),
+                "rhythm_tape_drive": (0.0, 1.0),
+                "master_ceiling_db": (-2.0, -0.1),
+                "v15_sub_xover_hz": (60.0, 250.0),
+                "v15_sub_weight_db": (-3.0, 3.0),
+                "v15_deesser_max_reduction_db": (0.0, 12.0),
+                "v15_vocal_rider_range_db": (0.0, 9.0),
+            }
+            for key, default in mix_defaults["vst_overrides"].items():
+                minimum, maximum = override_ranges[key]
+                normalized_mix_settings["vst_overrides"][key] = _bounded_number(
+                    raw_overrides.get(key, default) if isinstance(raw_overrides, dict) else default,
+                    default,
+                    minimum,
+                    maximum,
+                )
+
             norm_audio = _os.path.normpath(str(audio_path or "").strip())
             if not norm_audio or not _os.path.isfile(norm_audio):
                 msg = f"Master audio file not found: {norm_audio}"
@@ -684,6 +761,7 @@ def _hms_attach_v1_4_bridge_methods():
             recipe = {
                 "recipe_name": f"{song_base} — HMS Free-Tier Safe 4-Pass Recipe",
                 "end_user_overview": f"Sequential 1-job-at-a-time stem extraction tailored for {style_hint}.",
+                "mix_settings": normalized_mix_settings,
                 "passes": [
                     {
                         "pass_id": 1,
@@ -730,7 +808,8 @@ def _hms_attach_v1_4_bridge_methods():
                     prompt = (
                         f"Create an HMS Multi-Pass MVSep recipe JSON for track '{song_base}' "
                         f"with style '{style_hint}'. Keep all passes Free-Tier Safe (sep_type 40, 63, 20, 37). "
-                        f"Return strictly valid JSON matching this exact structure: {_json.dumps(recipe)}"
+                        f"Return strictly valid JSON matching this exact structure: {_json.dumps(recipe)}. "
+                        "Do not change or remove mix_settings."
                     )
                     raw_txt, used_model = ai_bridge._query_gemini_with_model_fallback(
                         prompt, gemini_key, log_callback=lambda m: self._push_ui_log(m)
@@ -738,6 +817,7 @@ def _hms_attach_v1_4_bridge_methods():
                     parsed = _json.loads(raw_txt)
                     if isinstance(parsed.get("passes"), list) and parsed["passes"]:
                         recipe = parsed
+                        recipe["mix_settings"] = normalized_mix_settings
                         source_used = used_model
                         self._push_ui_log(f"[SUCCESS] Gemini ({used_model}) generated custom recipe!")
                 except Exception as gx:
@@ -1138,6 +1218,37 @@ if __name__ == "__main__":
         assert st.get("status") == "ok" and st.get("engine_loaded") is True
         blocked = b.start_mvsep_separation({"sep_type": 26, "output_format": 1, "free_tier_safe": True})
         assert blocked.get("status") == "error" and "Free-Tier Safe Mode" in blocked.get("message", "")
+        import json as _json
+        import tempfile as _tempfile
+        from pathlib import Path as _Path
+
+        b.ai_bridge = None
+        with _tempfile.TemporaryDirectory(prefix="hms_recipe_settings_") as temp_dir:
+            master_path = _Path(temp_dir) / "recipe_test.wav"
+            master_path.write_bytes(b"recipe test fixture")
+            supplied_settings = {
+                "mix_style": "acoustic",
+                "vocal_gate_db": -27.0,
+                "bus_weights": {"Vocals": 1.2, "Rhythm": 0.9, "Music": 1.1},
+                "vst_overrides": {
+                    "master_ceiling_db": -0.8,
+                    "v15_sub_xover_hz": 132.0,
+                    "v15_sub_weight_db": 0.7,
+                    "v15_deesser_max_reduction_db": 5.5,
+                    "v15_vocal_rider_range_db": 3.5,
+                },
+            }
+            generated = b.generate_recipe(str(master_path), "Acoustic / Dynamic Rock", supplied_settings)
+            assert generated.get("status") == "ok", generated
+            saved_recipe = _json.loads(_Path(generated["saved_path"]).read_text(encoding="utf-8"))
+            recipe_settings = saved_recipe["mix_settings"]
+            assert recipe_settings["mix_style"] == "acoustic"
+            assert recipe_settings["vst_overrides"]["v15_sub_xover_hz"] == 132.0
+            assert recipe_settings["vst_overrides"]["v15_sub_weight_db"] == 0.7
+            assert recipe_settings["vst_overrides"]["v15_deesser_max_reduction_db"] == 5.5
+            assert recipe_settings["vst_overrides"]["v15_vocal_rider_range_db"] == 3.5
+            assert recipe_settings["vst_overrides"]["master_ceiling_db"] == -0.8
+            print("[SUCCESS] Recipe mix settings persisted with Track 1/2 overrides.")
         print(f"[SUCCESS] v{APP_VERSION} SELF-CONTAINED BRIDGE & FREE-TIER GUARDRAILS PASSED 100%!")
     elif args.test_server:
         ok, srv = ensure_local_rest_server_running(port=8765)
