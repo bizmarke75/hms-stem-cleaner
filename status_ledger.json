@@ -163,6 +163,38 @@
         "exe": "v1.4.1",
         "git": "Synced"
       }
+    },
+    {
+      "id": "UPG-150-01",
+      "category": "UPGRADE",
+      "modules": [
+        "hms_dsp_v15_core.py",
+        "test_v15_track1_render.py"
+      ],
+      "description": "Built v1.5.0 Track 1 DSP core (Voice-Activated Ducking, Sub-145 Hz Bass Mono, 4x True Peak Limiter) and preview renderer",
+      "status": "VERIFIED",
+      "updated_at": "2026-12-02 20:35",
+      "live_sync": {
+        "source": "OK",
+        "exe": "Stale",
+        "git": "Uncommitted"
+      }
+    },
+    {
+      "id": "UPG-150-02",
+      "category": "UPGRADE",
+      "modules": [
+        "hms_stem_cleaner_app.py",
+        "patch_v15_track1_into_app.py"
+      ],
+      "description": "Wired v1.5.0 Track 1 DSP (Voice-Activated Ducking, Sub-145 Hz Bass Mono, 4x True Peak Limiter) into hms_stem_cleaner_app.py",
+      "status": "VERIFIED",
+      "updated_at": "2026-12-02 20:53",
+      "live_sync": {
+        "source": "OK",
+        "exe": "Stale",
+        "git": "Uncommitted"
+      }
     }
   ]
 }

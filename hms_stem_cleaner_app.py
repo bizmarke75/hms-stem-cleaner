@@ -787,37 +787,45 @@ def resolve_hms_mix_style(song_dir, requested_mode=None):
     return "heavy"
 
 
-def suppress_vocal_bleed_in_music(music_buf, vocals_buf, sr):
+def suppress_vocal_bleed_in_music(music_buf, vocals_buf, sr, max_duck_db=-3.2):
+    # HMS_V15_TRACK1_INTEGRATED_MARKER
+    """
+    v1.5.0 Track 1: Voice-Activated Dynamic Music Ducking (Solo-Safe Carving).
+    Replaces static full-song Mid cutting with a smoothed sidechain envelope driven
+    by the isolated Vocals stem so instrumental drops keep 100% full guitar weight.
+    Expects and returns Pedalboard stereo arrays of shape (2, N).
+    """
     if HMS_MIX_STYLE_ACTIVE == 'acoustic':
         print('[INFO] [ACOUSTIC MODE] Bypassing Mid-channel guitar carve to preserve centered guitars & solos.')
         return music_buf
-    """
-    Decomposes the stereo Music buffer into Mid and Side, notches out center-channel
-    vocal reverb bleed (420 Hz & 1.8 kHz), and attenuates Mid bleed by 2.5 dB.
-    """
-    print("[RUN] Applying Mid/Side Ghost-Vocal Echo Suppression to [Music] bus...")
+
+    print("[RUN] [v1.5.0 Track 1] Applying Voice-Activated Dynamic Music Ducking to [Music] bus...")
     try:
-        mid = 0.5 * (music_buf[0] + music_buf[1])
-        side = 0.5 * (music_buf[0] - music_buf[1])
+        from hms_dsp_v15_core import apply_voice_activated_music_ducking
 
-        mid_2d = np.ascontiguousarray(np.vstack([mid, mid]), dtype=np.float32)
-        de_echo_eq = Pedalboard([
-            HighpassFilter(cutoff_frequency_hz=135.0),
-            PeakFilter(cutoff_frequency_hz=420.0, gain_db=-4.0, q=1.4),
-            PeakFilter(cutoff_frequency_hz=1800.0, gain_db=-3.5, q=1.2)
-        ])
-        mid_cleaned = de_echo_eq(mid_2d, sr)[0]
+        # Transpose Pedalboard (2, N) -> Core DSP (N, 2)
+        music_nx2 = np.ascontiguousarray(music_buf[:2, :].T, dtype=np.float32)
+        vocals_nx2 = np.ascontiguousarray(vocals_buf[:2, :].T, dtype=np.float32)
 
-        mid_final = mid_cleaned * 0.75
-        side_final = side * 1.10
-
-        left_out = mid_final + side_final
-        right_out = mid_final - side_final
-        result = np.ascontiguousarray(np.vstack([left_out, right_out]), dtype=np.float32)
-        print("[SUCCESS] Mid/Side Ghost-Vocal Echo Suppression applied to [Music] bus.")
+        duck_depth = -abs(float(max_duck_db))
+        ducked_nx2, _ = apply_voice_activated_music_ducking(
+            music_stereo=music_nx2,
+            vocals_stereo=vocals_nx2,
+            sample_rate=int(sr),
+            threshold_db=-34.0,
+            knee_range_db=18.0,
+            max_duck_db=duck_depth,
+            attack_ms=15.0,
+            release_ms=140.0,
+            band_low_hz=350.0,
+            band_high_hz=3600.0,
+            side_duck_ratio=0.30,
+        )
+        result = np.ascontiguousarray(ducked_nx2.T, dtype=np.float32)
+        print("[SUCCESS] [v1.5.0 Track 1] Voice-Activated Dynamic Ducking applied to [Music] bus.")
         return result
     except Exception:
-        print("[ERROR] Failed applying Mid/Side echo suppression, returning original buffer:")
+        print("[ERROR] [v1.5.0 Track 1] Dynamic Ducking failed — falling back to original [Music] buffer:")
         print(traceback.format_exc())
         return music_buf
 
@@ -927,8 +935,10 @@ def render_master_mixdown(
             bus_buffers[bus_name] = np.ascontiguousarray(bus_sum, dtype=np.float32)
 
         if "Music" in bus_buffers and "Vocals" in bus_buffers:
+            _v15_ovr = vst_overrides if isinstance(vst_overrides, dict) else {}
+            _duck_db = float(_v15_ovr.get("v15_duck_max_db", _v15_ovr.get("nova_music_pocket_db", -3.2)))
             bus_buffers["Music"] = suppress_vocal_bleed_in_music(
-                bus_buffers["Music"], bus_buffers["Vocals"], target_sr
+                bus_buffers["Music"], bus_buffers["Vocals"], target_sr, max_duck_db=_duck_db
             )
 
         if "Vocals" in bus_buffers:
@@ -953,6 +963,30 @@ def render_master_mixdown(
 
         master_raw = np.ascontiguousarray(master_raw, dtype=np.float32)
 
+        _v15_ovr = vst_overrides if isinstance(vst_overrides, dict) else {}
+        _ceiling_dbtp = min(-0.1, float(_v15_ovr.get("master_ceiling_db", -0.5)))
+        _sub_xover_hz = float(_v15_ovr.get("v15_sub_xover_hz", 145.0))
+        _sub_weight_db = float(_v15_ovr.get("v15_sub_weight_db", 0.6))
+        _v15_track1_active = False
+
+        # [v1.5.0 Track 1] Function 2: Pre-Glue Sub-145 Hz Bass Mono & Low-End Weight Recovery
+        try:
+            from hms_dsp_v15_core import apply_sub_bass_mono_and_weight, apply_true_peak_limiter
+            _master_nx2, _mono_stats = apply_sub_bass_mono_and_weight(
+                stereo_audio=np.ascontiguousarray(master_raw[:2, :].T, dtype=np.float32),
+                sample_rate=int(target_sr),
+                crossover_hz=_sub_xover_hz,
+                mono_blend=1.0,
+                sub_weight_db=_sub_weight_db,
+                sub_rumble_hpf_hz=25.0,
+            )
+            master_raw = np.ascontiguousarray(_master_nx2.T, dtype=np.float32)
+            result["v15_sub_mono_stats"] = _mono_stats
+            _v15_track1_active = True
+        except Exception:
+            print("[ERROR] [v1.5.0 Track 1] Sub-Bass Mono failed — continuing with raw stereo bus:")
+            print(traceback.format_exc())
+
         print("[RUN] Building Master Bus Finishing Chain...")
         master_chain = Pedalboard([HighpassFilter(cutoff_frequency_hz=28.0)])
 
@@ -968,10 +1002,34 @@ def render_master_mixdown(
 
         master_chain.append(Compressor(threshold_db=-12.0, ratio=2.0, attack_ms=25.0, release_ms=120.0))
         master_chain.append(Gain(gain_db=1.0))
-        master_chain.append(Limiter(threshold_db=-0.3, release_ms=40.0))
+
+        # Only append 1x Pedalboard Limiter as fallback when v1.5.0 4x True-Peak Limiter is unavailable
+        if not _v15_track1_active:
+            master_chain.append(Limiter(threshold_db=_ceiling_dbtp, release_ms=40.0))
 
         print("[RUN] Rendering Master Stereo Buffer through Master Bus Chain...")
         master_finished = np.ascontiguousarray(master_chain(master_raw, target_sr), dtype=np.float32)
+
+        # [v1.5.0 Track 1] Function 3: 4x Oversampled True-Peak Lookahead Limiter
+        if _v15_track1_active:
+            try:
+                _limited_nx2, _lim_stats = apply_true_peak_limiter(
+                    stereo_audio=np.ascontiguousarray(master_finished[:2, :].T, dtype=np.float32),
+                    sample_rate=int(target_sr),
+                    ceiling_dbtp=_ceiling_dbtp,
+                    input_drive_db=0.0,
+                    lookahead_ms=3.0,
+                    release_ms=65.0,
+                    oversample=4,
+                )
+                master_finished = np.ascontiguousarray(_limited_nx2.T, dtype=np.float32)
+                result["true_peak_dbtp"] = _lim_stats.get("output_true_peak_dbtp")
+                result["v15_limiter_stats"] = _lim_stats
+            except Exception:
+                print("[ERROR] [v1.5.0 Track 1] 4x True-Peak Limiter failed — applying Pedalboard fallback limiter:")
+                print(traceback.format_exc())
+                _fb_lim = Pedalboard([Limiter(threshold_db=_ceiling_dbtp, release_ms=40.0)])
+                master_finished = np.ascontiguousarray(_fb_lim(master_finished, target_sr), dtype=np.float32)
 
         master_wav_path = os.path.join(norm_dest, f"{song_name}_MASTER_MIX.wav")
         if write_wav_atomic(master_wav_path, master_finished, samplerate=target_sr, bit_depth=24):
@@ -981,8 +1039,9 @@ def render_master_mixdown(
         elapsed = round(time.time() - t0, 2)
         result["peak_db"] = peak_db
 
+        tp_str = f" | True Peak: {result.get('true_peak_dbtp')} dBTP" if result.get("true_peak_dbtp") is not None else ""
         print("=" * 75)
-        print(f"[SUCCESS] MASTER MIX RENDERED in {elapsed}s! (Peak: {peak_db} dBFS)")
+        print(f"[SUCCESS] MASTER MIX RENDERED in {elapsed}s! (Peak: {peak_db} dBFS{tp_str})")
         print(f"          Master File : {master_wav_path}")
         print("=" * 75)
         return result

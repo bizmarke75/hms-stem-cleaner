@@ -1,8 +1,8 @@
 # HMS Unified Studio Suite — Repair, Upgrade & Update Status Log
 **Owner:** Charles Pinkerton Sr. / 337 West Productions
 **Active Release Target:** `v1.4.1`
-**Last Audited:** 2026-12-02 19:07
-**Lifecycle Summary:** `OPEN`: 0 | `PATCHED`: 0 | `VERIFIED`: 0 | `BUILT`: 0 | `PUSHED`: 10
+**Last Audited:** 2026-12-02 20:53
+**Lifecycle Summary:** `OPEN`: 0 | `PATCHED`: 0 | `VERIFIED`: 2 | `BUILT`: 0 | `PUSHED`: 10
 
 ---
 
@@ -29,6 +29,8 @@
 | `2026-12-02 19:07` | `UPG-141-08` | **UPGRADE** | `hms_telemetry_bridge.py`, `telemetry_ui.py`, `337_west_hms_unified_studio_web_daw_v1.4.html` | Added 12s sliding-RMS Hotzone detector, 80-bar energy envelope, and renderTelemetryResult() UI panel | `PUSHED` | `OK` | `v1.4.1` | `Synced` |
 | `2026-12-02 19:07` | `FIX-141-09` | **REPAIR** | `hms_telemetry_bridge.py`, `telemetry_ui.py`, `337_west_hms_unified_studio_web_daw_v1.4.html` | Added 120-bin RMS Energy Curve, 16-band log Spectral Heatmap, and Hotzone window canvas rendering | `PUSHED` | `OK` | `v1.4.1` | `Synced` |
 | `2026-12-02 19:07` | `FIX-141-10` | **REPAIR** | `337_west_hms_unified_studio_web_daw_v1.4.html`, `hms_wav_telemetry.py` | Excluded Telemetry canvases from L4957 A/B mirror loop, purged stacked patch blocks, and wired 120-bin RMS + 16-band Heatmap + Hotzone DSP | `PUSHED` | `OK` | `v1.4.1` | `Synced` |
+| `2026-12-02 20:35` | `UPG-150-01` | **UPGRADE** | `hms_dsp_v15_core.py`, `test_v15_track1_render.py` | Built v1.5.0 Track 1 DSP core (Voice-Activated Ducking, Sub-145 Hz Bass Mono, 4x True Peak Limiter) and preview renderer | `VERIFIED` | `OK` | `Stale` | `Uncommitted` |
+| `2026-12-02 20:53` | `UPG-150-02` | **UPGRADE** | `hms_stem_cleaner_app.py`, `patch_v15_track1_into_app.py` | Wired v1.5.0 Track 1 DSP (Voice-Activated Ducking, Sub-145 Hz Bass Mono, 4x True Peak Limiter) into hms_stem_cleaner_app.py | `VERIFIED` | `OK` | `Stale` | `Uncommitted` |
 
 ---
 

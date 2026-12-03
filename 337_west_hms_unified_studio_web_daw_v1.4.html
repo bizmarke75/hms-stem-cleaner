@@ -1780,7 +1780,7 @@
 
       rhythm_tape_drive: 0.35,
 
-      master_ceiling_db: -0.3
+      master_ceiling_db: -0.3, v15_sub_xover_hz: 145.0, v15_sub_weight_db: 1.1
 
     };
 
@@ -3000,7 +3000,10 @@
 
           mjuc_makeup: studioState.mjuc_makeup,
 
-          rhythm_tape_drive: studioState.rhythm_tape_drive
+          rhythm_tape_drive: studioState.rhythm_tape_drive,
+          master_ceiling_db: studioState.master_ceiling_db,
+          v15_sub_xover_hz: (typeof window.hmsGetV15SubBassOverrides === "function" ? window.hmsGetV15SubBassOverrides().v15_sub_xover_hz : 145.0),
+          v15_sub_weight_db: (typeof window.hmsGetV15SubBassOverrides === "function" ? window.hmsGetV15SubBassOverrides().v15_sub_weight_db : 1.1)
 
         }
 
@@ -7814,7 +7817,74 @@
     if (window.__HMS_SCANNED_TELEMETRY_DATA__) paintAll(window.__HMS_SCANNED_TELEMETRY_DATA__);
   });
 })();
+
+/* HMS_V15_SUB_BASS_UI_MARKER_JS_START */
+(function() {
+  function hmsReadNum(elId, fallbackVal, minVal, maxVal) {
+    var el = document.getElementById(elId);
+    var parsed = el ? parseFloat(el.value) : NaN;
+    var val = Number.isFinite(parsed) ? parsed : fallbackVal;
+    if (typeof minVal === "number" && val < minVal) val = minVal;
+    if (typeof maxVal === "number" && val > maxVal) val = maxVal;
+    return Number(val.toFixed(2));
+  }
+
+  function hmsWriteNum(elId, val, fallbackVal, minVal, maxVal) {
+    if (typeof val !== "number" || !Number.isFinite(val)) return;
+    var clamped = val;
+    if (typeof minVal === "number" && clamped < minVal) clamped = minVal;
+    if (typeof maxVal === "number" && clamped > maxVal) clamped = maxVal;
+    var el = document.getElementById(elId);
+    if (el) el.value = clamped.toFixed(1);
+  }
+
+  // Reads current Sub Crossover (Hz) and Sub Weight (dB) values from the DOM controls
+  window.hmsGetV15SubBassOverrides = function() {
+    return {
+      v15_sub_xover_hz: hmsReadNum("v15-sub-xover-hz", 145.0, 60.0, 250.0),
+      v15_sub_weight_db: hmsReadNum("v15-sub-weight-db", 1.1, -3.0, 3.0)
+    };
+  };
+
+  // Merges v15_sub_xover_hz and v15_sub_weight_db into any target vst_overrides object
+  window.hmsAttachV15SubBassOverrides = function(overridesObj) {
+    var target = (overridesObj && typeof overridesObj === "object") ? overridesObj : {};
+    var subCfg = window.hmsGetV15SubBassOverrides();
+    if (typeof target.v15_sub_xover_hz !== "number") {
+      target.v15_sub_xover_hz = subCfg.v15_sub_xover_hz;
+    }
+    if (typeof target.v15_sub_weight_db !== "number") {
+      target.v15_sub_weight_db = subCfg.v15_sub_weight_db;
+    }
+    return target;
+  };
+
+  // Hydrates Sub Crossover & Sub Weight inputs when presets/settings load into the UI
+  window.hmsApplyV15SubBassPreset = function(presetOrOverrides) {
+    var src = (presetOrOverrides && typeof presetOrOverrides === "object")
+      ? (presetOrOverrides.vst_overrides || presetOrOverrides)
+      : {};
+    hmsWriteNum("v15-sub-xover-hz", src.v15_sub_xover_hz, 145.0, 60.0, 250.0);
+    hmsWriteNum("v15-sub-weight-db", src.v15_sub_weight_db, 1.1, -3.0, 3.0);
+  };
+})();
+/* HMS_V15_SUB_BASS_UI_MARKER_JS_END */
 </script>
+
+<!-- HMS_V15_SUB_BASS_UI_MARKER_CONTROLS_START -->
+<div class="hms-v15-sub-bass-panel" data-hms-v15-sub-controls="true" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:10px 0;padding:8px 10px;border:1px solid #2b2f36;border-radius:6px;background:#121417;">
+  <label for="v15-sub-xover-hz" style="display:flex;align-items:center;gap:6px;font-size:12px;color:#d6d0c5;">
+    <span>Sub Crossover (Hz)</span>
+    <input id="v15-sub-xover-hz" name="v15_sub_xover_hz" type="number" step="5.0" min="60.0" max="250.0" value="145.0" style="width:74px;padding:3px 6px;background:#0b0c0e;color:#f5f5f5;border:1px solid #3a3f47;border-radius:4px;" />
+  </label>
+  <label for="v15-sub-weight-db" style="display:flex;align-items:center;gap:6px;font-size:12px;color:#d6d0c5;">
+    <span>Sub Weight (dB)</span>
+    <input id="v15-sub-weight-db" name="v15_sub_weight_db" type="number" step="0.1" min="-3.0" max="3.0" value="1.1" style="width:74px;padding:3px 6px;background:#0b0c0e;color:#f5f5f5;border:1px solid #3a3f47;border-radius:4px;" />
+  </label>
+</div>
+<!-- HMS_V15_SUB_BASS_UI_MARKER_CONTROLS_END -->
+
+
 </body>
 
 </html>
