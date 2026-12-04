@@ -6,10 +6,16 @@
 
 ---
 
+## About
+HMS Unified Studio Suite is a Windows desktop audio workflow by 337 West Productions for turning AI-generated or other multitrack songs into organized, cleaned, and mix-ready audio. It combines MVSep cloud stem separation, local Python/Pedalboard and optional VST3 processing, bus and master rendering, A/B auditioning, and WAV telemetry in one WebView2 interface. The project is provided under the MIT License and is offered as-is, without warranty or support.
+
+The application does not replace a full DAW: its browser A/B audition DSP is a lightweight preview, while cleanup and mastering happen in the Python audio engine. MVSep and optional Gemini features require the user's own API credentials and internet access.
+
 ## What This Suite Does
-1. **Splits full songs into stems** directly inside the Web-DAW via MVSep Cloud (Single-Pass or Free-Tier Safe Sequential Multi-Pass).
-2. **Cleans stem bleed, mud, harshness, and slapback echo** headlessly in 64-bit C++ memory using **TDR Nova**, **MJUCjr**, and **CHOWTapeModel** (with automatic native Pedalboard DSP fallback if any VST3 is not installed).
-3. **Glues stems into Vocals, Rhythm, and Music buses**, applies adaptive vocal riding and 5.5–8.5 kHz de-essing to the vocal bus during master rendering, then renders a **24-bit Master WAV** (`<Song_Name>_MASTER_MIX.wav`) with stereo L/R PCM waveform monitoring.
+1. **Splits full songs into stems** directly inside the Web-DAW via MVSep Cloud (single-pass or Free-Tier Safe sequential multi-pass).
+2. **Cleans and mixes stems** with optional TDR Nova, MJUCjr, and CHOWTapeModel VST3 plug-ins plus native Pedalboard DSP fallbacks. Per-stem controls include mute, solo, gain, pan, width, HPF, and LPF.
+3. **Renders Vocals, Rhythm, and Music buses** with adaptive vocal riding, de-essing, Sub-Bass Mono/Weight, and true-peak limiting, then exports a 24-bit master WAV.
+4. **Auditions and checks results** with A/B file slots, sample-aligned RAW-minus-CLEAN null-diff audition, stereo waveform monitoring, and telemetry that can use slot A as the baseline for comparison against B.
 
 ---
 
@@ -23,14 +29,14 @@
    - **Klanghelm MJUCjr** (Variable-Mu Vocal Compressor)
    - **CHOWTapeModel** (Analog Tape Saturation)
 4. Launch **HMS Unified Studio Suite** from your Desktop or Start Menu.
-New EXE builds from this checkout use a visible console window for startup and processing logs. The already-published v1.5.0 installer is unchanged; rebuild it using the steps below to get console output.
+**Release asset note:** The installer and portable ZIP currently attached to the v1.5.0 release were built before the latest Track 3, A/B telemetry, and visible-console changes were merged. Build from the current source using the steps below to get those updates. New EXE builds use a visible console window for startup and processing logs.
 
 ### Option B: Run From Source (Python 3.11+ on Windows)
 ```powershell
 pip install -r requirements.txt
 python.exe hms_web_daw_launcher.py          # Current v1.5.0 WebView2 desktop UI
 ```
-The Chrome launcher is a legacy compatibility path, not a v1.5.0 alternative: it uses the older `hms_web_daw.html` UI, which lacks the v1.5 Track 2, Sub-Bass, and A/B controls, and its source checkout path is hard-coded. Use the WebView2 launcher for the documented v1.5.0 workflow.
+The Chrome launcher is a legacy compatibility path, not a v1.5.0 alternative: it uses the older `hms_web_daw.html` UI, which lacks the current Track 2/3, Sub-Bass, A/B, and telemetry workflow, and its source checkout path is hard-coded. Use the WebView2 launcher for the documented v1.5.0 workflow.
 
 ### Build the Portable App and Installer
 The portable build is a folder-based **PyInstaller `--onedir`** app; distribute the entire `dist\HMS_Studio_Suite` folder (or zip it), not only the `.exe`. To build both artifacts on Windows:
@@ -43,7 +49,7 @@ python .\fix_v1_4_html_and_rebuild.py
 winget install JRSoftware.InnoSetup
 python .\build_v1_4_windows_installer.py
 ```
-The installer is written to `installer_out\HMS_Studio_Suite_v1.5.0_Setup.exe`. If that exact installer already exists, the builder preserves a timestamped backup in `installer_out\backups` before replacing it. The build scripts use their own repository location, so they can be run from any checkout.
+The portable bundle and installer are written under `dist\` and `installer_out\HMS_Studio_Suite_v1.5.0_Setup.exe`. If that exact installer already exists, the builder preserves a timestamped backup in `installer_out\backups` before replacing it. The build scripts use their own repository location, so they can be run from any checkout.
 
 To watch logs from the portable build in PowerShell, run `& ".\dist\HMS_Studio_Suite\HMS_Studio_Suite.exe"` from the repository root. The current WebView2 UI also keeps its own in-app log console.
 
