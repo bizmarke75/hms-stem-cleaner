@@ -105,6 +105,10 @@ def validate_bundle_and_find_iscc(repo_dir=HMS_REPO_DIR, app_exe_basename=APP_EX
     bundle_dir = os.path.join(norm_repo, "dist", app_exe_basename)
     exe_path = os.path.join(bundle_dir, f"{app_exe_basename}.exe")
     internal_html = os.path.join(bundle_dir, "_internal", CURRENT_UI_HTML_NAME)
+    required_runtime_files = (
+        "hms_stem_engine.py",
+        "repair_telemetry_isolation_and_graphs_v141.py",
+    )
 
     print("=" * 75)
     print(f"[RUN] Function 1: Validating v{APP_VERSION} --onedir bundle & locating ISCC.exe")
@@ -118,6 +122,14 @@ def validate_bundle_and_find_iscc(repo_dir=HMS_REPO_DIR, app_exe_basename=APP_EX
 
         if not os.path.isfile(internal_html):
             print(f"[ERROR] Missing bundled UI HTML inside _internal: {internal_html}")
+            return None
+        missing_runtime_files = [
+            name for name in required_runtime_files
+            if not os.path.isfile(os.path.join(bundle_dir, "_internal", name))
+        ]
+        if missing_runtime_files:
+            print(f"[ERROR] Missing required bundled runtime modules: {', '.join(missing_runtime_files)}")
+            print("[INFO] Rebuild the --onedir bundle with fix_v1_4_html_and_rebuild.py.")
             return None
 
         html_text = Path(internal_html).read_text(encoding="utf-8", errors="ignore")

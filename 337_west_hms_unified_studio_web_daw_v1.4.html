@@ -3774,6 +3774,15 @@
 
     }
 
+    window.hmsLoadStemAudioIntoSlot = async function(path, slot) {
+      const result = await window.pywebview.api.read_audio_file_data(path);
+      if (!result || result.status !== 'ok') throw new Error((result && result.message) || 'Could not load WAV.');
+      const bytes = Uint8Array.from(atob(result.data), ch => ch.charCodeAt(0));
+      const file = new File([bytes], result.name, { type: 'audio/wav' });
+      Object.defineProperty(file, 'path', { value: result.path });
+      await loadUserAudioFile({ target: { files: [file], value: '' } }, slot);
+    };
+
     function getNullDiffDuration() {
       const a = auditionSources.A?.audioBuffer;
       const b = auditionSources.B?.audioBuffer;
@@ -8029,7 +8038,7 @@
 
       try {
         if (hasPythonBridge() && typeof window.pywebview.api.analyze_wav_telemetry === 'function' && pathVal) {
-          const raw = await window.pywebview.api.analyze_wav_telemetry(pathVal);
+          const raw = await window.pywebview.api.analyze_wav_telemetry({ wav_path: pathVal });
           const report = typeof raw === 'string' ? JSON.parse(raw) : raw;
           renderTelemetryCards(report);
           drawTelemetryRmsGraph(report.rms_1s_dbfs || []);
@@ -8515,6 +8524,267 @@
 /* HMS_V15_SUB_BASS_UI_MARKER_JS_END */
 </script>
 
+
+<!-- HMS_UNIFIED_STEM_CONSOLE_V1_START -->
+<script>
+(function initUnifiedStemConsole() {
+  const stemChoices = [
+    ['vocals', 'Vocals'], ['lead_backing', 'Lead/Backing Split'],
+    ['drums', 'Drums'], ['drum_kit', 'DrumSep Kit'],
+    ['bass', 'Bass'], ['guitar', 'Guitar'], ['piano', 'Piano'],
+    ['other', 'Other_Synths']
+  ];
+
+  function bridge() {
+    if (!window.pywebview || !window.pywebview.api) throw new Error('Desktop bridge is not ready.');
+    return window.pywebview.api;
+  }
+
+  function log(message) {
+    if (typeof window.appendLog === 'function') window.appendLog(message);
+    else console.log(message);
+  }
+
+  function setActiveSongDir(path) {
+    const value = String(path || '').trim();
+    window.__HMS_ACTIVE_SONG_DIR__ = value;
+    ['source-dir-input', 'song-dir-input', 'input-source-dir', 'mvsep-dest-root'].forEach(id => {
+      const input = document.getElementById(id);
+      if (input) input.value = value;
+    });
+    const badge = document.getElementById('hms-stem-sync-badge');
+    if (badge) badge.textContent = value
+      ? 'Synced for Tuning · Full Clean · Reglue · Track 3'
+      : 'Choose a destination to sync Tuning / Full Clean / Reglue';
+  }
+
+  function defaultDestination(sourcePath) {
+    const source = String(sourcePath || '');
+    const slash = Math.max(source.lastIndexOf('\\'), source.lastIndexOf('/'));
+    const dot = source.lastIndexOf('.');
+    const base = dot > slash ? source.slice(0, dot) : source;
+    return `${base}_Stems`;
+  }
+
+  function mount() {
+    const tab = document.getElementById('tab-panel-mvsep');
+    if (!tab || document.getElementById('hms-unified-stem-console')) return;
+    tab.querySelectorAll(':scope > section').forEach(section => { section.style.display = 'none'; });
+    ['hms-stem-picker-card', 'hms-free-tier-multipass-card', 'hms-recipe-panel'].forEach(id => {
+      const old = document.getElementById(id);
+      if (old) old.style.display = 'none';
+    });
+
+    const panel = document.createElement('section');
+    panel.id = 'hms-unified-stem-console';
+    panel.className = 'rack-panel rounded-xl p-4';
+    panel.innerHTML = `
+      <header class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3 mb-4">
+        <div><h2 class="font-mono font-bold text-sm text-emerald-300">UNIFIED STEM SEPARATION CONSOLE</h2>
+        <p class="text-xs text-slate-400 mt-1">MVSep planning, atomic WAV staging, and shared active song folder.</p></div>
+        <span id="hms-stem-sync-badge" class="px-2 py-1 text-[10px] rounded bg-slate-900 text-slate-300">Choose a destination to sync Tuning / Full Clean / Reglue</span>
+      </header>
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 mb-3">
+        <div class="flex gap-2"><input id="hms-stem-source" class="w-full bg-[#11151f] px-3 py-2 rounded border border-slate-700 text-slate-200 font-mono text-xs" placeholder="Source audio (.wav, .flac, .mp3, .m4a)" />
+          <button id="hms-stem-browse-audio" class="studio-btn px-3 rounded bg-sky-500/20 text-sky-200 border border-sky-500/40 text-xs whitespace-nowrap">Browse Audio</button></div>
+        <div class="flex gap-2"><input id="hms-stem-destination" class="w-full bg-[#11151f] px-3 py-2 rounded border border-slate-700 text-slate-200 font-mono text-xs" placeholder="Song_Stems destination" />
+          <button id="hms-stem-browse-destination" class="studio-btn px-3 rounded bg-emerald-500/20 text-emerald-200 border border-emerald-500/40 text-xs whitespace-nowrap">Browse Folder</button>
+          <button id="hms-stem-open" class="studio-btn px-3 rounded bg-slate-700 text-white text-xs">Open</button>
+          <button id="hms-stem-refresh" class="studio-btn px-3 rounded bg-slate-700 text-white text-xs">Refresh WAVs</button></div>
+      </div>
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3" id="hms-stem-matrix"></div>
+      <div class="flex flex-wrap gap-2 mb-3">
+        <button data-stem-preset="vocals,drums,bass,other" class="hms-stem-preset studio-btn px-3 py-1 rounded bg-slate-800 text-xs">4-Stem Fast</button>
+        <button data-stem-preset="vocals,drums,bass,guitar,piano,other" class="hms-stem-preset studio-btn px-3 py-1 rounded bg-slate-800 text-xs">6-Stem Studio</button>
+        <button data-stem-preset="vocals,lead_backing,drums,drum_kit,bass,guitar,piano,other" class="hms-stem-preset studio-btn px-3 py-1 rounded bg-slate-800 text-xs">Full Multi-Pass</button>
+        <label class="flex items-center gap-2 text-xs text-emerald-200"><input id="hms-stem-safe" type="checkbox" checked /> Free-Tier Safe Mode</label>
+        <input id="hms-stem-format" type="hidden" value="1" />
+        <select id="hms-stem-quality" class="bg-[#11151f] border border-slate-700 rounded px-2 text-xs">
+          <option value="fast">Fast</option><option value="pro">Studio</option>
+        </select>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 border-t border-slate-800 pt-3">
+        <select id="hms-stem-post-action" class="bg-[#11151f] border border-slate-700 rounded px-2 py-2 text-xs">
+          <option value="split_only">Split Only</option><option value="autotune">Split + AI Auto-Tune</option>
+          <option value="live">Split + Full Live Clean</option><option value="live_glue">Split + Full Clean + Reglue</option>
+        </select>
+        <button id="hms-stem-start" class="studio-btn px-4 py-2 rounded bg-emerald-600/40 border border-emerald-400 text-xs font-bold">Start Separation</button>
+        <button id="hms-stem-cancel" class="studio-btn px-3 py-2 rounded bg-red-900/60 border border-red-500/50 text-xs">Cancel</button>
+        <progress id="hms-stem-progress" max="100" value="0" class="w-40"></progress>
+        <span id="hms-stem-status" class="text-xs text-slate-300">Idle</span>
+      </div>
+      <div class="flex gap-2 items-center mt-3">
+        <label for="hms-stem-hash" class="text-xs text-amber-300">Resume by Hash</label>
+        <input id="hms-stem-hash" class="flex-1 bg-[#11151f] px-2 py-1 rounded border border-slate-700 text-xs" placeholder="MVSep job hash" />
+        <button id="hms-stem-resume" class="studio-btn px-3 py-1 rounded bg-amber-600/30 text-xs">Recover</button>
+      </div>
+      <div id="hms-stem-wav-list" class="mt-4 divide-y divide-slate-800"></div>`;
+    tab.insertBefore(panel, tab.firstChild);
+    const matrix = panel.querySelector('#hms-stem-matrix');
+    stemChoices.forEach(([value, label], index) => {
+      const item = document.createElement('label');
+      item.className = 'flex items-center gap-2 bg-[#090b10] border border-slate-800 rounded px-3 py-2 text-xs text-slate-200';
+      item.innerHTML = `<input type="checkbox" value="${value}" ${index === 0 || index === 2 || index === 4 || index === 5 || index === 7 ? 'checked' : ''} /><span></span>`;
+      item.querySelector('span').textContent = label;
+      matrix.appendChild(item);
+    });
+
+    const source = panel.querySelector('#hms-stem-source');
+    const destination = panel.querySelector('#hms-stem-destination');
+    const status = panel.querySelector('#hms-stem-status');
+    const list = panel.querySelector('#hms-stem-wav-list');
+    let pollTimer = null;
+    let logCursor = 0;
+
+    async function refreshWavs(sync = true) {
+      const folder = destination.value.trim();
+      if (!folder) return;
+      if (sync) setActiveSongDir(folder);
+      const response = await bridge().list_destination_wavs(folder);
+      if (!response || response.status !== 'ok') throw new Error((response && response.message) || 'Could not list destination WAVs.');
+      list.replaceChildren();
+      response.files.forEach(file => {
+        const row = document.createElement('div');
+        row.className = 'flex flex-wrap items-center justify-between gap-2 py-2 text-xs';
+        const label = document.createElement('span');
+        label.className = 'text-slate-200';
+        label.textContent = `${file.name} · ${file.role || 'stem'} · ${(file.size / 1048576).toFixed(1)} MiB`;
+        row.appendChild(label);
+        const actions = document.createElement('div');
+        actions.className = 'flex gap-1';
+        [['A/B Slot A', () => window.hmsLoadStemAudioIntoSlot(file.full_path, 'A')],
+         ['A/B Slot B', () => window.hmsLoadStemAudioIntoSlot(file.full_path, 'B')],
+         ['Telemetry', () => {
+           const input = document.getElementById('telemetry-wav-input');
+           if (input) input.value = file.full_path;
+           if (typeof window.runTelemetryTabScan === 'function') window.runTelemetryTabScan();
+           else bridge().analyze_wav_telemetry({ wav_path: file.full_path });
+         }]].forEach(([text, action]) => {
+          const button = document.createElement('button');
+          button.className = 'studio-btn px-2 py-1 rounded bg-slate-800 text-[10px]';
+          button.textContent = text;
+          button.addEventListener('click', async () => {
+            try { await action(); } catch (error) { log(`[ERROR] ${error.message}`); }
+          });
+          actions.appendChild(button);
+        });
+        row.appendChild(actions);
+        list.appendChild(row);
+      });
+      status.textContent = `${response.files.length} WAV file(s) · active folder synced`;
+    }
+
+    panel.querySelector('#hms-stem-browse-audio').addEventListener('click', async () => {
+      try {
+        const result = await bridge().browse_audio_file();
+        if (result && result.file_path) {
+          source.value = result.file_path;
+          if (!destination.value.trim()) destination.value = defaultDestination(result.file_path);
+          setActiveSongDir(destination.value);
+          await refreshWavs();
+        }
+      } catch (error) { log(`[ERROR] Browse audio failed: ${error.message}`); }
+    });
+    source.addEventListener('change', () => {
+      if (source.value.trim()) {
+        if (!destination.value.trim()) destination.value = defaultDestination(source.value.trim());
+        setActiveSongDir(destination.value);
+        refreshWavs().catch(error => log(`[ERROR] ${error.message}`));
+      }
+    });
+    panel.querySelector('#hms-stem-browse-destination').addEventListener('click', async () => {
+      try {
+        const result = await bridge().browse_destination_dir(destination.value.trim());
+        if (result && result.path) {
+          destination.value = result.path;
+          setActiveSongDir(result.path);
+          await refreshWavs();
+        }
+      } catch (error) { log(`[ERROR] Browse destination failed: ${error.message}`); }
+    });
+    panel.querySelector('#hms-stem-open').addEventListener('click', async () => {
+      try {
+        const result = await bridge().open_destination_dir(destination.value);
+        if (result.status !== 'ok') throw new Error(result.message || 'Could not open folder.');
+      } catch (error) { log(`[ERROR] ${error.message}`); }
+    });
+    panel.querySelector('#hms-stem-refresh').addEventListener('click', () => refreshWavs().catch(error => log(`[ERROR] ${error.message}`)));
+    destination.addEventListener('change', () => refreshWavs().catch(error => log(`[ERROR] ${error.message}`)));
+    panel.querySelectorAll('.hms-stem-preset').forEach(button => button.addEventListener('click', () => {
+      const selected = new Set(button.dataset.stemPreset.split(','));
+      matrix.querySelectorAll('input').forEach(input => { input.checked = selected.has(input.value); });
+    }));
+
+    panel.querySelector('#hms-stem-start').addEventListener('click', async () => {
+      const selected = Array.from(matrix.querySelectorAll('input:checked')).map(input => input.value);
+      try {
+        if (!source.value.trim() || !selected.length) throw new Error('Select a source audio file and at least one stem.');
+        if (!destination.value.trim()) destination.value = defaultDestination(source.value.trim());
+        setActiveSongDir(destination.value);
+        const result = await bridge().run_unified_stem_split({
+          source_file: source.value.trim(),
+          dest_dir: destination.value.trim(),
+          selected_stems: selected,
+          free_tier_safe: panel.querySelector('#hms-stem-safe').checked,
+          output_format: Number(panel.querySelector('#hms-stem-format').value),
+          quality_mode: panel.querySelector('#hms-stem-quality').value,
+          post_action: panel.querySelector('#hms-stem-post-action').value
+        });
+        if (!result || result.status !== 'ok') throw new Error((result && result.message) || 'Separation could not start.');
+        status.textContent = result.message || 'Queued';
+        logCursor = 0;
+        if (pollTimer) clearInterval(pollTimer);
+        pollTimer = setInterval(async () => {
+          try {
+            const state = await bridge().get_unified_stem_status();
+            const logs = state.logs || [];
+            logs.slice(logCursor).forEach(log);
+            logCursor = logs.length;
+            if (state.last_job_hash) panel.querySelector('#hms-stem-hash').value = state.last_job_hash;
+            const percent = state.total_passes ? Math.round((state.current_pass_index || 0) * 100 / state.total_passes) : 0;
+            panel.querySelector('#hms-stem-progress').value = state.running ? percent : (state.error ? percent : 100);
+            if (state.running) status.textContent = `Pass ${state.current_pass_index}/${state.total_passes}: ${state.current_pass_label}`;
+            else if (state.post_action_running) status.textContent = 'Running selected post-action…';
+            else {
+              clearInterval(pollTimer);
+              pollTimer = null;
+              if (state.error || state.post_action_error) status.textContent = `Error: ${state.error || state.post_action_error}`;
+              else if (state.song_workspace_dir) {
+                destination.value = state.song_workspace_dir;
+                setActiveSongDir(state.song_workspace_dir);
+                status.textContent = 'Complete · shared folder is active';
+                await refreshWavs();
+              }
+            }
+          } catch (error) { log(`[ERROR] Status polling failed: ${error.message}`); }
+        }, 1500);
+      } catch (error) { status.textContent = error.message; log(`[ERROR] ${error.message}`); }
+    });
+    panel.querySelector('#hms-stem-cancel').addEventListener('click', async () => {
+      try { await bridge().cancel_stem_split(); status.textContent = 'Cancelling after active request'; }
+      catch (error) { log(`[ERROR] Cancel failed: ${error.message}`); }
+    });
+    panel.querySelector('#hms-stem-resume').addEventListener('click', async () => {
+      try {
+        const result = await bridge().recover_stem_hash({
+          job_hash: panel.querySelector('#hms-stem-hash').value.trim(),
+          dest_dir: destination.value.trim(),
+          selected_stems: Array.from(matrix.querySelectorAll('input:checked')).map(input => input.value)
+        });
+        if (result.status !== 'ok') throw new Error(result.message || 'Hash recovery failed.');
+        destination.value = result.song_workspace_dir;
+        setActiveSongDir(result.song_workspace_dir);
+        await refreshWavs();
+        status.textContent = result.message;
+      } catch (error) { status.textContent = error.message; log(`[ERROR] ${error.message}`); }
+    });
+  }
+
+  window.addEventListener('DOMContentLoaded', () => setTimeout(mount, 700));
+  window.addEventListener('pywebviewready', () => setTimeout(mount, 700));
+})();
+</script>
+<!-- HMS_UNIFIED_STEM_CONSOLE_V1_END -->
 
 </body>
 
