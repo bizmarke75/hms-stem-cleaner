@@ -1,7 +1,8 @@
 # HMS Stem Cleaner & Headless VST3 Master Engine — Engineering Notebook
 **Owner:** Charles Pinkerton Sr. / 337 West Productions
-**Last Updated:** 2026-12-03
-**Current Product Version:** `v1.5.0` (installer not yet built)
+**Last Updated:** 2026-12-04
+**Current Product Version:** `v1.5.0` (GitHub release published; latest source changes merged to `main`)
+**Packaging Note:** The published v1.5.0 installer and portable ZIP predate the latest Track 3, A/B telemetry, and visible-console (`--console`) changes; build from current source to include them.
 **Historical Scope:** Sections 1–7 describe the original v1.0-era architecture; later sections record subsequent releases and changes.
 **Local Repository Path:** `C:\github\projects\hms-stem-cleaner`
 **GitHub Remote URL:** `https://github.com/bizmarke75/hms-stem-cleaner`
@@ -113,7 +114,7 @@ This utility automates the sorting, de-echoing, VST3 DSP cleanup, bus gluing, an
 ---
 
 ## 7. Quick Copy-Paste Prompt for Future AI Chat Sessions
-> We are working on the HMS Unified Studio Suite v1.5.0 in the `bizmarke75/hms-stem-cleaner` repository. Read `README.md` for current setup and workflow details, and `HANDOFF_COPILOT_v1.5.0.md` for Track 1/2 implementation status and known validation gaps. Treat the early sections of `DEV_LOG.md` as historical v1.0 notes; do not assume the old single-file architecture or commands still describe the current suite.
+> We are working on the HMS Unified Studio Suite v1.5.0 in the `bizmarke75/hms-stem-cleaner` repository. Read `README.md` for current setup and workflow details, and `HANDOFF_COPILOT_v1.5.0.md` for Track 1–3 implementation status and known validation gaps. Treat the early sections of `DEV_LOG.md` as historical v1.0 notes; do not assume the old single-file architecture or commands still describe the current suite.
 
 
 ---
