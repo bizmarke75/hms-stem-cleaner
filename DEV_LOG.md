@@ -2,7 +2,7 @@
 **Owner:** Charles Pinkerton Sr. / 337 West Productions
 **Last Updated:** 2026-12-04
 **Current Product Version:** `v1.5.0` (GitHub release published; latest source changes merged to `main`)
-**Packaging Note:** The published v1.5.0 installer and portable ZIP predate the latest Track 3, A/B telemetry, and visible-console (`--console`) changes; build from current source to include them.
+**Packaging Note:** The v1.5.0 installer and portable ZIP have been rebuilt from current source with Track 3, A/B telemetry, and visible-console (`--console`) support. The portable app is a folder-based PyInstaller `--onedir` build, not a single-file EXE.
 **Historical Scope:** Sections 1–7 describe the original v1.0-era architecture; later sections record subsequent releases and changes.
 **Local Repository Path:** `C:\github\projects\hms-stem-cleaner`
 **GitHub Remote URL:** `https://github.com/bizmarke75/hms-stem-cleaner`

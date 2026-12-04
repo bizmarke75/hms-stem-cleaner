@@ -16,7 +16,7 @@
 ### Packaging
 - Updated the Windows build scripts to use the current checkout, validate the v1.5 UI, and avoid silently substituting the legacy interface.
 - The Inno Setup builder stages replacement builds, embeds v1.5.0 file metadata, and backs up an existing same-version installer before replacement. The installer and portable ZIP are published in GitHub Release `v1.5.0`.
-- New Windows portable builds retain a console window (`--console`) so launcher and processing logs remain visible from the packaged EXE and command line. The currently published v1.5.0 installer/ZIP predate the Track 3, A/B telemetry, and console changes; rebuild from current source to get them.
+- The refreshed Windows installer and portable ZIP include Track 3, A/B telemetry, and the visible console (`--console`) for startup and processing logs. The application remains a folder-based `--onedir` package; run the EXE from the complete folder.
 
 ### Release notes
 - The browser A/B deck does not run backend Track 1/2 processing; its DSP toggle is only a lightweight gain/music-pocket preview. Compare a rendered output in the A/B deck.

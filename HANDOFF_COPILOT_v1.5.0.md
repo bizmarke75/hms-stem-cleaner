@@ -1,7 +1,7 @@
 # HMS Unified Studio Suite — Copilot Handoff (v1.5.0)
 
 ## Release status
-The v1.5.0 Track 1–3 implementation and documentation are merged to `main`. Windows installer and portable ZIP assets are available in the GitHub release, but they predate the latest Track 3, A/B telemetry, and `--console` changes; build from current source to include them. Automated DSP, render, preset, bridge, and UI checks pass; clean-machine install testing and real-vocal listening sign-off remain outstanding.
+The v1.5.0 Track 1–3 implementation, refreshed Windows installer/portable ZIP, and documentation are published. The assets include the latest Track 3, A/B telemetry, and `--console` changes. Automated DSP, render, preset, bridge, and UI checks pass; clean-machine install testing and real-vocal listening sign-off remain outstanding.
 
 Latest merge: `4c89684` (PR #7). The branch is synchronized with `main`; no CI checks are configured.
 
@@ -12,6 +12,7 @@ Latest merge: `4c89684` (PR #7). The branch is synchronized with `main`; no CI c
 - **Web-DAW:** A/B file slots, persisted mix and Track 1/2 settings in multi-pass recipes, and telemetry that starts with no reference, uses A as the explicit baseline, compares B against A, and resets when A changes.
 - **Bridge and processing:** forwards render settings and recipe/preset operations; packaged builds use a visible console for startup and processing logs.
 - **MVSep:** verified Free-Tier metadata support for `add_opt2`; no unverified model IDs are enabled.
+- **Packaging:** The deliverable is a folder-based PyInstaller `--onedir` app, not a single-file executable; distribute the entire portable folder/ZIP or use the installer.
 
 ## Verification
 - `python hms_stem_cleaner_app.py --self-test-track2`
