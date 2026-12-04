@@ -742,6 +742,10 @@
 
             </label>
 
+            <button type="button" onclick="toggleNullDiff()" id="btn-null-diff" aria-pressed="false" class="studio-btn px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/30 font-mono text-[10px]" title="Sample-locked subtraction: slot A minus slot B">
+              NULL DIFF (RAW - CLEAN)
+            </button>
+
           </div>
 
 
@@ -1268,6 +1272,16 @@
       </section>
       <!-- HMS_V15_SUB_BASS_UI_MARKER_CONTROLS_END -->
 
+      <details id="stem-console-panel" class="rack-panel rounded-xl border border-cyan-500/25 bg-[#0b111a]">
+        <summary class="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 p-3 font-mono">
+          <span class="text-xs font-bold tracking-wider text-cyan-200">PER-STEM MICRO-CONSOLE</span>
+          <span class="flex items-center gap-2">
+            <span id="stem-console-status" class="text-[10px] text-slate-400">Choose a song folder to discover stems</span>
+            <button type="button" onclick="event.preventDefault(); resetAllStemOverrides()" class="studio-btn px-2 py-1 rounded bg-slate-800 text-slate-300 text-[10px]">Reset All Stems</button>
+          </span>
+        </summary>
+        <div id="stem-console-strips" class="grid grid-cols-1 xl:grid-cols-2 gap-2 p-3 pt-0"></div>
+      </details>
 
 
       <!-- PRIMARY 6-BUTTON HEADLESS VST3 & MASTERING EXECUTION BAR -->
@@ -1583,6 +1597,13 @@
               <span>Dry Run (No Credits)</span>
 
             </label>
+            <label class="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#090b10] border border-slate-700 font-mono text-[11px] text-cyan-200">
+              <span>LINKED MIX PRESET</span>
+              <select id="mix-preset-select" class="bg-[#11151f] text-emerald-300 px-2 py-1 rounded border border-slate-700">
+                <option value="">(Use Active Console)</option>
+              </select>
+              <button type="button" onclick="saveLinkedMixPreset()" class="studio-btn px-2 py-1 rounded bg-slate-800 text-cyan-200 border border-cyan-500/30">Save Preset</button>
+            </label>
 
             <button onclick="generateRecipeFromUI()" id="gemini-recipe-btn" class="studio-btn px-3 py-1.5 rounded-lg bg-purple-600/30 hover:bg-purple-600/45 border border-purple-400/60 text-purple-200 font-mono font-bold text-xs">
 
@@ -1734,7 +1755,7 @@
                 <i class="fa-solid fa-chart-line mr-1.5"></i>WAV TELEMETRY, RMS CURVE &amp; SPECTRAL TEXTURE INSPECTOR
               </h2>
               <p class="text-xs text-slate-400 font-mono mt-0.5">
-                Analyzes local .wav files via Python bridge or Web Audio PCM decoder (no matplotlib required) and compares against <code class="text-emerald-300">End of the Bloodline v6</code> baseline.
+                Uses A as the reference track and reports B-relative differences; no saved song is used as a default.
               </p>
             </div>
           </div>
@@ -1760,7 +1781,7 @@
           <div class="bg-[#090b10] p-3 rounded-lg border border-slate-800">
             <div class="flex items-center justify-between text-[11px] font-mono text-slate-400 mb-1.5">
               <span class="text-emerald-400 font-semibold">RMS ENERGY OVER TIME (1s Frames, dBFS)</span>
-              <span id="telemetry-lufs-peak-sub" class="text-amber-300">Base v6: -18.4 LUFS / -2.4 dBFS</span>
+              <span id="telemetry-lufs-peak-sub" class="text-amber-300">A baseline: not set</span>
             </div>
             <canvas id="telemetry-rms-graph" width="760" height="175" class="w-full h-44 rounded bg-[#06080c] border border-slate-800/90 block"></canvas>
           </div>
@@ -1768,7 +1789,7 @@
           <div class="bg-[#090b10] p-3 rounded-lg border border-slate-800">
             <div class="flex items-center justify-between text-[11px] font-mono text-slate-400 mb-1.5">
               <span class="text-sky-400 font-semibold">SPECTRAL TEXTURE HEATMAP (Low → High Bands)</span>
-              <span id="telemetry-centroid-sub" class="text-pink-400">Base v6: 682 Hz | 60/27/13 | 25% W</span>
+              <span id="telemetry-centroid-sub" class="text-pink-400">A baseline: not set</span>
             </div>
             <canvas id="telemetry-spec-graph" width="760" height="175" class="w-full h-44 rounded bg-[#06080c] border border-slate-800/90 block"></canvas>
           </div>
@@ -1885,6 +1906,8 @@
     let currentRecipe = null;
 
     let bridgeInitialized = false;
+    let stemOverrides = {};
+    let stemConsoleChannels = [];
 
 
 
@@ -2261,6 +2284,8 @@
           } else if (target === 'source') {
 
             document.getElementById('input-source-dir').value = res.path;
+            applyStemOverrides(res.saved_mix?.stem_overrides || {});
+            await refreshStemConsole(res.path, res.saved_mix?.stem_overrides);
 
             logConsole(`[SUCCESS] Selected Console Source Song Dir -> ${res.path}`);
 
@@ -2297,6 +2322,10 @@
       consoleDest.addEventListener('input', () => { mvsepDest.value = consoleDest.value; });
 
       mvsepDest.addEventListener('input', () => { consoleDest.value = mvsepDest.value; });
+      const sourceInput = document.getElementById('input-source-dir');
+      if (sourceInput) {
+        sourceInput.addEventListener('change', () => refreshStemConsole(sourceInput.value));
+      }
 
     }
 
@@ -2432,7 +2461,9 @@
           mix_style: currentMix.mix_style,
           vocal_gate_db: currentMix.vocal_gate_db,
           bus_weights: currentMix.bus_weights,
-          vst_overrides: currentMix.vst_overrides
+          vst_overrides: currentMix.vst_overrides,
+          stem_overrides: currentMix.stem_overrides,
+          mix_preset: currentMix.mix_preset
         };
         const res = await window.pywebview.api.generate_recipe(audioPath, styleHint, mixSettings);
 
@@ -2550,6 +2581,14 @@
       if (settings.vst_overrides && typeof settings.vst_overrides === 'object') {
         Object.entries(settings.vst_overrides).forEach(([key, value]) => applyNumber(key, value));
       }
+      if (settings.stem_overrides && typeof settings.stem_overrides === 'object') {
+        applyStemOverrides(settings.stem_overrides);
+        applied = true;
+      }
+      const presetSelect = document.getElementById('mix-preset-select');
+      if (presetSelect && typeof settings.mix_preset === 'string') {
+        presetSelect.value = settings.mix_preset;
+      }
       if (applied && typeof window.hmsApplyV15SubBassPreset === 'function') {
         window.hmsApplyV15SubBassPreset(settings);
       }
@@ -2557,10 +2596,186 @@
       return applied;
     }
 
+    const STEM_CONSOLE_DEFAULTS = {
+      mute: false,
+      solo: false,
+      gain_db: 0,
+      pan: 0,
+      width_pct: 100,
+      hpf_hz: 20,
+      lpf_hz: 20000
+    };
+
+    const STEM_CONSOLE_RANGES = {
+      gain_db: [-12, 6, 0.1],
+      pan: [-1, 1, 0.01],
+      width_pct: [0, 150, 1],
+      hpf_hz: [20, 500, 1],
+      lpf_hz: [2000, 20000, 100]
+    };
+
+    function normalizedStemOverride(values) {
+      const next = { ...STEM_CONSOLE_DEFAULTS };
+      if (!values || typeof values !== 'object' || Array.isArray(values)) return next;
+      next.mute = values.mute === true;
+      next.solo = values.solo === true;
+      Object.entries(STEM_CONSOLE_RANGES).forEach(([field, range]) => {
+        const numeric = Number(values[field]);
+        if (Number.isFinite(numeric)) next[field] = Math.max(range[0], Math.min(range[1], numeric));
+      });
+      return next;
+    }
+
+    function applyStemOverrides(rawOverrides) {
+      if (!rawOverrides || typeof rawOverrides !== 'object' || Array.isArray(rawOverrides)) return;
+      stemOverrides = {};
+      Object.entries(rawOverrides).forEach(([key, values]) => {
+        const normalizedKey = String(key).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+        if (normalizedKey) stemOverrides[normalizedKey] = normalizedStemOverride(values);
+      });
+      renderStemConsole();
+    }
+
+    function renderStemConsole() {
+      const host = document.getElementById('stem-console-strips');
+      const status = document.getElementById('stem-console-status');
+      if (!host || !status) return;
+      if (!stemConsoleChannels.length) {
+        status.textContent = 'No stems discovered';
+        host.innerHTML = '<div class="text-[11px] text-slate-500 font-mono">Choose a song folder with audio stems to populate the console.</div>';
+        return;
+      }
+      status.textContent = `${stemConsoleChannels.length} stem${stemConsoleChannels.length === 1 ? '' : 's'} discovered`;
+      host.innerHTML = stemConsoleChannels.map((stem, index) => {
+        const key = stem.key;
+        const values = stemOverrides[key] || normalizedStemOverride(stem.overrides);
+        stemOverrides[key] = values;
+        const sliders = Object.entries(STEM_CONSOLE_RANGES).map(([field, range]) => `
+          <label class="grid grid-cols-[48px_1fr_54px] items-center gap-2 text-[9px] font-mono text-slate-400">
+            <span>${field.replace('_', ' ').toUpperCase()}</span>
+            <input data-stem-field="${field}" data-stem-index="${index}" type="range" min="${range[0]}" max="${range[1]}" step="${range[2]}" value="${values[field]}" class="w-full accent-cyan-400" />
+            <output data-stem-output="${field}" data-stem-index="${index}" class="text-right text-cyan-200">${values[field]}</output>
+          </label>
+        `).join('');
+        return `
+          <article class="rounded-lg border border-slate-700 bg-[#090d14] p-2.5" data-stem-index="${index}">
+            <div class="flex items-center justify-between gap-2 mb-2">
+              <div class="min-w-0">
+                <strong class="block truncate text-[11px] text-white">${escapeHtml(stem.name)}</strong>
+                <span class="text-[9px] font-mono text-cyan-300">${escapeHtml(stem.bus.toUpperCase())}</span>
+              </div>
+              <div class="flex gap-1">
+                <button type="button" data-stem-flag="mute" class="px-2 py-1 rounded text-[10px] font-bold ${values.mute ? 'bg-rose-500 text-black' : 'bg-slate-800 text-slate-300'}" aria-pressed="${values.mute}">M</button>
+                <button type="button" data-stem-flag="solo" class="px-2 py-1 rounded text-[10px] font-bold ${values.solo ? 'bg-amber-400 text-black' : 'bg-slate-800 text-slate-300'}" aria-pressed="${values.solo}">S</button>
+                <button type="button" data-stem-reset class="px-2 py-1 rounded bg-slate-800 text-slate-400 text-[9px]">Reset Strip</button>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1">${sliders}</div>
+          </article>`;
+      }).join('');
+
+      host.querySelectorAll('article[data-stem-index]').forEach((row) => {
+        const index = Number(row.dataset.stemIndex);
+        const stem = stemConsoleChannels[index];
+        if (!stem) return;
+        row.querySelectorAll('[data-stem-field]').forEach((input) => {
+          input.addEventListener('input', () => {
+            const field = input.dataset.stemField;
+            const values = stemOverrides[stem.key];
+            values[field] = Number(input.value);
+            const output = row.querySelector(`[data-stem-output="${field}"]`);
+            if (output) output.value = input.value;
+          });
+        });
+        row.querySelectorAll('[data-stem-flag]').forEach((button) => {
+          button.addEventListener('click', () => {
+            const flag = button.dataset.stemFlag;
+            const values = stemOverrides[stem.key];
+            values[flag] = !values[flag];
+            renderStemConsole();
+          });
+        });
+        const reset = row.querySelector('[data-stem-reset]');
+        if (reset) reset.addEventListener('click', () => {
+          stemOverrides[stem.key] = normalizedStemOverride({});
+          renderStemConsole();
+        });
+      });
+    }
+
+    function resetAllStemOverrides() {
+      stemOverrides = {};
+      stemConsoleChannels.forEach((stem) => { stemOverrides[stem.key] = normalizedStemOverride({}); });
+      renderStemConsole();
+      logConsole('[INFO] Reset all per-stem console controls.');
+    }
+
+    async function refreshStemConsole(folderPath, savedOverrides) {
+      const folder = String(folderPath || '').trim();
+      if (!folder || !hasPythonBridge() || typeof window.pywebview.api.list_song_stems !== 'function') {
+        stemConsoleChannels = [];
+        renderStemConsole();
+        return;
+      }
+      const status = document.getElementById('stem-console-status');
+      if (status) status.textContent = 'Scanning stems...';
+      try {
+        const result = await window.pywebview.api.list_song_stems(folder);
+        if (!result || result.status !== 'ok') throw new Error(result?.message || 'Stem discovery failed.');
+        stemConsoleChannels = Array.isArray(result.stems) ? result.stems : [];
+        const saved = savedOverrides || result.stem_overrides;
+        if (saved && typeof saved === 'object') applyStemOverrides(saved);
+        renderStemConsole();
+      } catch (error) {
+        stemConsoleChannels = [];
+        renderStemConsole();
+        logConsole(`[ERROR] Stem discovery failed: ${error.message}`);
+      }
+    }
+
+    async function refreshMixPresetOptions(selectedName = '') {
+      const select = document.getElementById('mix-preset-select');
+      if (!select || !hasPythonBridge() || typeof window.pywebview.api.list_mix_presets !== 'function') return;
+      try {
+        const response = await window.pywebview.api.list_mix_presets();
+        if (!response || response.status !== 'ok') throw new Error(response?.message || 'Preset list failed.');
+        select.innerHTML = '<option value="">(Use Active Console)</option>' +
+          response.presets.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join('');
+        if (selectedName) select.value = selectedName;
+      } catch (error) {
+        logConsole(`[ERROR] Could not list linked Mix Presets: ${error.message}`);
+      }
+    }
+
+    async function saveLinkedMixPreset() {
+      if (!hasPythonBridge() || typeof window.pywebview.api.save_mix_preset !== 'function') {
+        logConsole('[ERROR] Saving linked Mix Presets requires the HMS Python bridge.');
+        return;
+      }
+      const selectedName = document.getElementById('mix-preset-select')?.value || '';
+      const suggestedName = selectedName.replace(/\.json$/i, '') || 'My Mix';
+      const presetName = window.prompt('Name this local Mix Preset:', suggestedName);
+      if (presetName === null || !presetName.trim()) return;
+      try {
+        const result = await window.pywebview.api.save_mix_preset(presetName, buildCurrentMixPayload());
+        if (!result || result.status !== 'ok') throw new Error(result?.message || 'Preset save failed.');
+        await refreshMixPresetOptions(result.name);
+        logConsole(`[SUCCESS] Saved linked Mix Preset "${result.name}".`);
+      } catch (error) {
+        logConsole(`[ERROR] Could not save linked Mix Preset: ${error.message}`);
+      }
+    }
+
 
     function loadRecipeIntoUI(recipe) {
 
       currentRecipe = recipe;
+      const linkedMixPreset = recipe.mix_preset || recipe.mix_settings?.mix_preset || '';
+      if (linkedMixPreset) {
+        currentRecipe.mix_settings = currentRecipe.mix_settings || {};
+        currentRecipe.mix_settings.mix_preset = linkedMixPreset;
+      }
+      refreshMixPresetOptions(linkedMixPreset);
       const hasMixSettings = applyRecipeMixSettings(recipe.mix_settings);
 
       document.getElementById('recipe-title').innerHTML =
@@ -2784,7 +2999,19 @@
 
       logConsole(`[RUN] Starting ${isDryRun ? '[DRY RUN] ' : ''}sequential ${currentRecipe.passes.length}-pass recipe pipeline...`);
 
-      await window.pywebview.api.run_all_passes(currentRecipe, audioPath, destRoot, isDryRun);
+      const selectedPreset = document.getElementById('mix-preset-select')?.value || '';
+      const runRecipe = {
+        ...currentRecipe,
+        mix_settings: {
+          ...buildCurrentMixPayload(),
+          ...(currentRecipe.mix_settings || {}),
+          mix_preset: selectedPreset
+        }
+      };
+      if (!selectedPreset) {
+        runRecipe.mix_settings = buildCurrentMixPayload();
+      }
+      await window.pywebview.api.run_all_passes(runRecipe, audioPath, destRoot, isDryRun);
 
     }
 
@@ -3179,7 +3406,11 @@
           v15_deesser_max_reduction_db: studioState.v15_deesser_max_reduction_db,
           v15_vocal_rider_range_db: studioState.v15_vocal_rider_range_db
 
-        }
+        },
+
+        stem_overrides: { ...stemOverrides },
+
+        mix_preset: document.getElementById('mix-preset-select')?.value || ''
 
       };
 
@@ -3248,6 +3479,7 @@
             Object.entries(data.vst_overrides).forEach(([k, v]) => updateParam(k, v));
 
           }
+          if (data.stem_overrides) applyStemOverrides(data.stem_overrides);
           if (typeof window.hmsApplyV15SubBassPreset === 'function') {
             window.hmsApplyV15SubBassPreset(data);
           }
@@ -3290,6 +3522,11 @@
     let activeAuditionSlot = 'A';
 
     let audioSourceLoadToken = 0;
+    let nullDiffEnabled = false;
+    let nullDiffOffset = 0;
+    let nullDiffStartedAt = 0;
+    let nullDiffSourceA = null;
+    let nullDiffSourceB = null;
 
     let synthInterval = null;
 
@@ -3434,6 +3671,12 @@
         return;
       }
 
+      if (nullDiffEnabled) {
+        activeAuditionSlot = slot;
+        updateAuditionDeckUI();
+        return;
+      }
+
       const wasPlaying = Boolean(audioElement && !audioElement.paused);
       const resumeAt = audioElement && Number.isFinite(audioElement.currentTime)
         ? audioElement.currentTime
@@ -3490,7 +3733,7 @@
     }
 
 
-    function loadUserAudioFile(event, slot) {
+    async function loadUserAudioFile(event, slot) {
 
       const file = event.target.files[0];
 
@@ -3499,20 +3742,142 @@
       const url = URL.createObjectURL(file);
 
       const previousSource = auditionSources[slot];
-      auditionSources[slot] = { file, url };
+      const resumeNullDiff = nullDiffEnabled && isPlaying;
+      if (resumeNullDiff) stopNullDiffPlayback(true);
+      const source = { file, url, audioBuffer: null };
+      auditionSources[slot] = source;
+      window.__HMS_AB_SOURCES__ = window.__HMS_AB_SOURCES__ || { A: null, B: null };
+      window.__HMS_AB_SOURCES__[slot] = { file, path: file.path || '', name: file.name };
+      window.dispatchEvent(new CustomEvent('hms-ab-source-loaded', {
+        detail: { slot, file, path: file.path || '', name: file.name }
+      }));
       updateAuditionDeckUI();
       logConsole(`[SUCCESS] Loaded "${file.name}" into A/B audition slot ${slot}.`);
       setAuditionSource(slot, true);
       if (previousSource) URL.revokeObjectURL(previousSource.url);
       event.target.value = '';
+      try {
+        ensureAudioContext();
+        source.audioBuffer = await audioCtx.decodeAudioData(await file.arrayBuffer());
+        if (auditionSources[slot] === source) {
+          logConsole(`[SUCCESS] Decoded slot ${slot} for sample-locked null-diff audition.`);
+          if (nullDiffEnabled && !isPlaying && auditionSources.A?.audioBuffer && auditionSources.B?.audioBuffer) {
+            nullDiffOffset = Math.min(nullDiffOffset, getNullDiffDuration());
+            if (resumeNullDiff) startNullDiffPlayback();
+          }
+        }
+      } catch (error) {
+        if (auditionSources[slot] === source) {
+          logConsole(`[ERROR] Could not decode slot ${slot} for null-diff: ${error.message}`);
+        }
+      }
 
     }
 
+    function getNullDiffDuration() {
+      const a = auditionSources.A?.audioBuffer;
+      const b = auditionSources.B?.audioBuffer;
+      return a && b ? Math.min(a.duration, b.duration) : 0;
+    }
+
+    function getNullDiffTime() {
+      return isPlaying
+        ? Math.max(0, Math.min(getNullDiffDuration(), nullDiffOffset + audioCtx.currentTime - nullDiffStartedAt))
+        : nullDiffOffset;
+    }
+
+    function stopNullDiffPlayback(preservePosition = true) {
+      if (preservePosition && isPlaying && audioCtx) nullDiffOffset = getNullDiffTime();
+      [nullDiffSourceA, nullDiffSourceB].forEach((source) => {
+        if (source) {
+          try { source.stop(); } catch (_) {}
+          source.disconnect();
+        }
+      });
+      nullDiffSourceA = null;
+      nullDiffSourceB = null;
+      setTransportState(false);
+    }
+
+    function startNullDiffPlayback() {
+      const sourceA = auditionSources.A;
+      const sourceB = auditionSources.B;
+      if (!sourceA?.audioBuffer || !sourceB?.audioBuffer) {
+        logConsole('[ERROR] NULL DIFF needs decoded RAW in slot A and CLEAN in slot B.');
+        return;
+      }
+      ensureAudioContext();
+      const duration = getNullDiffDuration();
+      if (!duration) {
+        logConsole('[ERROR] NULL DIFF source files are empty.');
+        return;
+      }
+      if (nullDiffOffset >= duration) nullDiffOffset = 0;
+      const startAt = audioCtx.currentTime + 0.03;
+      const rawSource = audioCtx.createBufferSource();
+      const cleanSource = audioCtx.createBufferSource();
+      const rawGain = audioCtx.createGain();
+      const cleanGain = audioCtx.createGain();
+      rawSource.buffer = sourceA.audioBuffer;
+      cleanSource.buffer = sourceB.audioBuffer;
+      rawGain.gain.value = 1;
+      cleanGain.gain.value = -1;
+      rawSource.connect(rawGain);
+      cleanSource.connect(cleanGain);
+      rawGain.connect(analyserNode);
+      cleanGain.connect(analyserNode);
+      nullDiffSourceA = rawSource;
+      nullDiffSourceB = cleanSource;
+      nullDiffStartedAt = startAt;
+      rawSource.onended = () => {
+        if (nullDiffSourceA === rawSource) {
+          nullDiffOffset = 0;
+          stopNullDiffPlayback(false);
+        }
+      };
+      rawSource.start(startAt, nullDiffOffset);
+      cleanSource.start(startAt, nullDiffOffset);
+      setTransportState(true);
+    }
+
+    function toggleNullDiff() {
+      const button = document.getElementById('btn-null-diff');
+      const wasPlaying = isPlaying;
+      if (nullDiffEnabled) {
+        stopNullDiffPlayback(true);
+        nullDiffEnabled = false;
+        if (button) {
+          button.setAttribute('aria-pressed', 'false');
+          button.className = 'studio-btn px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/30 font-mono text-[10px]';
+        }
+        if (wasPlaying && audioElement && audioElement.src) {
+          audioElement.currentTime = nullDiffOffset;
+          audioElement.play().then(() => setTransportState(true)).catch((error) => logConsole(`[ERROR] Could not resume audition: ${error.message}`));
+        }
+        logConsole('[INFO] NULL DIFF audition disabled.');
+        return;
+      }
+      if (audioElement && Number.isFinite(audioElement.currentTime)) nullDiffOffset = audioElement.currentTime || 0;
+      if (audioElement) audioElement.pause();
+      nullDiffEnabled = true;
+      if (button) {
+        button.setAttribute('aria-pressed', 'true');
+        button.className = 'studio-btn px-2.5 py-1 rounded bg-amber-400/20 hover:bg-amber-400/30 text-amber-200 border border-amber-300/60 font-mono text-[10px]';
+      }
+      logConsole('[INFO] NULL DIFF enabled: sample-locked slot A minus slot B.');
+      if (wasPlaying) startNullDiffPlayback();
+      else setTransportState(false);
+    }
 
 
     function toggleAudioPlayback(forcePlay = false) {
 
       ensureAudioContext();
+      if (nullDiffEnabled) {
+        if (isPlaying && !forcePlay) stopNullDiffPlayback(true);
+        else startNullDiffPlayback();
+        return;
+      }
 
       if (audioElement && audioElement.src) {
 
@@ -3542,6 +3907,7 @@
 
     function stopAudioPlayback() {
 
+      if (nullDiffSourceA || nullDiffSourceB) stopNullDiffPlayback(false);
       if (audioElement) {
 
         audioElement.pause();
@@ -3553,6 +3919,7 @@
       stopSynthDemo();
 
       playheadProgress = 0;
+      nullDiffOffset = 0;
 
       setTransportState(false);
 
@@ -3710,8 +4077,15 @@
 
       playheadProgress = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
 
-      if (audioElement && audioElement.duration) audioElement.currentTime = playheadProgress * audioElement.duration;
-
+      if (nullDiffEnabled && getNullDiffDuration()) {
+        nullDiffOffset = playheadProgress * getNullDiffDuration();
+        if (isPlaying) {
+          stopNullDiffPlayback(false);
+          startNullDiffPlayback();
+        }
+      } else if (audioElement && audioElement.duration) {
+        audioElement.currentTime = playheadProgress * audioElement.duration;
+      }
       drawWaveformCanvas();
 
     }
@@ -3878,7 +4252,16 @@
 
         if (isPlaying) {
 
-          if (audioElement && audioElement.duration) {
+          if (nullDiffEnabled && getNullDiffDuration()) {
+            const currentTime = getNullDiffTime();
+            const duration = getNullDiffDuration();
+            playheadProgress = duration > 0 ? currentTime / duration : 0;
+            const curM = Math.floor(currentTime / 60).toString().padStart(2, '0');
+            const curS = (currentTime % 60).toFixed(1).padStart(4, '0');
+            const totM = Math.floor(duration / 60).toString().padStart(2, '0');
+            const totS = (duration % 60).toFixed(1).padStart(4, '0');
+            document.getElementById('time-readout').textContent = `${curM}:${curS} / ${totM}:${totS}`;
+          } else if (audioElement && audioElement.duration) {
 
             playheadProgress = audioElement.currentTime / audioElement.duration;
 
@@ -3933,7 +4316,7 @@
         logConsole('[SUCCESS] Connected to Python backend via window.pywebview.api.');
 
         await refreshVaultStatus();
-
+        await refreshMixPresetOptions();
         return true;
 
       }
@@ -7549,10 +7932,10 @@
           clipped_samples_pct: Number(((clipped / Math.max(1, len * 2)) * 100).toFixed(3)),
           stereo_width_pct: widthPct,
           phase_correlation: phaseCorr,
-          mean_centroid_hz: 682,
-          rolloff_85_khz: 1.49,
-          low_mid_high_pct: '60% / 27% / 13%',
-          estimated_bpm: 93.8,
+          mean_centroid_hz: null,
+          rolloff_85_khz: null,
+          low_mid_high_pct: 'N/A (HMS bridge required)',
+          estimated_bpm: null,
           rms_1s_dbfs: rmsSeries,
           spectral_heatmap: heatmap
         };
@@ -7562,13 +7945,14 @@
     }
 
     function renderTelemetryCards(r) {
+      const metric = (value, suffix = '') => value === null || value === undefined ? 'N/A' : `${value}${suffix}`;
       const items = [
-        ['LUFS / Peak', `${r.integrated_lufs} / ${r.peak_dbfs} dB`, 'v6: -18.4 / -2.4'],
-        ['RMS / Clip', `${r.rms_dbfs} dB / ${r.clipped_samples_pct}%`, 'v6: -17.6 / 0.0%'],
-        ['Centroid / 85%', `${r.mean_centroid_hz} Hz / ${r.rolloff_85_khz}k`, 'v6: 682 Hz / 1.49k'],
-        ['Low / Mid / High', r.low_mid_high_pct, 'v6: 60% / 27% / 13%'],
-        ['Width / Phase', `${r.stereo_width_pct}% / ${r.phase_correlation}`, 'v6: 25% / +0.81'],
-        ['Tempo / Length', `${r.estimated_bpm} BPM / ${r.duration_sec}s`, 'v6: 93.8 / 251s']
+        ['RMS loudness estimate / Peak', `${r.integrated_lufs} / ${r.peak_dbfs} dB`, 'No A baseline set'],
+        ['RMS / Clip', `${r.rms_dbfs} dB / ${r.clipped_samples_pct}%`, 'Measured from selected WAV'],
+        ['Centroid / 85%', `${metric(r.mean_centroid_hz, ' Hz')} / ${metric(r.rolloff_85_khz, 'k')}`, 'HMS bridge required'],
+        ['Low / Mid / High', r.low_mid_high_pct, 'HMS bridge required'],
+        ['Width / Phase', `${r.stereo_width_pct}% / ${r.phase_correlation}`, 'No A baseline set'],
+        ['Tempo / Length', `${metric(r.estimated_bpm, ' BPM')} / ${r.duration_sec}s`, 'HMS bridge required for tempo']
       ];
       document.getElementById('telemetry-metric-cards').innerHTML = items.map(([k, v, sub]) => `
         <div class="bg-[#090b10] p-2.5 rounded-lg border border-slate-800">

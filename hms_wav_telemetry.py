@@ -18,19 +18,6 @@ except ImportError:
     _np = None
 
 
-# Reference baseline for End of the Bloodline (v6) A/B delta table (metrics only; never loads a file)
-END_OF_THE_BLOODLINE_V6_BASELINE = {
-    "label": "End of the Bloodline (v6) Baseline",
-    "bpm": 93.8,
-    "lufs": -18.4,
-    "peak_dbfs": -2.4,
-    "centroid_hz": 682.0,
-    "bands_pct": {"low": 60.0, "mid": 27.0, "high": 13.0},
-    "stereo_width_pct": 25.0,
-    "phase_correlation": 0.81,
-}
-
-
 # ==============================================================================
 # FUNCTION 1: RIFF/WAV PCM & FLOAT DECODER (NO HARDCODED DEFAULT FILE)
 # ==============================================================================
@@ -569,11 +556,11 @@ def compute_telemetry_metrics(pcm_data):
 def compare_against_baseline(metrics, baseline=None):
     """
     Computes signed metric deltas between a scanned WAV's telemetry and a
-    reference baseline (defaults to End of the Bloodline v6 baseline).
+    reference baseline. With no reference, deltas remain zero until one is set.
 
     Args:
         metrics (dict): 'metrics' dict returned by compute_telemetry_metrics().
-        baseline (dict | None): Optional custom baseline dictionary.
+        baseline (dict | None): Optional metrics dictionary, typically A/B slot A.
 
     Returns:
         dict: {"status": "ok" | "error", "baseline": dict, "deltas": dict}
@@ -583,11 +570,31 @@ def compare_against_baseline(metrics, baseline=None):
         if not isinstance(metrics, dict) or "lufs" not in metrics:
             raise ValueError("Invalid metrics dictionary supplied to compare_against_baseline().")
 
-        ref = dict(baseline or END_OF_THE_BLOODLINE_V6_BASELINE)
+        has_baseline = isinstance(baseline, dict) and bool(baseline)
+        if baseline is not None and not isinstance(baseline, dict):
+            raise ValueError("Baseline must be a metrics dictionary or None.")
+        ref = dict(baseline) if has_baseline else {
+            "label": "No A/B baseline set",
+            "bpm": 0.0,
+            "lufs": 0.0,
+            "peak_dbfs": 0.0,
+            "centroid_hz": 0.0,
+            "bands_pct": {"low": 0.0, "mid": 0.0, "high": 0.0},
+            "stereo_width_pct": 0.0,
+            "phase_correlation": 0.0,
+        }
         cur_bands = metrics.get("bands_pct") or {"low": 0.0, "mid": 0.0, "high": 0.0}
         ref_bands = ref.get("bands_pct") or {"low": 0.0, "mid": 0.0, "high": 0.0}
 
         deltas = {
+            "bpm": 0.0,
+            "lufs": 0.0,
+            "peak_dbfs": 0.0,
+            "centroid_hz": 0.0,
+            "bands_pct": {"low": 0.0, "mid": 0.0, "high": 0.0},
+            "stereo_width_pct": 0.0,
+            "phase_correlation": 0.0,
+        } if not has_baseline else {
             "bpm": round(float(metrics["bpm"]) - float(ref["bpm"]), 1),
             "lufs": round(float(metrics["lufs"]) - float(ref["lufs"]), 2),
             "peak_dbfs": round(float(metrics["peak_dbfs"]) - float(ref["peak_dbfs"]), 2),
@@ -600,10 +607,13 @@ def compare_against_baseline(metrics, baseline=None):
             "stereo_width_pct": round(float(metrics["stereo_width_pct"]) - float(ref["stereo_width_pct"]), 1),
             "phase_correlation": round(float(metrics["phase_correlation"]) - float(ref["phase_correlation"]), 2),
         }
-        print(
-            f"[SUCCESS] Baseline deltas -> BPM {deltas['bpm']:+.1f} | LUFS {deltas['lufs']:+.2f} | "
-            f"Peak {deltas['peak_dbfs']:+.2f} dB | Centroid {deltas['centroid_hz']:+.1f} Hz"
-        )
+        if has_baseline:
+            print(
+                f"[SUCCESS] A/B baseline deltas -> BPM {deltas['bpm']:+.1f} | LUFS {deltas['lufs']:+.2f} | "
+                f"Peak {deltas['peak_dbfs']:+.2f} dB | Centroid {deltas['centroid_hz']:+.1f} Hz"
+            )
+        else:
+            print("[INFO] No A/B baseline set; comparison deltas start at zero.")
         return {"status": "ok", "baseline": ref, "deltas": deltas}
     except Exception:
         err = traceback.format_exc()
@@ -708,13 +718,16 @@ TELEMETRY_UI_BLOCK = r"""
 (function () {
   "use strict";
 
-  const V6_BASELINE = {
-    bpm: 93.8, lufs: -18.4, peak_dbfs: -2.4, centroid_hz: 682.0,
-    bands_pct: { low: 60.0, mid: 27.0, high: 13.0 },
-    stereo_width_pct: 25.0, phase_correlation: 0.81,
+  const NO_AB_BASELINE = {
+    label: "No A/B baseline set",
+    bpm: 0, lufs: 0, peak_dbfs: 0, centroid_hz: 0,
+    bands_pct: { low: 0, mid: 0, high: 0 },
+    stereo_width_pct: 0, phase_correlation: 0,
   };
 
   let pendingLocalFile = null;
+  let telemetryBaseline = null;
+  let lastTelemetryReport = null;
 
   function logSafe(msg, level) {
     if (typeof window.appendLog === "function") window.appendLog(msg, level || "info");
@@ -791,38 +804,53 @@ TELEMETRY_UI_BLOCK = r"""
   }
 
   function fmtSigned(num, decimals, suffix) {
-    const n = Number(num || 0);
+    if (num === null || num === undefined || !Number.isFinite(Number(num))) return "—";
+    const n = Number(num);
     return `${n >= 0 ? "+" : ""}${n.toFixed(decimals)}${suffix || ""}`;
   }
 
   function renderTelemetryResult(data) {
     const m = data.metrics || {};
     const d = data.deltas || {};
-    const bands = m.bands_pct || { low: 0, mid: 0, high: 0 };
-    const bd = d.bands_pct || {
-      low: bands.low - V6_BASELINE.bands_pct.low,
-      mid: bands.mid - V6_BASELINE.bands_pct.mid,
-      high: bands.high - V6_BASELINE.bands_pct.high,
-    };
+    const baseline = data.baseline || NO_AB_BASELINE;
+    const bands = m.bands_pct;
+    const baseBands = baseline.bands_pct || NO_AB_BASELINE.bands_pct;
+    const bandDeltas = d.bands_pct || {};
+    lastTelemetryReport = data;
 
     const badge = document.getElementById("telemetryFileBadge");
     if (badge) badge.textContent = `${m.file_name || "Loaded WAV"} (${m.duration_sec || 0}s @ ${m.sample_rate || 44100}Hz)`;
 
-    document.getElementById("tel-cur-bpm").textContent = `${m.bpm} BPM`;
+    const show = (value, suffix) => value === null || value === undefined || !Number.isFinite(Number(value))
+      ? "N/A"
+      : `${value}${suffix || ""}`;
+    document.getElementById("tel-cur-bpm").textContent = show(m.bpm, " BPM");
     document.getElementById("tel-d-bpm").textContent = fmtSigned(d.bpm, 1, "");
-    document.getElementById("tel-cur-lufs").textContent = `${m.lufs} LUFS`;
+    document.getElementById("tel-cur-lufs").textContent = show(m.lufs, m.lufs_estimated ? " LUFS (est.)" : " LUFS");
     document.getElementById("tel-d-lufs").textContent = fmtSigned(d.lufs, 2, "");
-    document.getElementById("tel-cur-peak").textContent = `${m.peak_dbfs} dBFS`;
+    document.getElementById("tel-cur-peak").textContent = show(m.peak_dbfs, " dBFS");
     document.getElementById("tel-d-peak").textContent = fmtSigned(d.peak_dbfs, 2, "");
-    document.getElementById("tel-cur-cent").textContent = `${m.centroid_hz} Hz`;
+    document.getElementById("tel-cur-cent").textContent = show(m.centroid_hz, " Hz");
     document.getElementById("tel-d-cent").textContent = fmtSigned(d.centroid_hz, 1, " Hz");
-    document.getElementById("tel-cur-bands").textContent = `${bands.low}% / ${bands.mid}% / ${bands.high}%`;
+    document.getElementById("tel-cur-bands").textContent = bands
+      ? `${show(bands.low, "%")} / ${show(bands.mid, "%")} / ${show(bands.high, "%")}`
+      : "N/A";
     document.getElementById("tel-d-bands").textContent =
-      `${fmtSigned(bd.low, 1)} / ${fmtSigned(bd.mid, 1)} / ${fmtSigned(bd.high, 1)}`;
-    document.getElementById("tel-cur-width").textContent = `${m.stereo_width_pct}%`;
+      `${fmtSigned(bandDeltas.low, 1)} / ${fmtSigned(bandDeltas.mid, 1)} / ${fmtSigned(bandDeltas.high, 1)}`;
+    document.getElementById("tel-cur-width").textContent = show(m.stereo_width_pct, "%");
     document.getElementById("tel-d-width").textContent = fmtSigned(d.stereo_width_pct, 1, "%");
     document.getElementById("tel-cur-phase").textContent = fmtSigned(m.phase_correlation, 2, "");
     document.getElementById("tel-d-phase").textContent = fmtSigned(d.phase_correlation, 2, "");
+    document.getElementById("tel-base-bpm").textContent = show(baseline.bpm, " BPM");
+    document.getElementById("tel-base-lufs").textContent = show(baseline.lufs, " LUFS");
+    document.getElementById("tel-base-peak").textContent = show(baseline.peak_dbfs, " dBFS");
+    document.getElementById("tel-base-cent").textContent = show(baseline.centroid_hz, " Hz");
+    document.getElementById("tel-base-bands").textContent = baseBands
+      ? `${show(baseBands.low, "%")} / ${show(baseBands.mid, "%")} / ${show(baseBands.high, "%")}`
+      : "N/A";
+    document.getElementById("tel-base-width").textContent = show(baseline.stereo_width_pct, "%");
+    document.getElementById("tel-base-phase").textContent = fmtSigned(baseline.phase_correlation, 2, "");
+    document.getElementById("tel-baseline-label").textContent = baseline.label || "No A/B baseline set";
 
     drawRmsCurve(data.rms_db_curve || []);
     drawHeatmap(data.heatmap || []);
@@ -838,11 +866,14 @@ TELEMETRY_UI_BLOCK = r"""
               <input type="text" id="telemetryWavPathInput" value="" readonly placeholder="No WAV loaded — click Browse WAV..." style="width:260px;" />
               <button type="button" id="telemetryPickWavBtn">Browse WAV</button>
               <button type="button" id="telemetryPullAbBtn" title="Pull the WAV currently loaded in the A/B Deck">Pull from A/B Deck</button>
+              <button type="button" id="telemetrySetABaselineBtn">Use A as Baseline</button>
+              <button type="button" id="telemetryCompareBBtn">Compare B to A</button>
+              <button type="button" id="telemetryResetBaselineBtn">Reset Baseline</button>
               <button type="button" class="btn-cyan" id="telemetryRunScanBtn">Scan WAV</button>
             </div>
           </div>
           <input type="file" id="telemetryLocalWavPicker" accept=".wav,audio/wav" style="display:none;" />
-          <div id="telemetryStatusLine">Status: Waiting for a browsed .wav file (zero default files loaded).</div>
+          <div id="telemetryStatusLine">Status: No A/B baseline set; comparison deltas start at zero.</div>
 
           <label class="field-label">RMS Energy Curve (dBFS over time)</label>
           <canvas id="telemetryRmsCanvas" class="hms-tel-canvas" width="760" height="145"></canvas>
@@ -853,26 +884,150 @@ TELEMETRY_UI_BLOCK = r"""
 
         <div class="hms-tel-card">
           <div class="panel-header">
-            <span class="panel-title" style="color:#ffb800;">Scan vs. v6 Reference Baseline</span>
+            <span class="panel-title" style="color:#ffb800;">Scan vs. A/B Reference</span>
             <span id="telemetryFileBadge" style="font-family:Consolas,monospace;font-size:11px;color:#94a3b8;">No WAV loaded</span>
           </div>
+          <div id="tel-baseline-label" style="font-family:Consolas,monospace;font-size:11px;color:#fbbf24;">No A/B baseline set — deltas at zero</div>
           <table class="hms-tel-table">
             <thead>
-              <tr><th>Metric</th><th>Loaded WAV</th><th>v6 Baseline</th><th>Delta</th></tr>
+              <tr><th>Metric</th><th>Loaded WAV</th><th>A Baseline</th><th>Delta vs A</th></tr>
             </thead>
             <tbody>
-              <tr><td>Tempo</td><td id="tel-cur-bpm">-</td><td>93.8 BPM</td><td id="tel-d-bpm">-</td></tr>
-              <tr><td>Loudness</td><td id="tel-cur-lufs">-</td><td>-18.4 LUFS</td><td id="tel-d-lufs">-</td></tr>
-              <tr><td>Peak</td><td id="tel-cur-peak">-</td><td>-2.4 dBFS</td><td id="tel-d-peak">-</td></tr>
-              <tr><td>Centroid</td><td id="tel-cur-cent">-</td><td>682.0 Hz</td><td id="tel-d-cent">-</td></tr>
-              <tr><td>Low / Mid / High</td><td id="tel-cur-bands">-</td><td>60% / 27% / 13%</td><td id="tel-d-bands">-</td></tr>
-              <tr><td>Stereo Width</td><td id="tel-cur-width">-</td><td>25.0%</td><td id="tel-d-width">-</td></tr>
-              <tr><td>Phase Corr</td><td id="tel-cur-phase">-</td><td>+0.81</td><td id="tel-d-phase">-</td></tr>
+              <tr><td>Tempo</td><td id="tel-cur-bpm">-</td><td id="tel-base-bpm">0 BPM</td><td id="tel-d-bpm">+0.0</td></tr>
+              <tr><td>Loudness</td><td id="tel-cur-lufs">-</td><td id="tel-base-lufs">0 LUFS</td><td id="tel-d-lufs">+0.00</td></tr>
+              <tr><td>Peak</td><td id="tel-cur-peak">-</td><td id="tel-base-peak">0 dBFS</td><td id="tel-d-peak">+0.00</td></tr>
+              <tr><td>Centroid</td><td id="tel-cur-cent">-</td><td id="tel-base-cent">0 Hz</td><td id="tel-d-cent">+0.0 Hz</td></tr>
+              <tr><td>Low / Mid / High</td><td id="tel-cur-bands">-</td><td id="tel-base-bands">0% / 0% / 0%</td><td id="tel-d-bands">+0.0 / +0.0 / +0.0</td></tr>
+              <tr><td>Stereo Width</td><td id="tel-cur-width">-</td><td id="tel-base-width">0%</td><td id="tel-d-width">+0.0%</td></tr>
+              <tr><td>Phase Corr</td><td id="tel-cur-phase">-</td><td id="tel-base-phase">+0.00</td><td id="tel-d-phase">+0.00</td></tr>
             </tbody>
           </table>
         </div>
       </div>
     `;
+  }
+
+  function zeroTelemetryDeltas() {
+    return {
+      bpm: 0, lufs: 0, peak_dbfs: 0, centroid_hz: 0,
+      bands_pct: { low: 0, mid: 0, high: 0 },
+      stereo_width_pct: 0, phase_correlation: 0,
+    };
+  }
+
+  function getAbSource(slot) {
+    return window.__HMS_AB_SOURCES__ && window.__HMS_AB_SOURCES__[slot];
+  }
+
+  function isFullDiskPath(path) {
+    return Boolean(path && ((path.indexOf(":\\") === 1) || (path.indexOf(":/") === 1) || path.startsWith("/")));
+  }
+
+  async function resolveAbSourcePath(slot) {
+    const source = getAbSource(slot);
+    if (!source) throw new Error(`Load a WAV into A/B slot ${slot} first.`);
+    if (isFullDiskPath(source.path)) return source.path;
+
+    const api = window.pywebview && window.pywebview.api;
+    if (api && typeof api.resolve_ab_deck_wav === "function") {
+      const searchDirs = [];
+      document.querySelectorAll('input[type="text"]').forEach((input) => {
+        const value = (input.value || "").trim();
+        if (input.id !== "telemetryWavPathInput" && /^[A-Za-z]:[\\/]/.test(value) &&
+            !/\.wav$/i.test(value) && !searchDirs.includes(value)) searchDirs.push(value);
+      });
+      const result = await api.resolve_ab_deck_wav({ filename: source.name, search_dirs: searchDirs });
+      if (result && result.status === "ok" && isFullDiskPath(result.file_path)) return result.file_path;
+      if (typeof api.browse_wav_file === "function") {
+        const picked = await api.browse_wav_file(`Locate A/B slot ${slot}: ${source.name}`);
+        const pickedName = picked && String(picked.filename || picked.file_path || "").split(/[\\/]/).pop();
+        if (picked && picked.status === "ok" && isFullDiskPath(picked.file_path) &&
+            pickedName.toLowerCase() === String(source.name || "").toLowerCase()) {
+          return picked.file_path;
+        }
+        if (picked && picked.status === "ok") {
+          throw new Error(`Selected WAV does not match slot ${slot} (${source.name}).`);
+        }
+      }
+    }
+    throw new Error(`Cannot resolve slot ${slot} to a disk WAV. Use the Telemetry Browse button to select it once.`);
+  }
+
+  async function setTelemetryBaselineFromA() {
+    const statusEl = document.getElementById("telemetryStatusLine");
+    try {
+      const source = getAbSource("A");
+      const wavPath = await resolveAbSourcePath("A");
+      const api = window.pywebview && window.pywebview.api;
+      if (!api || typeof api.analyze_wav_telemetry !== "function") {
+        throw new Error("Accurate A/B comparison requires the HMS Python telemetry bridge.");
+      }
+      if (statusEl) statusEl.textContent = `Status: Measuring A baseline — ${source.name}...`;
+      const report = await api.analyze_wav_telemetry({ wav_path: wavPath });
+      if (!report || report.status !== "ok") throw new Error(report && report.message || "Could not measure slot A.");
+      telemetryBaseline = { ...report.metrics, label: `A baseline: ${source.name}` };
+      pendingLocalFile = null;
+      document.getElementById("telemetryWavPathInput").value = wavPath;
+      renderTelemetryResult({
+        ...report,
+        baseline: telemetryBaseline,
+        deltas: zeroTelemetryDeltas(),
+      });
+      if (statusEl) statusEl.textContent = `Status: A baseline set from ${source.name}. Load B and compare.`;
+      logSafe(`[SUCCESS] Telemetry baseline set from A: ${source.name}`, "ok");
+    } catch (error) {
+      if (statusEl) statusEl.textContent = `Status: Could not set A baseline — ${error.message}`;
+      logSafe(`[ERROR] Could not set A telemetry baseline: ${error.message}`, "err");
+    }
+  }
+
+  async function compareTelemetrySlotB() {
+    const statusEl = document.getElementById("telemetryStatusLine");
+    try {
+      const source = getAbSource("B");
+      const wavPath = await resolveAbSourcePath("B");
+      if (!telemetryBaseline) throw new Error("Set slot A as the baseline first.");
+      pendingLocalFile = null;
+      document.getElementById("telemetryWavPathInput").value = wavPath;
+      if (source && source.name && statusEl) {
+        statusEl.textContent = `Status: Comparing B — ${source.name} — against A...`;
+      }
+      await scanLoadedWav();
+    } catch (error) {
+      if (statusEl) statusEl.textContent = `Status: Could not compare B — ${error.message}`;
+      logSafe(`[ERROR] Could not compare B to A: ${error.message}`, "err");
+    }
+  }
+
+  function resetTelemetryBaseline() {
+    telemetryBaseline = null;
+    if (lastTelemetryReport) {
+      renderTelemetryResult({
+        ...lastTelemetryReport,
+        baseline: NO_AB_BASELINE,
+        deltas: zeroTelemetryDeltas(),
+      });
+    } else {
+      ["tel-base-bpm", "tel-base-lufs", "tel-base-peak", "tel-base-cent", "tel-base-width"].forEach((id) => {
+        const cell = document.getElementById(id);
+        if (cell) cell.textContent = "0";
+      });
+      ["tel-d-bpm", "tel-d-lufs", "tel-d-peak", "tel-d-cent", "tel-d-width", "tel-d-phase"].forEach((id) => {
+        const cell = document.getElementById(id);
+        if (cell) cell.textContent = "+0";
+      });
+      const baseBands = document.getElementById("tel-base-bands");
+      const deltaBands = document.getElementById("tel-d-bands");
+      if (baseBands) baseBands.textContent = "0% / 0% / 0%";
+      if (deltaBands) deltaBands.textContent = "+0 / +0 / +0";
+      const basePhase = document.getElementById("tel-base-phase");
+      if (basePhase) basePhase.textContent = "+0.00";
+    }
+    const label = document.getElementById("tel-baseline-label");
+    if (label) label.textContent = NO_AB_BASELINE.label + " — deltas at zero";
+    const statusEl = document.getElementById("telemetryStatusLine");
+    if (statusEl) statusEl.textContent = "Status: A/B baseline reset; comparison deltas start at zero.";
+    logSafe("[INFO] Telemetry A/B baseline reset to zero.", "info");
   }
 
   async function scanLoadedWav() {
@@ -892,11 +1047,15 @@ TELEMETRY_UI_BLOCK = r"""
     const hasDiskPath = (wavPath.indexOf(":\\") === 1) || (wavPath.indexOf(":/") === 1) || wavPath.startsWith("/");
     if (hasDiskPath && window.pywebview && window.pywebview.api && typeof window.pywebview.api.analyze_wav_telemetry === "function") {
       try {
-        const res = await window.pywebview.api.analyze_wav_telemetry({ wav_path: wavPath });
+        const res = await window.pywebview.api.analyze_wav_telemetry({
+          wav_path: wavPath,
+          baseline: telemetryBaseline,
+        });
         if (res && res.status === "ok") {
           renderTelemetryResult(res);
-          if (statusEl) statusEl.textContent = `Status: Scan complete -> ${res.metrics.file_name}`;
-          logSafe(`[SUCCESS] Telemetry scanned: ${res.metrics.file_name} (${res.metrics.bpm} BPM, ${res.metrics.lufs} LUFS)`, "ok");
+          const reference = telemetryBaseline ? ` against ${telemetryBaseline.label}` : " (no reference; deltas at zero)";
+          if (statusEl) statusEl.textContent = `Status: Scan complete -> ${res.metrics.file_name}${reference}`;
+          logSafe(`[SUCCESS] Telemetry scanned: ${res.metrics.file_name}${reference}`, "ok");
         } else {
           const msg = res ? res.message : "Telemetry scan failed.";
           if (statusEl) statusEl.textContent = `Status: ERROR - ${msg}`;
@@ -953,22 +1112,25 @@ TELEMETRY_UI_BLOCK = r"""
             file_name: pendingLocalFile.name,
             sample_rate: decoded.sampleRate,
             duration_sec: Number(decoded.duration.toFixed(2)),
-            bpm: 0,
+            bpm: null,
             lufs: lufs,
+            lufs_estimated: true,
             peak_dbfs: peakDb,
-            centroid_hz: 0,
-            bands_pct: { low: 0, mid: 0, high: 0 },
+            centroid_hz: null,
+            bands_pct: null,
             stereo_width_pct: width,
             phase_correlation: phase,
           },
           deltas: {
-            bpm: Number((0 - V6_BASELINE.bpm).toFixed(1)),
-            lufs: Number((lufs - V6_BASELINE.lufs).toFixed(2)),
-            peak_dbfs: Number((peakDb - V6_BASELINE.peak_dbfs).toFixed(2)),
-            centroid_hz: Number((0 - V6_BASELINE.centroid_hz).toFixed(1)),
-            stereo_width_pct: Number((width - V6_BASELINE.stereo_width_pct).toFixed(1)),
-            phase_correlation: Number((phase - V6_BASELINE.phase_correlation).toFixed(2)),
+            bpm: null,
+            lufs: telemetryBaseline ? Number((lufs - telemetryBaseline.lufs).toFixed(2)) : 0,
+            peak_dbfs: telemetryBaseline ? Number((peakDb - telemetryBaseline.peak_dbfs).toFixed(2)) : 0,
+            centroid_hz: null,
+            bands_pct: { low: null, mid: null, high: null },
+            stereo_width_pct: telemetryBaseline ? Number((width - telemetryBaseline.stereo_width_pct).toFixed(1)) : 0,
+            phase_correlation: telemetryBaseline ? Number((phase - telemetryBaseline.phase_correlation).toFixed(2)) : 0,
           },
+          baseline: telemetryBaseline || NO_AB_BASELINE,
           rms_db_curve: rmsDbCurve,
           heatmap: [],
         });
@@ -1083,12 +1245,30 @@ TELEMETRY_UI_BLOCK = r"""
       scanBtn.dataset.hmsBound = "1";
       scanBtn.addEventListener("click", scanLoadedWav);
     }
+    const setBaselineBtn = document.getElementById("telemetrySetABaselineBtn");
+    if (setBaselineBtn && !setBaselineBtn.dataset.hmsBound) {
+      setBaselineBtn.dataset.hmsBound = "1";
+      setBaselineBtn.addEventListener("click", setTelemetryBaselineFromA);
+    }
+    const compareBBtn = document.getElementById("telemetryCompareBBtn");
+    if (compareBBtn && !compareBBtn.dataset.hmsBound) {
+      compareBBtn.dataset.hmsBound = "1";
+      compareBBtn.addEventListener("click", compareTelemetrySlotB);
+    }
+    const resetBaselineBtn = document.getElementById("telemetryResetBaselineBtn");
+    if (resetBaselineBtn && !resetBaselineBtn.dataset.hmsBound) {
+      resetBaselineBtn.dataset.hmsBound = "1";
+      resetBaselineBtn.addEventListener("click", resetTelemetryBaseline);
+    }
     bindPullFromAbDeckButton();
   }
 
   // Passive A/B Deck tracker: records latest loaded WAV without auto-filling Telemetry
   if (!window.__HMS_AB_DECK_LATEST__) {
     window.__HMS_AB_DECK_LATEST__ = { file: null, path: "", name: "" };
+  }
+  if (!window.__HMS_AB_SOURCES__) {
+    window.__HMS_AB_SOURCES__ = { A: null, B: null };
   }
 
   function extractBaseName(raw) {
@@ -1098,6 +1278,27 @@ TELEMETRY_UI_BLOCK = r"""
   function installPassiveAbDeckListener() {
     if (window.__HMS_AB_DECK_LISTENER_BOUND__) return;
     window.__HMS_AB_DECK_LISTENER_BOUND__ = true;
+
+    window.__HMS_AB_SOURCES__ = window.__HMS_AB_SOURCES__ || { A: null, B: null };
+    window.addEventListener("hms-ab-source-loaded", (event) => {
+      const detail = event.detail || {};
+      if (detail.slot !== "A" && detail.slot !== "B") return;
+      window.__HMS_AB_SOURCES__[detail.slot] = {
+        file: detail.file || null,
+        path: detail.path || "",
+        name: detail.name || "",
+      };
+      if (detail.slot === "A") {
+        resetTelemetryBaseline();
+        const statusEl = document.getElementById("telemetryStatusLine");
+        if (statusEl) statusEl.textContent = `Status: Slot A changed to ${detail.name || "a new WAV"}; set it as the baseline.`;
+      }
+      window.__HMS_AB_DECK_LATEST__ = {
+        file: detail.file || null,
+        path: detail.path || "",
+        name: detail.name || "",
+      };
+    });
 
     // 1. Capture any local .wav picked via Load WAV / Master (ignore Telemetry's own picker)
     document.addEventListener("change", (ev) => {
@@ -1609,6 +1810,11 @@ def run_self_tests():
         cmp_res = compare_against_baseline(tel["metrics"])
         assert cmp_res["status"] == "ok"
         assert "lufs" in cmp_res["deltas"] and "bands_pct" in cmp_res["deltas"]
+        assert cmp_res["baseline"]["label"] == "No A/B baseline set"
+        assert all(value == 0 for key, value in cmp_res["deltas"].items() if key != "bands_pct")
+        assert all(value == 0 for value in cmp_res["deltas"]["bands_pct"].values())
+        same_track = compare_against_baseline(tel["metrics"], baseline=tel["metrics"])
+        assert same_track["status"] == "ok" and same_track["deltas"]["lufs"] == 0.0
 
         # Verify Function 4 on a mock launcher namespace
         class _MockBridge:
@@ -1620,6 +1826,10 @@ def run_self_tests():
         assert bridge_inst.analyze_wav_telemetry({"wav_path": ""})["status"] == "error"
         full_res = bridge_inst.analyze_wav_telemetry({"wav_path": tmp_wav})
         assert full_res["status"] == "ok" and full_res["metrics"]["file_name"] == os.path.basename(tmp_wav)
+        reference = dict(full_res["metrics"])
+        reference["lufs"] += 1.0
+        against_a = bridge_inst.analyze_wav_telemetry({"wav_path": tmp_wav, "baseline": reference})
+        assert against_a["status"] == "ok" and against_a["deltas"]["lufs"] == -1.0
 
         print("[SUCCESS] ALL 4 MODULAR FUNCTIONS + BRIDGE ORCHESTRATION PASSED 100%!")
     finally:

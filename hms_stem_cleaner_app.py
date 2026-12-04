@@ -19,7 +19,13 @@ from functools import wraps
 # MIX SETTINGS JSON MANAGER HOOK (AUTO-SAVE & LOAD PRESETS)
 # ==============================================================================
 try:
-    from hms_mix_json_manager import save_song_mix_json, load_song_mix_json, DEFAULT_MIX_PRESET
+    from hms_mix_json_manager import (
+        save_song_mix_json,
+        load_song_mix_json,
+        normalize_stem_overrides,
+        normalize_stem_name,
+        DEFAULT_MIX_PRESET,
+    )
 except Exception:
     DEFAULT_MIX_PRESET = {
         "mix_style": "heavy",
@@ -39,6 +45,10 @@ except Exception:
         return None
     def load_song_mix_json(*args, **kwargs):
         return None
+    def normalize_stem_overrides(overrides):
+        return overrides if isinstance(overrides, dict) else {}
+    def normalize_stem_name(name):
+        return re.sub(r"[^a-z0-9]+", "_", str(name or "").strip().lower()).strip("_")
 
 from pathlib import Path
 from datetime import datetime
@@ -375,10 +385,10 @@ def extract_clean_stem_tag(raw_filename, song_name, parent_folder_name=""):
         bus_category = "Music"
         if "guitar" in lower_name or "gtr" in lower_name:
             stem_role = "Guitars"
-        elif "synth" in lower_name or "keys" in lower_name or "piano" in lower_name:
-            stem_role = "Synths"
         elif "other" in lower_name:
             stem_role = "Other_Synths"
+        elif "synth" in lower_name or "keys" in lower_name or "piano" in lower_name:
+            stem_role = "Synths"
         elif "inst" in lower_name or "music" in lower_name:
             stem_role = "Music"
         else:
@@ -764,6 +774,79 @@ def filter_valid_bus_stems(bus_name, clean_wav_paths, min_rms_db=-50.0):
     return valid_stems
 
 
+def _stem_console_name(wav_path, song_name, bus_name):
+    name = os.path.splitext(os.path.basename(wav_path))[0]
+    name = re.sub(r"_CLEAN$", "", name, flags=re.IGNORECASE)
+    if song_name and name.lower().startswith(song_name.lower() + "_"):
+        name = name[len(song_name) + 1:]
+    if name.lower().startswith(bus_name.lower() + "_"):
+        name = name[len(bus_name) + 1:]
+    return normalize_stem_name(name) or normalize_stem_name(os.path.basename(wav_path))
+
+
+def _apply_stem_console(audio, sample_rate, settings):
+    """Apply one stem's clean, lightweight console processing before bus glue."""
+    if not settings:
+        return audio
+    nyquist = float(sample_rate) / 2.0
+    hpf = float(settings.get("hpf_hz", 20.0))
+    lpf = float(settings.get("lpf_hz", 20000.0))
+    width = float(settings.get("width_pct", 100.0)) / 100.0
+    pan = max(-1.0, min(1.0, float(settings.get("pan", 0.0))))
+    gain_db = float(settings.get("gain_db", 0.0))
+    if hpf <= 20.5 and lpf >= 19950.0 and width == 1.0 and pan == 0.0 and gain_db == 0.0:
+        return audio
+
+    output = np.ascontiguousarray(audio, dtype=np.float32)
+    if hpf > 20.5 and hpf < nyquist:
+        from scipy.signal import butter, sosfilt
+        output = sosfilt(butter(2, hpf, btype="highpass", fs=sample_rate, output="sos"), output, axis=-1)
+    if lpf < 19950.0 and lpf < nyquist:
+        from scipy.signal import butter, sosfilt
+        output = sosfilt(butter(2, lpf, btype="lowpass", fs=sample_rate, output="sos"), output, axis=-1)
+
+    if output.shape[0] >= 2:
+        mid = 0.5 * (output[0] + output[1])
+        side = 0.5 * (output[0] - output[1]) * width
+        output[0] = mid + side
+        output[1] = mid - side
+        output[0] *= 1.0 - max(0.0, pan)
+        output[1] *= 1.0 + min(0.0, pan)
+
+    gain = 10.0 ** (gain_db / 20.0)
+    output *= gain
+    return np.ascontiguousarray(output, dtype=np.float32)
+
+
+def render_null_diff_wav(raw_path, clean_path, out_path):
+    """Write a 24-bit, length-aligned RAW minus CLEAN audition file."""
+    with AudioFile(raw_path) as raw_file:
+        raw = raw_file.read(raw_file.frames)
+        raw_sr = int(raw_file.samplerate)
+    with AudioFile(clean_path) as clean_file:
+        clean = clean_file.read(clean_file.frames)
+        clean_sr = int(clean_file.samplerate)
+    if raw_sr != clean_sr:
+        raise ValueError(f"Null-diff sample rates differ: RAW={raw_sr}, CLEAN={clean_sr}.")
+
+    def stereo(buffer):
+        if buffer.ndim == 1 or buffer.shape[0] == 1:
+            return np.vstack((buffer.reshape(-1), buffer.reshape(-1)))
+        return buffer[:2]
+
+    raw = stereo(raw)
+    clean = stereo(clean)
+    frames = min(raw.shape[1], clean.shape[1])
+    difference = np.ascontiguousarray(raw[:, :frames] - clean[:, :frames], dtype=np.float32)
+    if not write_wav_atomic(out_path, difference, samplerate=raw_sr, bit_depth=24):
+        raise OSError(f"Could not write null-diff WAV: {out_path}")
+    return {
+        "output_path": os.path.normpath(out_path),
+        "sample_rate": raw_sr,
+        "frames": frames,
+    }
+
+
 
 # ==============================================================================
 # MIX STYLE MODE SWITCH (AUTO / ACOUSTIC DYNAMIC ROCK / HEAVY METAL)
@@ -1016,6 +1099,7 @@ def render_master_mixdown(
     bus_weights=None,
     vocal_gate_db=-33.0,
     vst_overrides=None,
+    stem_overrides=None,
 ):
     """
     Filters out sub-50dB ghost stems, applies Mid/Side vocal-bleed suppression,
@@ -1036,6 +1120,13 @@ def render_master_mixdown(
             "Music":  0.76
         }
     vst_overrides = vst_overrides or {}
+    if stem_overrides is None:
+        has_saved_mix = any(name.lower().endswith("_mix_settings.json") for name in os.listdir(norm_dest)) \
+            if os.path.isdir(norm_dest) else False
+        if has_saved_mix:
+            saved_mix = load_song_mix_json(norm_dest)
+            stem_overrides = saved_mix.get("stem_overrides", {}) if isinstance(saved_mix, dict) else {}
+    stem_overrides = normalize_stem_overrides(stem_overrides)
 
     print("=" * 75)
     print(f"[RUN] Starting Headless Bus Glue & Master Mixdown for: {song_name}")
@@ -1091,6 +1182,30 @@ def render_master_mixdown(
             print(f"[ERROR] No valid WAV stems found inside {norm_dest}\\Vocals, Rhythm, or Music!")
             return result
 
+        discovered = [
+            (bus_name, wav_path, _stem_console_name(wav_path, song_name, bus_name))
+            for bus_name, files in bus_file_map.items()
+            for wav_path in files
+        ]
+        active_solo = {
+            stem_name for _, _, stem_name in discovered
+            if stem_overrides.get(stem_name, {}).get("solo", False)
+        }
+        if active_solo:
+            print(f"[RUN] Per-stem Solo active: {', '.join(sorted(active_solo))}")
+        for bus_name, wav_path, stem_name in discovered:
+            settings = stem_overrides.get(stem_name, {})
+            muted = settings.get("mute", False)
+            solo_excluded = active_solo and stem_name not in active_solo
+            if muted or solo_excluded:
+                reason = "mute" if muted else "solo"
+                print(f"[INFO] Skipping {stem_name} ({bus_name}) due to per-stem {reason}.")
+                bus_file_map[bus_name].remove(wav_path)
+        bus_file_map = {bus: files for bus, files in bus_file_map.items() if files}
+        if not bus_file_map:
+            print("[ERROR] All stems are muted or excluded by solo; master mix was not rendered.")
+            return result
+
         bus_buffers = {}
 
         for bus_name, file_list in bus_file_map.items():
@@ -1100,12 +1215,19 @@ def render_master_mixdown(
             for wav_path in file_list:
                 with AudioFile(wav_path) as af:
                     buf = af.read(af.frames)
+                    stem_sample_rate = int(af.samplerate)
 
                 if buf.ndim == 1 or buf.shape[0] == 1:
                     buf = np.vstack([buf, buf])
                 elif buf.shape[0] > 2:
                     buf = buf[:2, :]
 
+                stem_name = _stem_console_name(wav_path, song_name, bus_name)
+                buf = _apply_stem_console(
+                    buf,
+                    stem_sample_rate,
+                    stem_overrides.get(stem_name, {}),
+                )
                 n_frames = min(buf.shape[1], global_max_frames)
                 bus_sum[:, :n_frames] += buf[:, :n_frames].astype(np.float32)
 
@@ -1372,7 +1494,8 @@ def execute_stem_cleanup(
     vst3_root=r"C:\Program Files\Common Files\VST3",
     vocal_gate_db=-36.0,
     bus_weights=None,
-    vst_overrides=None
+    vst_overrides=None,
+    stem_overrides=None,
 ):
     """
     Executes the complete HMS stem cleanup workflow:
@@ -1477,6 +1600,7 @@ def execute_stem_cleanup(
             vst3_status=manifest["vst3_status"],
             bus_weights=bus_weights,
             vst_overrides=vst_overrides,
+            stem_overrides=stem_overrides,
         )
         summary["glued_bus_files"] = master_res.get("glued_bus_paths", [])
         summary["master_wav_path"] = master_res.get("master_wav_path")
@@ -2540,7 +2664,15 @@ def _attach_9_sliders_and_json_to_hms_gui():
     _orig_exec_cleanup = globals().get("execute_stem_cleanup")
 
     if callable(_orig_render_master) and not getattr(_orig_render_master, "_is_9slider_wrapped", False):
-        def _wrapped_render_master(dest_song_dir, song_name=None, vst3_status=None, bus_weights=None, vocal_gate_db=-33.0, vst_overrides=None):
+        def _wrapped_render_master(
+            dest_song_dir,
+            song_name=None,
+            vst3_status=None,
+            bus_weights=None,
+            vocal_gate_db=-33.0,
+            vst_overrides=None,
+            stem_overrides=None,
+        ):
             gui_inst = globals().get("_ACTIVE_HMS_GUI_INSTANCE")
             if gui_inst is not None:
                 try:
@@ -2560,6 +2692,7 @@ def _attach_9_sliders_and_json_to_hms_gui():
                 bus_weights=bus_weights,
                 vocal_gate_db=vocal_gate_db,
                 vst_overrides=vst_overrides,
+                stem_overrides=stem_overrides,
             )
         _wrapped_render_master._is_9slider_wrapped = True
         globals()["render_master_mixdown"] = _wrapped_render_master

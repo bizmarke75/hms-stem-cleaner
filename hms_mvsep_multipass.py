@@ -27,36 +27,68 @@ PREMIUM_BLOCKED_FORMATS = {4, 5}           # 4 = WAV 32-bit float, 5 = FLAC 24-b
 FREE_ALLOWED_FORMATS = {0, 1, 2}           # 0 = MP3 320, 1 = WAV 16-bit, 2 = FLAC 16-bit
 FREE_TIER_MAX_FILE_MB = 100.0
 
+# Known model IDs and options exercised by the current HMS Free-Tier recipes.
+HMS_MVSEP_MODEL_REGISTRY = {
+    "bs_roformer_124_band": {
+        "label": "BS Roformer 124-Band (Vocals / Instrumental)",
+        "sep_type": 40,
+        "add_opt1": "171",
+        "add_opt2": None,
+        "free_tier_safe": True,
+    },
+    "bs_roformer_sw_6_stem": {
+        "label": "BS Roformer SW (6-Stems)",
+        "sep_type": 63,
+        "add_opt1": None,
+        "add_opt2": None,
+        "free_tier_safe": True,
+    },
+    "demucs4_ht_ft": {
+        "label": "Demucs4 HT ft",
+        "sep_type": 20,
+        "add_opt1": "0",
+        "add_opt2": None,
+        "free_tier_safe": True,
+    },
+    "drumsep": {
+        "label": "DrumSep Standalone",
+        "sep_type": 37,
+        "add_opt1": None,
+        "add_opt2": None,
+        "free_tier_safe": True,
+    },
+}
+
 # Default HMS Multi-Pass Recipe (100% Registered Free Tier compatible)
 HMS_FREE_MULTIPASS_RECIPE = {
     "pass1_vocals": {
+        **HMS_MVSEP_MODEL_REGISTRY["bs_roformer_124_band"],
         "label": "Pass 1: Vocals (BS Roformer 124-Band Standalone)",
-        "sep_type": 40,
-        "add_opt1": "171",  # Standalone 124-band BS Roformer (NOT Premium Ensemble 26)
+        "model_key": "bs_roformer_124_band",
         "input_source": "full_song",
         "keep_keywords": ["vocal"],
         "exclude_keywords": ["instrum", "no_vocal", "karaoke"],
     },
     "pass2_music": {
+        **HMS_MVSEP_MODEL_REGISTRY["bs_roformer_sw_6_stem"],
         "label": "Pass 2: Music (BS Roformer SW 6-Stems)",
-        "sep_type": 63,
-        "add_opt1": None,
+        "model_key": "bs_roformer_sw_6_stem",
         "input_source": "full_song",
         "keep_keywords": ["guitar", "piano", "other", "synth", "keys"],
         "exclude_keywords": ["vocal", "drum", "bass"],
     },
     "pass3_rhythm": {
+        **HMS_MVSEP_MODEL_REGISTRY["demucs4_ht_ft"],
         "label": "Pass 3: Rhythm (Demucs4 HT ft)",
-        "sep_type": 20,
-        "add_opt1": "0",  # htdemucs_ft
+        "model_key": "demucs4_ht_ft",
         "input_source": "full_song",
         "keep_keywords": ["drum", "bass"],
         "exclude_keywords": ["vocal", "other", "instrum"],
     },
     "pass4_drumsep": {
+        **HMS_MVSEP_MODEL_REGISTRY["drumsep"],
         "label": "Pass 4 (Optional): Kit Split (DrumSep Standalone)",
-        "sep_type": 37,
-        "add_opt1": None,
+        "model_key": "drumsep",
         "input_source": "isolated_drums",  # Automatically uses Pass 3/Pass 2 Drums WAV
         "keep_keywords": ["kick", "snare", "tom", "hh", "hihat", "hat", "ride", "crash", "cymbal"],
         "exclude_keywords": [],
@@ -287,6 +319,7 @@ class SequentialMVSepQueueRunner:
         free_tier_safe=True,
         auto_clean=True,
         mix_style="auto",
+        mix_settings=None,
     ):
         """
         Validates all requested passes upfront, acquires the single-job concurrency
@@ -304,6 +337,11 @@ class SequentialMVSepQueueRunner:
             spec = HMS_FREE_MULTIPASS_RECIPE.get(pid)
             if not spec:
                 return {"status": "error", "message": f"Unknown recipe pass ID: {pid}"}
+            if free_tier_safe and spec.get("free_tier_safe") is not True:
+                return {
+                    "status": "error",
+                    "message": f"Model '{spec.get('label', pid)}' is not verified for Free-Tier Safe Mode.",
+                }
             check = validate_mvsep_free_tier_request(
                 sep_type=spec["sep_type"],
                 output_format=output_format,
@@ -335,13 +373,30 @@ class SequentialMVSepQueueRunner:
 
         worker = threading.Thread(
             target=self._run_queue_worker,
-            args=(api_token.strip(), song_file_path, resolved_plan, int(output_format), auto_clean, mix_style),
+            args=(
+                api_token.strip(),
+                song_file_path,
+                resolved_plan,
+                int(output_format),
+                auto_clean,
+                mix_style,
+                dict(mix_settings or {}),
+            ),
             daemon=True,
         )
         worker.start()
         return {"status": "ok", "total_passes": len(resolved_plan), "message": "Sequential multi-pass queue started."}
 
-    def _execute_single_cloud_pass(self, api_token, audio_path, sep_type, output_format, add_opt1, download_dir):
+    def _execute_single_cloud_pass(
+        self,
+        api_token,
+        audio_path,
+        sep_type,
+        output_format,
+        add_opt1,
+        add_opt2,
+        download_dir,
+    ):
         """Uploads, polls every 10s, and downloads all files for a single sequential pass."""
         upload_path, is_temp, mime = _prepare_upload_audio(audio_path, self._log)
         try:
@@ -352,6 +407,8 @@ class SequentialMVSepQueueRunner:
             }
             if add_opt1 is not None and str(add_opt1).strip() != "":
                 payload["add_opt1"] = str(add_opt1)
+            if add_opt2 is not None and str(add_opt2).strip() != "":
+                payload["add_opt2"] = str(add_opt2)
 
             base = os.path.splitext(os.path.basename(audio_path))[0]
             ext = os.path.splitext(upload_path)[1].lower()
@@ -425,7 +482,16 @@ class SequentialMVSepQueueRunner:
                 except OSError:
                     pass
 
-    def _run_queue_worker(self, api_token, song_file_path, resolved_plan, output_format, auto_clean, mix_style):
+    def _run_queue_worker(
+        self,
+        api_token,
+        song_file_path,
+        resolved_plan,
+        output_format,
+        auto_clean,
+        mix_style,
+        mix_settings=None,
+    ):
         try:
             parent_dir = os.path.dirname(os.path.abspath(song_file_path))
             raw_base = os.path.splitext(os.path.basename(song_file_path))[0]
@@ -470,6 +536,7 @@ class SequentialMVSepQueueRunner:
                     sep_type=spec["sep_type"],
                     output_format=output_format,
                     add_opt1=spec.get("add_opt1"),
+                    add_opt2=spec.get("add_opt2"),
                     download_dir=tmp_dl_dir,
                 )
                 if self._cancel_event.is_set():
@@ -509,6 +576,10 @@ class SequentialMVSepQueueRunner:
                         dry_run=False,
                         move_source_files=False,
                         render_master=True,
+                        vocal_gate_db=float((mix_settings or {}).get("vocal_gate_db", -33.0)),
+                        bus_weights=(mix_settings or {}).get("bus_weights"),
+                        vst_overrides=(mix_settings or {}).get("vst_overrides"),
+                        stem_overrides=(mix_settings or {}).get("stem_overrides"),
                     )
                     self._log("[SUCCESS] HMS Auto-Clean & 24-Bit Master Mixdown complete!")
                 except Exception:
@@ -669,6 +740,8 @@ def _attach_individual_stem_picker_to_runner():
                     }
                     if pspec.get("add_opt1") not in (None, ""):
                         form_data["add_opt1"] = str(pspec["add_opt1"])
+                    if pspec.get("add_opt2") not in (None, ""):
+                        form_data["add_opt2"] = str(pspec["add_opt2"])
 
                     base = _os.path.splitext(_os.path.basename(pass_input))[0]
                     ext = _os.path.splitext(upload_path)[1].lower()

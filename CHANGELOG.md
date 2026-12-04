@@ -6,13 +6,17 @@
 - Track 2 vocal-bus processing: adaptive vocal rider and 5.5–8.5 kHz de-esser with adjustable controls, presets, and `glue_only` payload forwarding.
 - A/B audition source slots for loading and switching between two separate audio files; Sub-Bass controls now use styled, live-updating sliders.
 - Multi-pass `.hms_recipe.json` files now include current mix and Track 1/2 settings and restore them when loaded for a later master render.
+- Track 3 per-stem mute/solo, gain, pan, width, HPF, and LPF controls; linked local Mix Presets; and sample-locked RAW-minus-CLEAN null-diff audition.
+- Telemetry now starts with no reference and zero deltas; set A as the baseline, compare B against A, or reset the baseline. Loading a new A clears the previous reference.
+- Free-Tier MVSep model metadata now includes verified `add_opt2` support without enabling unverified model IDs.
 
 ### Verified
-- Track 1 DSP and Tier 2/Tier 3 render tests, Track 2 synthetic DSP test, mix preset round-trip, and UI reset/preset/A-B behavior.
+- Track 1 DSP and Tier 2/Tier 3 render tests, Track 2 synthetic DSP test, Track 3 per-stem and null-diff tests, bridge discovery/recipe settings, and MVSep free-tier checks.
 
 ### Packaging
 - Updated the Windows build scripts to use the current checkout, validate the v1.5 UI, and avoid silently substituting the legacy interface.
 - The Inno Setup builder now stages replacement builds, embeds v1.5.0 file metadata, and backs up an existing same-version installer before replacement. The installer and portable ZIP are published in GitHub Release `v1.5.0`.
+- Windows builds retain a console window (`--console`) so launcher and processing logs remain visible from the packaged EXE and command line.
 
 ### Release notes
 - The browser A/B deck does not run backend Track 1/2 processing; its DSP toggle is only a lightweight gain/music-pocket preview. Compare a rendered output in the A/B deck.

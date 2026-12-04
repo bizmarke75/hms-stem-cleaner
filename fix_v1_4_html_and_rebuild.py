@@ -136,7 +136,7 @@ def rebuild_v1_5_onedir_bundle(
             "--noconfirm",
             "--clean",
             "--onedir",
-            "--windowed",
+            "--console",
             "--name", app_name,
             "--distpath", dist_root,
             "--paths", norm_repo,

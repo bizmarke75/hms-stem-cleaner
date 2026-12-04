@@ -223,6 +223,7 @@ class HMSWebDawBridge:
             vocal_gate_db = float(payload.get("vocal_gate_db", -33.0))
             bus_weights = payload.get("bus_weights", {"Vocals": 1.08, "Rhythm": 1.04, "Music": 0.90})
             vst_overrides = payload.get("vst_overrides", {})
+            stem_overrides = payload.get("stem_overrides")
 
             if mode == "autotune":
                 return {"status": "ok", "mode": "autotune", "profile": self.hms_app.analyze_and_autotune_song(song_dir)}
@@ -231,9 +232,30 @@ class HMSWebDawBridge:
                     source_dir=song_dir, dest_root=dest_root, dry_run=(mode == "dry_run"),
                     move_source_files=bool(payload.get("move_files", False)), render_master=True,
                     vocal_gate_db=vocal_gate_db, bus_weights=bus_weights, vst_overrides=vst_overrides,
+                    stem_overrides=stem_overrides,
                 )
+                if mode == "live" and stem_overrides and self.json_mgr and summary.get("dest_song_dir"):
+                    self.json_mgr.save_song_mix_json(
+                        song_dir=summary["dest_song_dir"],
+                        bus_weights=bus_weights,
+                        vocal_gate_db=vocal_gate_db,
+                        mix_style=payload.get("mix_style", "heavy"),
+                        vst_overrides=vst_overrides,
+                        stem_overrides=stem_overrides,
+                        log_callback=self._push_ui_log if hasattr(self, "_push_ui_log") else print,
+                    )
                 return {"status": "ok", "mode": mode, "summary": summary}
             if mode == "glue_only":
+                if stem_overrides and self.json_mgr:
+                    self.json_mgr.save_song_mix_json(
+                        song_dir=song_dir,
+                        bus_weights=bus_weights,
+                        vocal_gate_db=vocal_gate_db,
+                        mix_style=payload.get("mix_style", "heavy"),
+                        vst_overrides=vst_overrides,
+                        stem_overrides=stem_overrides,
+                        log_callback=self._push_ui_log if hasattr(self, "_push_ui_log") else print,
+                    )
                 return {
                     "status": "ok",
                     "mode": "glue_only",
@@ -242,6 +264,7 @@ class HMSWebDawBridge:
                         bus_weights=bus_weights,
                         vocal_gate_db=vocal_gate_db,
                         vst_overrides=vst_overrides,
+                        stem_overrides=stem_overrides,
                     ),
                 }
             if mode == "rollback":
@@ -285,6 +308,7 @@ class HMSWebDawBridge:
                 free_tier_safe=bool(payload.get("free_tier_safe", True)),
                 auto_clean=bool(payload.get("auto_clean", True)),
                 mix_style=str(payload.get("mix_style") or "auto"),
+                mix_settings=payload.get("mix_settings"),
             )
         except Exception:
             return {"status": "error", "message": traceback.format_exc()}
@@ -668,6 +692,154 @@ def _hms_attach_v1_4_bridge_methods():
             self._push_ui_log(f"[ERROR] Native JSON picker failed:\n{err}")
             return {"status": "error", "error": err}
 
+    def list_song_stems(self, folder_path):
+        """Discover audio stems and their current per-stem console settings."""
+        try:
+            import re as _re
+
+            folder = _os.path.normpath(str(folder_path or "").strip())
+            if not folder or not _os.path.isdir(folder):
+                return {"status": "error", "message": f"Song folder does not exist: {folder}"}
+
+            saved_mix = self.json_mgr.load_song_mix_json(folder) if self.json_mgr else None
+            saved_overrides = (
+                saved_mix.get("stem_overrides", {})
+                if isinstance(saved_mix, dict)
+                else {}
+            )
+            normalize = (
+                self.json_mgr.normalize_stem_name
+                if self.json_mgr and hasattr(self.json_mgr, "normalize_stem_name")
+                else lambda value: _re.sub(r"[^a-z0-9]+", "_", str(value).lower()).strip("_")
+            )
+            extract_tag = getattr(self.hms_app, "extract_clean_stem_tag", None)
+            song_name = _os.path.basename(folder)
+            by_key = {}
+            ignored_tokens = ("_master_mix", "_glued", "_preview", "_null_diff", ".tmp_")
+            bus_tokens = {
+                "Vocals": ("vocal", "vox", "lead", "backing"),
+                "Rhythm": ("drum", "bass", "kick", "snare", "perc", "rhythm"),
+                "Music": ("guitar", "piano", "synth", "music", "instrumental", "keys"),
+            }
+            for root, dirs, filenames in _os.walk(folder):
+                dirs[:] = [
+                    d for d in dirs
+                    if not d.startswith((".", "_")) and d.lower() not in ("backup", "archive", "quarantine")
+                ]
+                parent_bus = _os.path.basename(root)
+                for filename in filenames:
+                    if not filename.lower().endswith((".wav", ".flac", ".mp3", ".m4a")):
+                        continue
+                    stem_path = _os.path.join(root, filename)
+                    if any(token in filename.lower() for token in ignored_tokens):
+                        continue
+                    clean = filename.lower().endswith("_clean.wav")
+                    stem_label = _os.path.splitext(filename)[0]
+                    stem_label = _re.sub(r"_CLEAN$", "", stem_label, flags=_re.IGNORECASE)
+                    if callable(extract_tag):
+                        bus_name, renamed_filename, _ = extract_tag(filename, song_name, parent_bus)
+                        stem_label = _os.path.splitext(_os.path.basename(renamed_filename))[0]
+                        if stem_label.lower().startswith(song_name.lower() + "_"):
+                            stem_label = stem_label[len(song_name) + 1:]
+                    elif stem_label.lower().startswith(song_name.lower() + "_"):
+                        stem_label = stem_label[len(song_name) + 1:]
+                    if not callable(extract_tag) and parent_bus.lower() in ("vocals", "rhythm", "music"):
+                        bus_name = parent_bus.title()
+                    elif not callable(extract_tag):
+                        label_lower = stem_label.lower()
+                        bus_name = next(
+                            (bus for bus, tokens in bus_tokens.items() if any(token in label_lower for token in tokens)),
+                            "Music",
+                        )
+                    stem_key = normalize(stem_label)
+                    if not stem_key:
+                        continue
+                    previous = by_key.get(stem_key)
+                    if previous is None or (clean and not previous["clean"]):
+                        by_key[stem_key] = {
+                            "name": stem_label.replace("_", " "),
+                            "key": stem_key,
+                            "bus": bus_name,
+                            "path": _os.path.normpath(stem_path),
+                            "clean": clean,
+                        }
+
+            stems = []
+            for key, stem in sorted(by_key.items(), key=lambda item: (item[1]["bus"], item[1]["name"].lower())):
+                stem["overrides"] = saved_overrides.get(key, {})
+                stem.pop("clean", None)
+                stems.append(stem)
+            return {"status": "ok", "stems": stems, "stem_overrides": saved_overrides}
+        except Exception:
+            err = _tb.format_exc()
+            self._push_ui_log(f"[ERROR] list_song_stems failed:\n{err}")
+            return {"status": "error", "message": err, "stems": []}
+
+    def list_mix_presets(self):
+        """List local JSON mix presets available for recipe linking."""
+        try:
+            preset_dir = _Path(_os.environ.get("LOCALAPPDATA", str(_Path.home()))) / "HMS Studio Suite" / "presets"
+            preset_dir.mkdir(parents=True, exist_ok=True)
+            names = sorted(path.name for path in preset_dir.glob("*.json") if path.is_file())
+            return {"status": "ok", "presets": names}
+        except Exception:
+            return {"status": "error", "message": _tb.format_exc(), "presets": []}
+
+    def save_mix_preset(self, preset_name, settings):
+        """Save the current console mix as a locally linked JSON preset."""
+        try:
+            import re as _re
+
+            name = str(preset_name or "").strip()
+            if not name or _os.path.basename(name) != name or any(sep in name for sep in ("/", "\\")):
+                return {"status": "error", "message": "Enter a preset name without a path."}
+            if not name.lower().endswith(".json"):
+                name += ".json"
+            if not _re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _.-]*\.json", name, flags=_re.IGNORECASE):
+                return {"status": "error", "message": "Preset names may contain only letters, numbers, spaces, dots, hyphens, and underscores."}
+            if not isinstance(settings, dict):
+                return {"status": "error", "message": "Mix preset settings must be an object."}
+
+            preset = {
+                key: settings[key]
+                for key in ("mix_style", "vocal_gate_db", "bus_weights", "vst_overrides")
+                if key in settings
+            }
+            raw_stem_overrides = settings.get("stem_overrides", {})
+            if self.json_mgr and hasattr(self.json_mgr, "normalize_stem_overrides"):
+                preset["stem_overrides"] = self.json_mgr.normalize_stem_overrides(raw_stem_overrides)
+            else:
+                preset["stem_overrides"] = {}
+
+            preset_dir = _Path(_os.environ.get("LOCALAPPDATA", str(_Path.home()))) / "HMS Studio Suite" / "presets"
+            preset_dir.mkdir(parents=True, exist_ok=True)
+            preset_path = (preset_dir / name).resolve()
+            if preset_path.parent != preset_dir.resolve():
+                return {"status": "error", "message": "Preset path must stay inside the local presets folder."}
+            with preset_path.open("w", encoding="utf-8") as preset_file:
+                _json.dump(preset, preset_file, indent=2)
+            return {"status": "ok", "name": name}
+        except Exception:
+            return {"status": "error", "message": _tb.format_exc()}
+
+    def load_mix_preset(self, preset_name):
+        """Read a preset by basename from the app's local preset directory."""
+        try:
+            name = _Path(str(preset_name or "")).name
+            if not name or name != str(preset_name or "") or not name.lower().endswith(".json"):
+                return {"status": "error", "message": "Invalid mix preset filename."}
+            preset_dir = _Path(_os.environ.get("LOCALAPPDATA", str(_Path.home()))) / "HMS Studio Suite" / "presets"
+            preset_path = (preset_dir / name).resolve()
+            if preset_path.parent != preset_dir.resolve() or not preset_path.is_file():
+                return {"status": "error", "message": f"Mix preset not found: {name}"}
+            with preset_path.open("r", encoding="utf-8") as preset_file:
+                data = _json.load(preset_file)
+            if not isinstance(data, dict):
+                return {"status": "error", "message": f"Invalid mix preset object: {name}"}
+            return {"status": "ok", "name": name, "settings": data}
+        except Exception:
+            return {"status": "error", "message": _tb.format_exc()}
+
     def generate_recipe(self, audio_path, style_hint="Auto-Detect", mix_settings=None):
         """Generates a 4-pass Free-Tier Safe .hms_recipe.json (with Gemini customization if key is set)."""
         self._push_ui_log(f"[RUN] Generating Multi-Pass Recipe ({style_hint}) for: {audio_path}")
@@ -694,6 +866,7 @@ def _hms_attach_v1_4_bridge_methods():
             raw_settings = mix_settings if isinstance(mix_settings, dict) else {}
             raw_weights = raw_settings.get("bus_weights", {})
             raw_overrides = raw_settings.get("vst_overrides", {})
+            raw_stem_overrides = raw_settings.get("stem_overrides", {})
 
             def _bounded_number(raw_value, default, minimum, maximum):
                 if isinstance(raw_value, bool):
@@ -721,7 +894,15 @@ def _hms_attach_v1_4_bridge_methods():
                 ),
                 "bus_weights": {},
                 "vst_overrides": {},
+                "stem_overrides": (
+                    self.json_mgr.normalize_stem_overrides(raw_stem_overrides)
+                    if self.json_mgr and hasattr(self.json_mgr, "normalize_stem_overrides")
+                    else {}
+                ),
             }
+            linked_mix_preset = _os.path.basename(str(raw_settings.get("mix_preset") or "").strip())
+            if linked_mix_preset and linked_mix_preset.lower().endswith(".json"):
+                normalized_mix_settings["mix_preset"] = linked_mix_preset
             for bus_name, default in mix_defaults["bus_weights"].items():
                 normalized_mix_settings["bus_weights"][bus_name] = _bounded_number(
                     raw_weights.get(bus_name, default) if isinstance(raw_weights, dict) else default,
@@ -797,6 +978,8 @@ def _hms_attach_v1_4_bridge_methods():
                     },
                 ],
             }
+            if linked_mix_preset:
+                recipe["mix_preset"] = linked_mix_preset
             source_used = "local-free-tier-safe"
 
             cfg = _read_vault()
@@ -825,6 +1008,8 @@ def _hms_attach_v1_4_bridge_methods():
             else:
                 self._push_ui_log("[INFO] Using verified local 4-pass Free-Tier Safe recipe.")
 
+            if linked_mix_preset:
+                recipe["mix_preset"] = linked_mix_preset
             tmp_recipe = save_path + ".tmp"
             with open(tmp_recipe, "w", encoding="utf-8") as rf:
                 _json.dump(recipe, rf, indent=2)
@@ -869,7 +1054,7 @@ def _hms_attach_v1_4_bridge_methods():
             })
         return {"status": "error", "error": "Single-pass MVSEP handler not attached."}
 
-    def _run_passes_worker(self, passes_list, audio_path, dest_root, is_dry_run):
+    def _run_passes_worker(self, passes_list, audio_path, dest_root, is_dry_run, mix_settings=None):
         import time as _time
         win = getattr(self, "_window", None)
         def _upd(pid, pct, msg, st):
@@ -888,12 +1073,27 @@ def _hms_attach_v1_4_bridge_methods():
         if hasattr(self, "start_mvsep_multipass"):
             id_map = {1: "pass1_vocals", 2: "pass2_music", 3: "pass3_rhythm", 4: "pass4_drumsep"}
             pass_ids = [id_map.get(int(p.get("pass_id", 1)), "pass1_vocals") for p in passes_list]
+            settings = dict(mix_settings or {})
+            linked_preset = str(settings.get("mix_preset") or "").strip()
+            if linked_preset:
+                preset_res = self.load_mix_preset(linked_preset)
+                if preset_res.get("status") != "ok":
+                    _upd(int(passes_list[0].get("pass_id", 1)), 0, preset_res.get("message", "Mix preset failed to load"), "error")
+                    return
+                preset = preset_res["settings"]
+                settings.update({
+                    key: preset[key]
+                    for key in ("mix_style", "vocal_gate_db", "bus_weights", "vst_overrides", "stem_overrides")
+                    if key in preset
+                })
+                self._push_ui_log(f"[SUCCESS] Loaded linked Mix Preset '{linked_preset}' before Auto-Clean.")
             res = self.start_mvsep_multipass({
                 "file_path": audio_path,
                 "pass_ids": pass_ids,
                 "output_format": 1,
                 "free_tier_safe": True,
                 "auto_clean": True,
+                "mix_settings": settings,
             })
             if res.get("status") != "ok":
                 _upd(int(passes_list[0].get("pass_id", 1)), 0, res.get("message", "Failed"), "error")
@@ -904,13 +1104,22 @@ def _hms_attach_v1_4_bridge_methods():
 
     def run_all_passes(self, recipe, audio_path, dest_root, is_dry_run=False):
         passes_list = (recipe or {}).get("passes", [])
-        _threading.Thread(target=self._run_passes_worker, args=(passes_list, audio_path, dest_root, bool(is_dry_run)), daemon=True).start()
+        mix_settings = (recipe or {}).get("mix_settings", {})
+        _threading.Thread(
+            target=self._run_passes_worker,
+            args=(passes_list, audio_path, dest_root, bool(is_dry_run), mix_settings),
+            daemon=True,
+        ).start()
         return {"status": "ok"}
 
     _cls._push_ui_log = _push_ui_log
     _cls.get_keys_status = get_keys_status
     _cls.save_keys = save_keys
     _cls.browse_json_file = browse_json_file
+    _cls.list_song_stems = list_song_stems
+    _cls.list_mix_presets = list_mix_presets
+    _cls.save_mix_preset = save_mix_preset
+    _cls.load_mix_preset = load_mix_preset
     _cls.generate_recipe = generate_recipe
     _cls.execute_stem_cleanup = execute_stem_cleanup
     _cls.start_mvsep_single_pass = start_mvsep_single_pass
@@ -1237,6 +1446,10 @@ if __name__ == "__main__":
                     "v15_deesser_max_reduction_db": 5.5,
                     "v15_vocal_rider_range_db": 3.5,
                 },
+                "stem_overrides": {
+                    "Vocals": {"solo": True, "gain_db": 2.0},
+                    "Other Synths": {"width_pct": 0.0},
+                },
             }
             generated = b.generate_recipe(str(master_path), "Acoustic / Dynamic Rock", supplied_settings)
             assert generated.get("status") == "ok", generated
@@ -1248,7 +1461,35 @@ if __name__ == "__main__":
             assert recipe_settings["vst_overrides"]["v15_deesser_max_reduction_db"] == 5.5
             assert recipe_settings["vst_overrides"]["v15_vocal_rider_range_db"] == 3.5
             assert recipe_settings["vst_overrides"]["master_ceiling_db"] == -0.8
-            print("[SUCCESS] Recipe mix settings persisted with Track 1/2 overrides.")
+            assert recipe_settings["stem_overrides"]["vocals"]["solo"] is True
+            assert recipe_settings["stem_overrides"]["other_synths"]["width_pct"] == 0.0
+            vocals_dir = _Path(temp_dir) / "Vocals"
+            vocals_dir.mkdir()
+            (vocals_dir / "raw_voice.wav").write_bytes(b"fixture")
+            music_dir = _Path(temp_dir) / "Music"
+            music_dir.mkdir()
+            (music_dir / "raw_other_synths.wav").write_bytes(b"fixture")
+            listed = b.list_song_stems(str(_Path(temp_dir)))
+            vocal_stem = next(stem for stem in listed.get("stems", []) if stem["bus"] == "Vocals")
+            other_synth_stem = next(stem for stem in listed.get("stems", []) if stem["key"] == "other_synths")
+            assert listed.get("status") == "ok" and vocal_stem["key"] == "vocals"
+            assert other_synth_stem["bus"] == "Music"
+            previous_localappdata = os.environ.get("LOCALAPPDATA")
+            os.environ["LOCALAPPDATA"] = temp_dir
+            try:
+                saved_preset = b.save_mix_preset("bridge self test", supplied_settings)
+                assert saved_preset.get("status") == "ok", saved_preset
+                presets = b.list_mix_presets()
+                assert saved_preset["name"] in presets.get("presets", [])
+                loaded_preset = b.load_mix_preset(saved_preset["name"])
+                assert loaded_preset.get("settings", {}).get("stem_overrides", {}).get("vocals", {}).get("solo") is True
+                assert b.save_mix_preset("../unsafe", supplied_settings).get("status") == "error"
+            finally:
+                if previous_localappdata is None:
+                    os.environ.pop("LOCALAPPDATA", None)
+                else:
+                    os.environ["LOCALAPPDATA"] = previous_localappdata
+            print("[SUCCESS] Recipe mix settings, stem discovery, and linked presets verified.")
         print(f"[SUCCESS] v{APP_VERSION} SELF-CONTAINED BRIDGE & FREE-TIER GUARDRAILS PASSED 100%!")
     elif args.test_server:
         ok, srv = ensure_local_rest_server_running(port=8765)

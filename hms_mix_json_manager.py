@@ -1,7 +1,60 @@
 import json
+import math
 import os
+import re
 import time
 import traceback
+
+STEM_OVERRIDE_DEFAULTS = {
+    "mute": False,
+    "solo": False,
+    "gain_db": 0.0,
+    "pan": 0.0,
+    "width_pct": 100.0,
+    "hpf_hz": 20.0,
+    "lpf_hz": 20000.0,
+}
+
+STEM_OVERRIDE_RANGES = {
+    "gain_db": (-12.0, 6.0),
+    "pan": (-1.0, 1.0),
+    "width_pct": (0.0, 150.0),
+    "hpf_hz": (20.0, 500.0),
+    "lpf_hz": (2000.0, 20000.0),
+}
+
+
+def normalize_stem_name(name):
+    """Return a stable key for matching stem names across UI, files, and JSON."""
+    return re.sub(r"[^a-z0-9]+", "_", str(name or "").strip().lower()).strip("_")
+
+
+def normalize_stem_overrides(overrides):
+    """Validate optional per-stem console settings, keeping neutral defaults."""
+    if not isinstance(overrides, dict):
+        return {}
+
+    normalized = {}
+    for raw_name, raw_values in overrides.items():
+        stem_name = normalize_stem_name(raw_name)
+        if not stem_name or not isinstance(raw_values, dict):
+            continue
+        values = dict(STEM_OVERRIDE_DEFAULTS)
+        values["mute"] = raw_values.get("mute") is True
+        values["solo"] = raw_values.get("solo") is True
+        for key, (minimum, maximum) in STEM_OVERRIDE_RANGES.items():
+            raw_value = raw_values.get(key, values[key])
+            if isinstance(raw_value, bool):
+                continue
+            try:
+                number = float(raw_value)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(number):
+                values[key] = round(max(minimum, min(maximum, number)), 3)
+        normalized[stem_name] = values
+    return normalized
+
 
 # Default mixer controls and VST3 configuration
 DEFAULT_MIX_PRESET = {
@@ -30,6 +83,7 @@ def save_song_mix_json(
     vocal_gate_db=-33.0,
     mix_style="heavy",
     vst_overrides=None,
+    stem_overrides=None,
     log_callback=print,
 ):
     """
@@ -69,6 +123,7 @@ def save_song_mix_json(
             "vocal_gate_db": round(float(vocal_gate_db), 2),
             "bus_weights": merged_weights,
             "vst_overrides": merged_vst,
+            "stem_overrides": normalize_stem_overrides(stem_overrides),
         }
 
         # Atomic write using a temporary file swap to prevent corrupted JSON files
@@ -139,6 +194,7 @@ def load_song_mix_json(json_or_song_path, log_callback=print):
             ),
             "bus_weights": loaded_weights,
             "vst_overrides": loaded_vst,
+            "stem_overrides": normalize_stem_overrides(raw_data.get("stem_overrides", {})),
         }
 
         log_callback(
@@ -176,4 +232,16 @@ if __name__ == "__main__":
         assert loaded_dict["bus_weights"]["Music"] == 0.90, "Music weight mismatch!"
         assert loaded_dict["vst_overrides"]["v15_deesser_max_reduction_db"] == 5.2, "De-esser setting mismatch!"
         assert loaded_dict["vst_overrides"]["v15_vocal_rider_range_db"] == 3.8, "Vocal rider setting mismatch!"
+        assert loaded_dict["stem_overrides"] == {}, "Missing legacy stem settings should be neutral."
+        saved_path = save_song_mix_json(
+            song_dir=tmp_dir,
+            stem_overrides={
+                "Vocals": {"solo": True, "gain_db": 99, "width_pct": 0},
+                "Other Synths": {"pan": -0.5},
+            },
+        )
+        loaded_dict = load_song_mix_json(saved_path)
+        assert loaded_dict["stem_overrides"]["vocals"]["gain_db"] == 6.0
+        assert loaded_dict["stem_overrides"]["vocals"]["width_pct"] == 0.0
+        assert loaded_dict["stem_overrides"]["other_synths"]["pan"] == -0.5
         print("[SUCCESS] Isolated JSON Save/Load verification passed 100%!")
