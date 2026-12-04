@@ -44,6 +44,14 @@ if os.path.isdir(HMS_REPO_DIR) and HMS_REPO_DIR not in sys.path:
 APP_VERSION = "1.5.0"
 V14_HTML_NAME = "337_west_hms_unified_studio_web_daw_v1.4.html"
 LEGACY_HTML_NAME = "hms_web_daw.html"
+ACTIVE_SONG_DIR = ""
+
+
+def _set_active_song_dir(path):
+    global ACTIVE_SONG_DIR
+    value = os.path.normpath(str(path or "").strip()) if str(path or "").strip() else ""
+    ACTIVE_SONG_DIR = value
+    return value
 
 
 # ==============================================================================
@@ -97,6 +105,7 @@ class HMSWebDawBridge:
         self.gemini_tuner = None
         self.ai_bridge = None
         self.mp_mod = None
+        self.active_song_dir = ACTIVE_SONG_DIR
         self._load_backend_modules()
 
     def set_window(self, window_obj):
@@ -112,7 +121,7 @@ class HMSWebDawBridge:
             ("json_mgr", "hms_mix_json_manager", False),
             ("gemini_tuner", "hms_gemini_tuner", False),
             ("ai_bridge", "hms_ai_api_bridge", False),
-            ("mp_mod", "hms_mvsep_multipass", False),
+            ("mp_mod", "hms_stem_engine", False),
         ):
             try:
                 setattr(self, attr, __import__(mod_name))
@@ -136,6 +145,7 @@ class HMSWebDawBridge:
     def get_status(self):
         """Returns backend engine health, VST3 availability, and saved API key flags."""
         try:
+            self.active_song_dir = ACTIVE_SONG_DIR
             creds = self._read_config()
             vst3_map = {}
             if self.hms_app and hasattr(self.hms_app, "resolve_vst3_binary_path"):
@@ -146,6 +156,8 @@ class HMSWebDawBridge:
                 "status": "ok",
                 "engine_loaded": self.hms_app is not None,
                 "multipass_loaded": self.mp_mod is not None,
+                "stem_engine_loaded": self.mp_mod is not None,
+                "active_song_dir": self.active_song_dir,
                 "vst3_status": {k: bool(v) for k, v in vst3_map.items()},
                 "has_mvsep_token": bool(mv_tok),
                 "has_gemini_key": bool(gm_key),
@@ -187,6 +199,7 @@ class HMSWebDawBridge:
             if not selected:
                 return {"status": "cancelled", "path": ""}
             norm_dir = os.path.normpath(selected)
+            self.active_song_dir = _set_active_song_dir(norm_dir)
             saved_mix = None
             if self.json_mgr and hasattr(self.json_mgr, "load_song_mix_json"):
                 saved_mix = self.json_mgr.load_song_mix_json(norm_dir)
@@ -218,7 +231,9 @@ class HMSWebDawBridge:
             if isinstance(payload, str):
                 payload = json.loads(payload)
             mode = payload.get("mode", "dry_run")
-            song_dir = str(payload.get("song_dir") or payload.get("source_dir") or "").strip()
+            song_dir = str(payload.get("song_dir") or payload.get("source_dir") or ACTIVE_SONG_DIR or "").strip()
+            if song_dir:
+                self.active_song_dir = _set_active_song_dir(song_dir)
             dest_root = str(payload.get("dest_root") or "").strip() or None
             vocal_gate_db = float(payload.get("vocal_gate_db", -33.0))
             bus_weights = payload.get("bus_weights", {"Vocals": 1.08, "Rhythm": 1.04, "Music": 0.90})
@@ -283,7 +298,7 @@ class HMSWebDawBridge:
     # ---- Free-Tier Safe Sequential Multi-Pass & Single-Pass MVSep Endpoints ----
     def get_mvsep_multipass_recipe(self):
         if not self.mp_mod:
-            return {"status": "error", "message": "hms_mvsep_multipass.py not loaded."}
+            return {"status": "error", "message": "hms_stem_engine.py not loaded."}
         return {
             "status": "ok",
             "recipe": self.mp_mod.HMS_FREE_MULTIPASS_RECIPE,
@@ -293,7 +308,7 @@ class HMSWebDawBridge:
 
     def start_mvsep_multipass(self, payload=None):
         if not self.mp_mod:
-            return {"status": "error", "message": "hms_mvsep_multipass.py not loaded."}
+            return {"status": "error", "message": "hms_stem_engine.py not loaded."}
         try:
             if isinstance(payload, str):
                 payload = json.loads(payload)
@@ -322,13 +337,13 @@ class HMSWebDawBridge:
 
     def cancel_mvsep_multipass(self):
         if not self.mp_mod:
-            return {"status": "error", "message": "hms_mvsep_multipass.py not loaded."}
+            return {"status": "error", "message": "hms_stem_engine.py not loaded."}
         return self.mp_mod.SHARED_MULTIPASS_RUNNER.cancel()
 
     def start_mvsep_separation(self, payload=None):
         """Routes single-pass requests through the same Free-Tier validator & 1-job lock."""
         if not self.mp_mod:
-            return {"status": "error", "message": "hms_mvsep_multipass.py not loaded."}
+            return {"status": "error", "message": "hms_stem_engine.py not loaded."}
         if isinstance(payload, str):
             payload = json.loads(payload)
         payload = payload or {}
@@ -451,13 +466,15 @@ def _install_threadsafe_windows_pickers():
         )
         return (res.stdout or "").strip()
 
-    def _sta_winforms_open_folder(title="Select Song Stem Folder"):
+    def _sta_winforms_open_folder(title="Select Song Stem Folder", initial_dir=None):
         safe_title = str(title or "Select Folder").replace("'", "''")
+        safe_initial_dir = str(initial_dir or "").replace("'", "''")
         ps_cmd = (
             "Add-Type -AssemblyName System.Windows.Forms; "
             "$f = New-Object System.Windows.Forms.Form; $f.TopMost = $true; $f.StartPosition = 'CenterScreen'; "
             "$d = New-Object System.Windows.Forms.FolderBrowserDialog; "
             f"$d.Description = '{safe_title}'; $d.UseDescriptionForTitle = $true; "
+            f"if (Test-Path -LiteralPath '{safe_initial_dir}') {{ $d.SelectedPath = '{safe_initial_dir}' }}; "
             "if ($d.ShowDialog($f) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.SelectedPath) }; "
             "$f.Dispose()"
         )
@@ -511,6 +528,7 @@ def _install_threadsafe_windows_pickers():
 
     def _threadsafe_browse_folder(self, *args, **kwargs):
         title = args[0] if args and isinstance(args[0], str) else kwargs.get("title", "Select Song Stem Folder")
+        initial_dir = kwargs.get("initial_dir") or (args[1] if len(args) > 1 else None)
         selected = ""
         try:
             win = getattr(self, "_window", None)
@@ -525,7 +543,7 @@ def _install_threadsafe_windows_pickers():
                     print(f"[INFO] pywebview folder dialog fallback triggered: {_wv_err}")
 
             if not selected:
-                selected = _sta_winforms_open_folder(title=title)
+                selected = _sta_winforms_open_folder(title=title, initial_dir=initial_dir)
 
             if not selected:
                 return {"status": "cancelled", "ok": False, "path": "", "dir_path": "", "folder_path": ""}
@@ -1302,17 +1320,18 @@ _hms_install_launcher_dir_guards()
 def _attach_individual_stem_picker_to_bridge():
     import json as _json
     import traceback as _tb
-    import hms_stem_picker_engine as _spe
+    import hms_stem_engine as _spe
 
     def _plan_free_tier_stems(self, payload=None):
         try:
             if isinstance(payload, str):
                 payload = _json.loads(payload)
             payload = payload or {}
-            res = _spe.build_free_tier_stem_plan(
+            res = _spe.plan_selected_stems(
                 selected_stems=payload.get("selected_stems") or [],
                 quality_mode=str(payload.get("quality_mode") or "fast"),
                 output_format=int(payload.get("output_format", 1)),
+                free_tier_safe=bool(payload.get("free_tier_safe", True)),
             )
             res["status"] = "ok" if res.get("ok") else "error"
             return res
@@ -1321,7 +1340,7 @@ def _attach_individual_stem_picker_to_bridge():
 
     def _start_mvsep_selected_stems(self, payload=None):
         if not getattr(self, "mp_mod", None):
-            return {"status": "error", "message": "hms_mvsep_multipass.py is not loaded."}
+            return {"status": "error", "message": "hms_stem_engine.py is not loaded."}
         try:
             if isinstance(payload, str):
                 payload = _json.loads(payload)
@@ -1336,13 +1355,14 @@ def _attach_individual_stem_picker_to_bridge():
                 output_format=int(payload.get("output_format", 1)),
                 auto_clean=bool(payload.get("auto_clean", False)),
                 mix_style=str(payload.get("mix_style") or "auto"),
+                free_tier_safe=bool(payload.get("free_tier_safe", True)),
             )
         except Exception:
             return {"status": "error", "message": _tb.format_exc()}
 
     def _recover_mvsep_job_hash(self, payload=None):
         if not getattr(self, "mp_mod", None):
-            return {"status": "error", "message": "hms_mvsep_multipass.py is not loaded."}
+            return {"status": "error", "message": "hms_stem_engine.py is not loaded."}
         try:
             if isinstance(payload, str):
                 payload = _json.loads(payload)
@@ -1358,7 +1378,7 @@ def _attach_individual_stem_picker_to_bridge():
     def _fixed_start_mvsep_separation(self, payload=None):
         """Replaces hardcoded pass2_music single-pass with exact Free-Tier stem routing."""
         if not getattr(self, "mp_mod", None):
-            return {"status": "error", "message": "hms_mvsep_multipass.py is not loaded."}
+            return {"status": "error", "message": "hms_stem_engine.py is not loaded."}
         try:
             if isinstance(payload, str):
                 payload = _json.loads(payload)
@@ -1405,6 +1425,194 @@ _attach_individual_stem_picker_to_bridge()
 # === HMS_INDIVIDUAL_STEM_PICKER_BRIDGE_END ===
 
 
+def _attach_unified_stem_console_to_bridge():
+    import base64 as _base64
+    import json as _json
+    import threading as _threading
+    import time as _time
+    import traceback as _traceback
+    import hms_stem_engine as _engine
+
+    def browse_audio_file(self):
+        return self.browse_song_file()
+
+    def browse_destination_dir(self, initial_dir=None):
+        result = self.browse_folder("Select Stem Destination Folder", initial_dir=initial_dir)
+        if result.get("status") == "ok":
+            self.active_song_dir = _set_active_song_dir(result["path"])
+        return result
+
+    def open_destination_dir(self, folder_path):
+        try:
+            path = os.path.abspath(str(folder_path or ACTIVE_SONG_DIR).strip())
+            if not os.path.isdir(path):
+                return {"status": "error", "message": f"Destination folder does not exist: {path}"}
+            os.startfile(path)
+            return {"status": "ok", "path": path}
+        except Exception:
+            return {"status": "error", "message": _traceback.format_exc()}
+
+    def list_destination_wavs(self, folder_path):
+        try:
+            path = os.path.abspath(str(folder_path or ACTIVE_SONG_DIR).strip())
+            self.active_song_dir = _set_active_song_dir(path)
+            return {"status": "ok", "folder_path": path, "files": _engine.list_destination_wavs(path)}
+        except Exception:
+            return {"status": "error", "message": _traceback.format_exc(), "files": []}
+
+    def get_unified_stem_status(self):
+        if not self.mp_mod:
+            return {"status": "error", "running": False, "message": "hms_stem_engine.py is not loaded."}
+        state = self.mp_mod.SHARED_MULTIPASS_RUNNER.get_status()
+        state["status"] = "ok"
+        self.active_song_dir = ACTIVE_SONG_DIR
+        state["active_song_dir"] = ACTIVE_SONG_DIR
+        state["post_action_running"] = bool(getattr(self, "_stem_post_action_running", False))
+        state["post_action_error"] = str(getattr(self, "_stem_post_action_error", ""))
+        return state
+
+    def run_unified_stem_split(self, payload=None):
+        try:
+            if isinstance(payload, str):
+                payload = _json.loads(payload)
+            payload = dict(payload or {})
+            source = os.path.abspath(str(payload.get("source_file") or "").strip())
+            if not os.path.isfile(source):
+                return {"status": "error", "message": f"Audio source file not found: {source}"}
+            selected = _engine.normalize_selected_stems(payload.get("selected_stems"))
+            output_format = int(payload.get("output_format", 1))
+            safe_mode = bool(payload.get("free_tier_safe", True))
+            plan = _engine.plan_selected_stems(
+                selected, output_format=output_format,
+                quality_mode=str(payload.get("quality_mode") or "fast"),
+                free_tier_safe=safe_mode,
+            )
+            if not plan.get("ok"):
+                return {"status": "error", "message": plan.get("reason", "Invalid stem plan.")}
+            api_token = str(payload.get("api_token") or _engine.read_mvsep_api_token()).strip()
+            destination = os.path.abspath(
+                str(payload.get("dest_dir") or _engine.default_destination_dir(source)).strip()
+            )
+            action = str(payload.get("post_action") or "split_only").strip().lower()
+            if action not in {"split_only", "autotune", "live", "glue_only", "live_glue"}:
+                return {"status": "error", "message": f"Unsupported post-split action: {action}"}
+            self.active_song_dir = _set_active_song_dir(destination)
+            self._stem_post_action_error = ""
+            self._stem_post_action_running = action != "split_only"
+            result = self.mp_mod.SHARED_MULTIPASS_RUNNER.start_selected_stems(
+                api_token=api_token,
+                song_file_path=source,
+                selected_stems=selected,
+                quality_mode=str(payload.get("quality_mode") or "fast"),
+                output_format=output_format,
+                auto_clean=False,
+                mix_style=str(payload.get("mix_style") or "auto"),
+                target_dir=destination,
+                free_tier_safe=safe_mode,
+            )
+            if result.get("status") != "ok":
+                self._stem_post_action_running = False
+                return result
+            self._stem_post_action = action
+            self._stem_post_action_payload = dict(payload)
+
+            def finish_action():
+                runner = self.mp_mod.SHARED_MULTIPASS_RUNNER
+                while runner.get_status().get("running"):
+                    _time.sleep(1)
+                state = runner.get_status()
+                if state.get("error") or runner._cancel_event.is_set():
+                    self._stem_post_action_running = False
+                    return
+                self.active_song_dir = _set_active_song_dir(state.get("song_workspace_dir") or destination)
+                try:
+                    if action != "split_only":
+                        settings = payload.get("mix_settings") or {}
+                        if not settings and self.json_mgr and hasattr(self.json_mgr, "load_song_mix_json"):
+                            settings = self.json_mgr.load_song_mix_json(self.active_song_dir) or {}
+                        clean_result = self.run_clean({
+                            "mode": "live" if action == "live_glue" else action,
+                            "song_dir": self.active_song_dir,
+                            "dest_root": payload.get("clean_dest_dir"),
+                            "mix_style": settings.get("mix_style", "heavy"),
+                            "vocal_gate_db": settings.get("vocal_gate_db", -33.0),
+                            "bus_weights": settings.get("bus_weights"),
+                            "vst_overrides": settings.get("vst_overrides"),
+                            "stem_overrides": settings.get("stem_overrides"),
+                        })
+                        if action == "live_glue" and clean_result.get("status") == "ok":
+                            self.run_clean({
+                                "mode": "glue_only",
+                                "song_dir": self.active_song_dir,
+                                "mix_style": settings.get("mix_style", "heavy"),
+                                "vocal_gate_db": settings.get("vocal_gate_db", -33.0),
+                                "bus_weights": settings.get("bus_weights"),
+                                "vst_overrides": settings.get("vst_overrides"),
+                                "stem_overrides": settings.get("stem_overrides"),
+                            })
+                except Exception:
+                    self._stem_post_action_error = _traceback.format_exc()
+                    print(f"[ERROR] Stem post-action failed:\n{self._stem_post_action_error}")
+                finally:
+                    self._stem_post_action_running = False
+
+            _threading.Thread(target=finish_action, daemon=True).start()
+            result["dest_dir"] = destination
+            return result
+        except Exception:
+            err = _traceback.format_exc()
+            print(f"[ERROR] run_unified_stem_split failed:\n{err}")
+            return {"status": "error", "message": err}
+
+    def recover_stem_hash(self, payload=None):
+        try:
+            if isinstance(payload, str):
+                payload = _json.loads(payload)
+            payload = dict(payload or {})
+            result = self.mp_mod.SHARED_MULTIPASS_RUNNER.recover_job_hash(
+                job_hash=str(payload.get("job_hash") or "").strip(),
+                target_dir=str(payload.get("dest_dir") or ACTIVE_SONG_DIR).strip(),
+                selected_stems=(
+                    _engine.normalize_selected_stems(payload["selected_stems"])
+                    if payload.get("selected_stems") else None
+                ),
+            )
+            if result.get("status") == "ok":
+                self.active_song_dir = _set_active_song_dir(result.get("song_workspace_dir", ""))
+            return result
+        except Exception:
+            return {"status": "error", "message": _traceback.format_exc()}
+
+    def cancel_stem_split(self):
+        if not self.mp_mod:
+            return {"status": "error", "message": "hms_stem_engine.py is not loaded."}
+        return self.mp_mod.SHARED_MULTIPASS_RUNNER.cancel()
+
+    def read_audio_file_data(self, file_path):
+        try:
+            path = os.path.abspath(str(file_path or "").strip())
+            if not os.path.isfile(path) or os.path.splitext(path)[1].lower() != ".wav":
+                return {"status": "error", "message": "Only existing WAV files can be loaded from the stem list."}
+            with open(path, "rb") as audio_file:
+                encoded = _base64.b64encode(audio_file.read()).decode("ascii")
+            return {"status": "ok", "name": os.path.basename(path), "path": path, "data": encoded}
+        except Exception:
+            return {"status": "error", "message": _traceback.format_exc()}
+
+    HMSWebDawBridge.browse_audio_file = browse_audio_file
+    HMSWebDawBridge.browse_destination_dir = browse_destination_dir
+    HMSWebDawBridge.open_destination_dir = open_destination_dir
+    HMSWebDawBridge.list_destination_wavs = list_destination_wavs
+    HMSWebDawBridge.get_unified_stem_status = get_unified_stem_status
+    HMSWebDawBridge.run_unified_stem_split = run_unified_stem_split
+    HMSWebDawBridge.recover_stem_hash = recover_stem_hash
+    HMSWebDawBridge.cancel_stem_split = cancel_stem_split
+    HMSWebDawBridge.read_audio_file_data = read_audio_file_data
+
+
+_attach_unified_stem_console_to_bridge()
+
+
 # === HMS_WAV_TELEMETRY_HOOK_START ===
 try:
     import hms_wav_telemetry as _hms_wav_telemetry
@@ -1425,11 +1633,26 @@ if __name__ == "__main__":
         b = HMSWebDawBridge()
         st = b.get_status()
         assert st.get("status") == "ok" and st.get("engine_loaded") is True
+        assert st.get("stem_engine_loaded") is True
+        import tempfile as _tempfile
+        from pathlib import Path as _Path
+        with _tempfile.TemporaryDirectory(prefix="hms_stem_bridge_") as stem_dir:
+            _Path(stem_dir, "song_vocals.wav").write_bytes(b"RIFF-test")
+            wav_listing = b.list_destination_wavs(stem_dir)
+            assert wav_listing.get("status") == "ok"
+            assert wav_listing["files"][0]["role"] == "vocals"
+            assert b.get_unified_stem_status().get("active_song_dir") == os.path.abspath(stem_dir)
+            source_audio = _Path(stem_dir, "source.wav")
+            source_audio.write_bytes(b"RIFF-test")
+            lead_plan = b.run_unified_stem_split({
+                "source_file": str(source_audio),
+                "selected_stems": ["lead_backing"],
+                "free_tier_safe": True,
+            })
+            assert lead_plan.get("status") == "error" and "unverified" in lead_plan.get("message", "").lower()
         blocked = b.start_mvsep_separation({"sep_type": 26, "output_format": 1, "free_tier_safe": True})
         assert blocked.get("status") == "error" and "Free-Tier Safe Mode" in blocked.get("message", "")
         import json as _json
-        import tempfile as _tempfile
-        from pathlib import Path as _Path
 
         b.ai_bridge = None
         with _tempfile.TemporaryDirectory(prefix="hms_recipe_settings_") as temp_dir:

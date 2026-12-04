@@ -382,6 +382,17 @@ def _attach_multipass_routes_to_hms_rest():
     _prev_post = _HMSRequestHandler.do_POST
 
     def _mp_do_get(self):
+        if self.path.startswith("/api/stem/status"):
+            b = _get_shared_web_daw_bridge()
+            self._send_json(200, b.get_unified_stem_status())
+            return
+        if self.path.startswith("/api/stem/wavs"):
+            from urllib.parse import parse_qs, urlparse
+            query = parse_qs(urlparse(self.path).query)
+            folder = (query.get("folder") or [""])[0]
+            b = _get_shared_web_daw_bridge()
+            self._send_json(200, b.list_destination_wavs(folder))
+            return
         if self.path.startswith("/api/mvsep/multipass/status"):
             b = _get_shared_web_daw_bridge()
             self._send_json(200, b.get_mvsep_multipass_status())
@@ -393,6 +404,34 @@ def _attach_multipass_routes_to_hms_rest():
         return _prev_get(self)
 
     def _mp_do_post(self):
+        if self.path.startswith("/api/stem/"):
+            try:
+                content_len = int(self.headers.get("Content-Length", 0))
+                raw = self.rfile.read(content_len).decode("utf-8") if content_len else "{}"
+                req = json.loads(raw) if raw else {}
+            except Exception:
+                req = {}
+            b = _get_shared_web_daw_bridge()
+            if self.path.startswith("/api/stem/split"):
+                self._send_json(200, b.run_unified_stem_split(req))
+                return
+            if self.path.startswith("/api/stem/cancel"):
+                self._send_json(200, b.cancel_stem_split())
+                return
+            if self.path.startswith("/api/stem/recover"):
+                self._send_json(200, b.recover_stem_hash(req))
+                return
+            if self.path.startswith("/api/stem/browse-audio"):
+                self._send_json(200, b.browse_audio_file())
+                return
+            if self.path.startswith("/api/stem/browse-destination"):
+                self._send_json(200, b.browse_destination_dir(req.get("initial_dir")))
+                return
+            if self.path.startswith("/api/stem/open-destination"):
+                self._send_json(200, b.open_destination_dir(req.get("folder_path")))
+                return
+            self._send_json(404, {"status": "error", "message": f"Unknown stem route: {self.path}"})
+            return
         # Only consume self.rfile for our multipass routes so other handlers stay intact
         if self.path.startswith("/api/mvsep/multipass/"):
             try:

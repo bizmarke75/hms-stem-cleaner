@@ -154,10 +154,18 @@ def rebuild_v1_5_onedir_bundle(
             "hms_mix_json_manager",
             "hms_gemini_tuner",
             "hms_ai_api_bridge",
-            "hms_mvsep_multipass", "hms_stem_picker_engine",
+            "hms_stem_engine", "hms_mvsep_multipass", "hms_stem_picker_engine",
+            "repair_telemetry_isolation_and_graphs_v141",
             "requests",
         ):
             cmd.extend(["--hidden-import", mod])
+
+        for module_file in ("hms_stem_engine.py", "repair_telemetry_isolation_and_graphs_v141.py"):
+            source_path = os.path.join(norm_repo, module_file)
+            if not os.path.isfile(source_path):
+                raise FileNotFoundError(f"Required runtime module is missing: {source_path}")
+            cmd.extend(["--add-data", f"{source_path};."])
+            print(f"[INFO] Bundling runtime module: {module_file}")
 
         for pkg in ("webview", "pedalboard", "numpy"):
             cmd.extend(["--collect-all", pkg])
