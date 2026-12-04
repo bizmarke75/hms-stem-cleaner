@@ -29,7 +29,7 @@ The application does not replace a full DAW: its browser A/B audition DSP is a l
    - **Klanghelm MJUCjr** (Variable-Mu Vocal Compressor)
    - **CHOWTapeModel** (Analog Tape Saturation)
 4. Launch **HMS Unified Studio Suite** from your Desktop or Start Menu.
-**Release asset note:** The installer and portable ZIP currently attached to the v1.5.0 release were built before the latest Track 3, A/B telemetry, and visible-console changes were merged. Build from the current source using the steps below to get those updates. New EXE builds use a visible console window for startup and processing logs.
+**Package format:** HMS is built as a PyInstaller `--onedir` application, not a single-file EXE. Run `HMS_Studio_Suite.exe` from its complete application folder; do not copy the EXE by itself. The updated v1.5.0 release packages include the current Track 3, A/B telemetry, and visible-console changes.
 
 ### Option B: Run From Source (Python 3.11+ on Windows)
 ```powershell
@@ -73,8 +73,8 @@ To watch logs from the portable build in PowerShell, run `& ".\dist\HMS_Studio_S
 ---
 
 ## Core v1.5.0 Repository Layout
-- `337_west_hms_unified_studio_web_daw_v1.4.html` — Current v1.5.0 Web-DAW UI with A/B file audition, mixer controls, Sub-Bass sliders, Track 2 controls, stereo waveform, and MVSep Free-Tier Multi-Pass.
-- `hms_web_daw.html` — Legacy Chrome REST UI; it does not have v1.5.0 Track 2, Sub-Bass, or A/B controls. It is not feature-equivalent to the current WebView2 UI.
+- `337_west_hms_unified_studio_web_daw_v1.4.html` — Current v1.5.0 Web-DAW UI with per-stem Track 3 controls, A/B audition and telemetry, Track 1/2 processing controls, stereo waveform, and MVSep Free-Tier Multi-Pass.
+- `hms_web_daw.html` — Legacy Chrome REST UI; it does not have current Track 2/3, Sub-Bass, A/B, or telemetry features. It is not feature-equivalent to the current WebView2 UI.
 - `hms_web_daw_launcher.py` — Native Windows Edge WebView2 (`pywebview`) desktop launcher & JS bridge.
 - `launch_chrome_web_daw.py` — Legacy local HTTP/REST server (`127.0.0.1:8765`) and Chrome App Mode launcher; not recommended for v1.5.0 use.
 - `hms_runtime_paths.py` — Frozen/non-portable path resolver routing writable vault, logs, presets, and `WebView2Cache` into `%LOCALAPPDATA%\HMS Studio Suite`.
@@ -85,4 +85,4 @@ To watch logs from the portable build in PowerShell, run `& ".\dist\HMS_Studio_S
 - `fix_v1_4_html_and_rebuild.py` & `build_v1_4_windows_installer.py` — PyInstaller `--onedir` bundle compiler and Inno Setup 6 Admin installer builder.
 - `DEV_LOG.md` — Complete engineering notebook, VST3 C++ parameter tables, and troubleshooting history.
 
-The Web-DAW HTML filename retains its historical `v1.4` suffix for packaging/runtime compatibility; the application and installer metadata are **1.5.0**. The Windows installer and portable ZIP are published in the v1.5.0 release. Clean-machine install testing and real-vocal listening sign-off remain outstanding.
+The Web-DAW HTML filename retains its historical `v1.4` suffix for packaging/runtime compatibility; the application and installer metadata are **1.5.0**. The Windows installer and portable ZIP in the [v1.5.0 release](https://github.com/bizmarke75/hms-stem-cleaner/releases/tag/v1.5.0) are rebuilt from current source. Clean-machine install testing and real-vocal listening sign-off remain outstanding.
