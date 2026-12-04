@@ -23,6 +23,7 @@
    - **Klanghelm MJUCjr** (Variable-Mu Vocal Compressor)
    - **CHOWTapeModel** (Analog Tape Saturation)
 4. Launch **HMS Unified Studio Suite** from your Desktop or Start Menu.
+New EXE builds from this checkout use a visible console window for startup and processing logs. The already-published v1.5.0 installer is unchanged; rebuild it using the steps below to get console output.
 
 ### Option B: Run From Source (Python 3.11+ on Windows)
 ```powershell
@@ -44,6 +45,8 @@ python .\build_v1_4_windows_installer.py
 ```
 The installer is written to `installer_out\HMS_Studio_Suite_v1.5.0_Setup.exe`. If that exact installer already exists, the builder preserves a timestamped backup in `installer_out\backups` before replacing it. The build scripts use their own repository location, so they can be run from any checkout.
 
+To watch logs from the portable build in PowerShell, run `& ".\dist\HMS_Studio_Suite\HMS_Studio_Suite.exe"` from the repository root. The current WebView2 UI also keeps its own in-app log console.
+
 ---
 
 ## Workflow Inside the v1.5.0 Web-DAW
@@ -57,6 +60,7 @@ The installer is written to `installer_out\HMS_Studio_Suite_v1.5.0_Setup.exe`. I
    - Click **3. Glue Buses & Render Master Only** to update the 24-bit master without re-cleaning stems. Save/load settings with the mix JSON controls.
    - Switch **Mix Style Mode** to **Acoustic / Dynamic Rock** to preserve centered acoustic guitars and solos, or **Heavy Metal / Industrial** for stronger Mid/Side vocal-pocket carving.
 4. **Compare audio files:** Load separate files into **A** and **B**, then switch the **AUDITION A/B** selector. Switching preserves the playback position when possible. **PROCESS: BYPASS/DSP** is a separate, lightweight browser gain/music-pocket preview; it is not the backend render and does not apply the full cleanup/mastering chain.
+5. **Compare telemetry accurately:** In the Telemetry tab, load A and click **Use A as Baseline**, then load B and click **Compare B to A**. The baseline starts at zero/no reference, resets when A changes, and can be cleared with **Reset Baseline**. Full tempo/spectral analysis requires the Python bridge; browser quick-scan marks unavailable metrics instead of substituting another song's values.
 
 > **Audition note:** The local A/B player does not run backend Track 1/2 processing. Render or glue a master with the desired settings, load that output into one A/B slot, and compare it with the source.
 
