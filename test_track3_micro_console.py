@@ -73,6 +73,105 @@ class NullDiffTests(unittest.TestCase):
 
 
 class GlueOnlyStemConsoleTests(unittest.TestCase):
+    def test_glue_only_uniform_gain_changes_bus_and_master_level(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            song_dir = Path(temp_dir) / "GainSong"
+            music_dir = song_dir / "Music"
+            music_dir.mkdir(parents=True)
+            count = 44100
+            time_axis = np.arange(count, dtype=np.float32) / 44100.0
+            guitar = (np.vstack([np.sin(2 * np.pi * 440 * time_axis)] * 2).astype(np.float32) * 0.1)
+            hms.write_wav_atomic(str(music_dir / "GainSong_Guitar_CLEAN.wav"), guitar, 44100, bit_depth=24)
+
+            baseline = hms.resum_clean_stems_with_overrides(str(song_dir), {}, "GainSong")
+            boosted = hms.resum_clean_stems_with_overrides(
+                str(song_dir),
+                {"guitars": {"gain_db": 3.0}},
+                "GainSong",
+            )
+            baseline_rms = float(np.sqrt(np.mean(baseline["bus_buffers"]["Music"] ** 2)))
+            boosted_rms = float(np.sqrt(np.mean(boosted["bus_buffers"]["Music"] ** 2)))
+            gain_db = 20.0 * np.log10((boosted_rms + 1e-12) / (baseline_rms + 1e-12))
+            self.assertGreater(gain_db, 2.8)
+            self.assertLess(gain_db, 3.2)
+
+    def test_glue_only_mute_and_width(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            song_dir = Path(temp_dir) / "StemSong"
+            vocals_dir = song_dir / "Vocals"
+            music_dir = song_dir / "Music"
+            vocals_dir.mkdir(parents=True)
+            music_dir.mkdir(parents=True)
+            count = 44100
+            time_axis = np.arange(count, dtype=np.float32) / 44100.0
+            vocals = (np.vstack([np.sin(2 * np.pi * 1000 * time_axis)] * 2).astype(np.float32) * 0.2)
+            guitar = np.vstack([
+                np.sin(2 * np.pi * 440 * time_axis),
+                0.5 * np.sin(2 * np.pi * 440 * time_axis),
+            ]).astype(np.float32) * 0.2
+            hms.write_wav_atomic(str(vocals_dir / "StemSong_Vocals_CLEAN.wav"), vocals, 44100, bit_depth=24)
+            hms.write_wav_atomic(str(music_dir / "StemSong_Guitars_CLEAN.wav"), guitar, 44100, bit_depth=24)
+
+            muted = hms.resum_clean_stems_with_overrides(
+                str(song_dir),
+                {"vocals": {"mute": True}},
+                "StemSong",
+            )
+            self.assertNotIn("Vocals", muted["bus_buffers"])
+
+            narrow = hms.resum_clean_stems_with_overrides(
+                str(song_dir),
+                {"guitars": {"width_pct": 100.0}},
+                "StemSong",
+            )
+            wide = hms.resum_clean_stems_with_overrides(
+                str(song_dir),
+                {"guitars": {"width_pct": 130.0}},
+                "StemSong",
+            )
+            narrow_side = float(np.sqrt(np.mean((narrow["bus_buffers"]["Music"][0] - narrow["bus_buffers"]["Music"][1]) ** 2)))
+            wide_side = float(np.sqrt(np.mean((wide["bus_buffers"]["Music"][0] - wide["bus_buffers"]["Music"][1]) ** 2)))
+            self.assertGreater(wide_side, narrow_side)
+
+    def test_glue_only_bridge_round_trip_preserves_stem_overrides(self):
+        import hms_web_daw_launcher as launcher
+
+        bridge = launcher.HMSWebDawBridge()
+        captured = {}
+
+        class FakeApp:
+            def render_master_mixdown(self, **kwargs):
+                captured.update(kwargs)
+                return {"master_wav_path": None, "glued_bus_paths": [], "peak_db": -12.0}
+
+            def execute_stem_cleanup(self, **kwargs):
+                captured.update(kwargs)
+                return {"dest_song_dir": kwargs.get("source_dir")}
+
+        bridge.hms_app = FakeApp()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            result = bridge.run_clean({
+                "mode": "glue_only",
+                "song_dir": temp_dir,
+                "bus_weights": {"Vocals": 1.0, "Rhythm": 1.0, "Music": 1.0},
+                "stem_overrides": {
+                    "Guitars": {"gain_db": 3.0, "width_pct": 130.0},
+                    "Vocals": {"mute": True},
+                },
+            })
+        self.assertEqual(result["status"], "ok")
+        overrides = captured["stem_overrides"]
+        guitar_override = next(
+            values for values in overrides.values()
+            if values.get("gain_db") == 3.0
+        )
+        vocal_override = next(
+            values for values in overrides.values()
+            if values.get("mute") is True
+        )
+        self.assertEqual(guitar_override["width_pct"], 130.0)
+        self.assertTrue(vocal_override["mute"])
+
     def test_solo_excludes_other_stems_without_stem_cleaning(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             song_dir = Path(temp_dir) / "TestSong"

@@ -362,6 +362,11 @@ def _patch_rest_server_for_full_web_daw():
             self._send_json(200, b.run_clean(req))
             return
 
+        if self.path == "/api/clean":
+            b = _get_shared_web_daw_bridge()
+            self._send_json(200, b.run_clean(req))
+            return
+
         return prev_do_post(self)
 
     _HMSRequestHandler.do_GET = _full_do_get

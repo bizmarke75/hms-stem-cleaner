@@ -2633,6 +2633,15 @@
         const normalizedKey = String(key).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
         if (normalizedKey) stemOverrides[normalizedKey] = normalizedStemOverride(values);
       });
+      if (Array.isArray(stemConsoleChannels)) {
+        stemConsoleChannels.forEach((stem) => {
+          if (stem && stem.key) {
+            stemOverrides[stem.key] = normalizedStemOverride(
+              stemOverrides[stem.key] || stem.overrides || {}
+            );
+          }
+        });
+      }
       renderStemConsole();
     }
 
@@ -2725,6 +2734,13 @@
         stemConsoleChannels = Array.isArray(result.stems) ? result.stems : [];
         const saved = savedOverrides || result.stem_overrides;
         if (saved && typeof saved === 'object') applyStemOverrides(saved);
+        stemConsoleChannels.forEach((stem) => {
+          if (stem && stem.key) {
+            stemOverrides[stem.key] = normalizedStemOverride(
+              stemOverrides[stem.key] || stem.overrides || {}
+            );
+          }
+        });
         renderStemConsole();
       } catch (error) {
         stemConsoleChannels = [];

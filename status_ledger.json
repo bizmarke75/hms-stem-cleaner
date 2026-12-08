@@ -213,6 +213,25 @@
         "exe": "v1.5.0",
         "git": "Synced"
       }
+    },
+    {
+      "id": "BUG-v150-001",
+      "category": "REPAIR",
+      "modules": [
+        "hms_stem_cleaner_app.py",
+        "hms_web_daw_launcher.py",
+        "hms_ai_api_bridge.py",
+        "337_west_hms_unified_studio_web_daw_v1.4.html",
+        "test_track3_micro_console.py"
+      ],
+      "description": "BUG-v150-001: Restored Track 3 stem_overrides in glue_only by resumming individual CLEAN stems, forwarding REST/PyWebView payloads, and adding bridge/regression coverage",
+      "status": "VERIFIED",
+      "updated_at": "2026-12-08 12:47",
+      "live_sync": {
+        "source": "OK",
+        "exe": "NoDist",
+        "git": "Uncommitted"
+      }
     }
   ]
 }
