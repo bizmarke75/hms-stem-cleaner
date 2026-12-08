@@ -239,6 +239,8 @@ class HMSWebDawBridge:
             bus_weights = payload.get("bus_weights", {"Vocals": 1.08, "Rhythm": 1.04, "Music": 0.90})
             vst_overrides = payload.get("vst_overrides", {})
             stem_overrides = payload.get("stem_overrides")
+            if self.json_mgr and hasattr(self.json_mgr, "normalize_stem_overrides"):
+                stem_overrides = self.json_mgr.normalize_stem_overrides(stem_overrides)
 
             if mode == "autotune":
                 return {"status": "ok", "mode": "autotune", "profile": self.hms_app.analyze_and_autotune_song(song_dir)}

@@ -1,17 +1,17 @@
 # HMS Unified Studio Suite — Repair, Upgrade & Update Status Log
 **Owner:** Charles Pinkerton Sr. / 337 West Productions
 **Active Release Target:** `v1.5.0`
-**Last Audited:** 2026-12-03 13:14
-**Lifecycle Summary:** `OPEN`: 0 | `PATCHED`: 0 | `VERIFIED`: 0 | `BUILT`: 0 | `PUSHED`: 13
+**Last Audited:** 2026-12-08 12:47
+**Lifecycle Summary:** `OPEN`: 0 | `PATCHED`: 0 | `VERIFIED`: 1 | `BUILT`: 0 | `PUSHED`: 13
 
 ---
 
 ## Status Lifecycle Legend
 - **`OPEN`**: Issue or enhancement identified and queued.
-- **`PATCHED`**: Code or UI updated in the active local checkout.
+- **`PATCHED`**: Code or UI updated in local repository (`C:\github\projects\hms-stem-cleaner`).
 - **`VERIFIED`**: Passed syntax (`ast.parse`), `--test-bridge`, or runtime audit.
 - **`BUILT`**: Compiled into `dist\HMS_Studio_Suite\` and `installer_out\HMS_Studio_Suite_*_Setup.exe`.
-- **`PUSHED`**: Committed and pushed to `origin/main` (`bizmarke75/hms-stem-cleaner`); release tags and published installers are tracked separately.
+- **`PUSHED`**: Committed, tagged, and pushed to `origin/main` (`bizmarke75/hms-stem-cleaner`).
 
 ---
 
@@ -20,7 +20,7 @@
 | Updated | ID | Type | Target Module(s) | Description | Status | Source | EXE / Setup | Git |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `2026-12-02 19:07` | `FIX-141-01` | **REPAIR** | `hms_ai_api_bridge.py` | Restored 23.57 KB bridge module, :8765 health endpoint, and log_callback keyword wiring | `PUSHED` | `OK` | `v1.5.0` | `Synced` |
-| `2026-12-03 13:14` | `UPG-141-02` | **UPGRADE** | `build_v1_4_windows_installer.py`, `fix_v1_4_html_and_rebuild.py` | Updated v1.5.0 packaging paths and UI validation; staged installer replacement, embedded version metadata, and preserved a backup of the prior local setup | `PUSHED` | `OK` | `v1.5.0 Setup` | `Synced` |
+| `2026-12-02 19:07` | `UPG-141-02` | **UPGRADE** | `build_v1_4_windows_installer.py` | Updated v1.5.0 packaging paths and UI validation; staged installer replacement, embedded version metadata, and preserved a backup of the prior local setup | `PUSHED` | `OK` | `v1.5.0 Setup` | `Synced` |
 | `2026-12-02 19:07` | `UPD-141-03` | **UPDATE** | `hms_gemini_tuner.py` | Updated Gemini model fallback chain to gemini-3.8-flash -> 3.6-flash -> 3.5-flash-lite -> 3.1-flash-lite | `PUSHED` | `OK` | `v1.5.0` | `Synced` |
 | `2026-12-02 19:07` | `UPG-141-04` | **UPGRADE** | `hms_web_daw_launcher.py`, `hms_wav_telemetry.py` | Self-contained WebView2 launcher, persistent WebView2Cache storage, and WAV telemetry engine | `PUSHED` | `OK` | `v1.5.0` | `Synced` |
 | `2026-12-02 19:07` | `FIX-141-05` | **REPAIR** | `337_west_hms_unified_studio_web_daw_v1.4.html`, `patch_web_daw_free_tier_ui.py`, `graft_telemetry_tab_v14.py` | Installed HMS_DOM_ORDER_GUARD_V1_4_2, Free-Tier UI layout fixes, and Telemetry tab grafting | `PUSHED` | `OK` | `v1.5.0` | `Synced` |
@@ -32,6 +32,7 @@
 | `2026-12-03 02:44` | `UPG-150-01` | **UPGRADE** | `hms_dsp_v15_core.py`, `test_v15_track1_render.py` | Built v1.5.0 Track 1 DSP core (Voice-Activated Ducking, Sub-145 Hz Bass Mono, 4x True Peak Limiter) and preview renderer | `PUSHED` | `OK` | `v1.5.0` | `Synced` |
 | `2026-12-03 02:44` | `UPG-150-02` | **UPGRADE** | `hms_stem_cleaner_app.py`, `hms_web_daw_launcher.py` | Integrated Track 1 DSP and glue_only override forwarding into the render path | `PUSHED` | `OK` | `v1.5.0` | `Synced` |
 | `2026-12-03 02:44` | `UPG-150-03` | **UPGRADE** | `hms_stem_cleaner_app.py`, `hms_web_daw_launcher.py`, `337_west_hms_unified_studio_web_daw_v1.4.html`, `hms_mix_json_manager.py` | Completed Track 2 vocal rider/de-esser controls, presets, A/B file audition, and Sub-Bass UI integration; automated tests passed | `PUSHED` | `OK` | `v1.5.0` | `Synced` |
+| `2026-12-08 12:47` | `BUG-v150-001` | **REPAIR** | `hms_stem_cleaner_app.py`, `hms_web_daw_launcher.py`, `hms_ai_api_bridge.py`, `337_west_hms_unified_studio_web_daw_v1.4.html`, `test_track3_micro_console.py` | BUG-v150-001: Restored Track 3 stem_overrides in glue_only by resumming individual CLEAN stems, forwarding REST/PyWebView payloads, and adding bridge/regression coverage | `VERIFIED` | `OK` | `NoDist` | `Uncommitted` |
 
 ---
 

@@ -784,6 +784,32 @@ def _stem_console_name(wav_path, song_name, bus_name):
     return normalize_stem_name(name) or normalize_stem_name(os.path.basename(wav_path))
 
 
+def _stem_console_settings(stem_overrides, stem_name):
+    """Resolve stem settings across singular/plural preset and filename names."""
+    stem_overrides = stem_overrides if isinstance(stem_overrides, dict) else {}
+    candidates = [stem_name]
+    if stem_name.endswith("s"):
+        candidates.append(stem_name[:-1])
+    else:
+        candidates.append(stem_name + "s")
+    candidates.extend((
+        "guitar" if stem_name in ("guitars", "guitar") else "",
+        "guitars" if stem_name in ("guitars", "guitar") else "",
+        "vocal" if stem_name in ("vocals", "vocal") else "",
+        "vocals" if stem_name in ("vocals", "vocal") else "",
+        "drum" if stem_name in ("drums", "drum") else "",
+        "drums" if stem_name in ("drums", "drum") else "",
+        "synth" if stem_name in ("synths", "synth") else "",
+        "synths" if stem_name in ("synths", "synth") else "",
+        "other_synth" if stem_name in ("other_synths", "other_synth") else "",
+        "other_synths" if stem_name in ("other_synths", "other_synth") else "",
+    ))
+    for candidate in candidates:
+        if candidate and candidate in stem_overrides:
+            return stem_overrides[candidate]
+    return {}
+
+
 def _apply_stem_console(audio, sample_rate, settings):
     """Apply one stem's clean, lightweight console processing before bus glue."""
     if not settings:
@@ -816,6 +842,168 @@ def _apply_stem_console(audio, sample_rate, settings):
     gain = 10.0 ** (gain_db / 20.0)
     output *= gain
     return np.ascontiguousarray(output, dtype=np.float32)
+
+
+def resum_clean_stems_with_overrides(
+    song_dir,
+    stem_overrides=None,
+    song_name=None,
+    log_callback=print,
+):
+    """
+    Re-load individual *_CLEAN.wav stems, apply Track 3 console settings, and
+    atomically refresh each bus *_GLUED.wav before a glue-only master render.
+    """
+    norm_song_dir = os.path.normpath(song_dir)
+    stem_overrides = normalize_stem_overrides(stem_overrides)
+    if not song_name:
+        song_name = os.path.basename(norm_song_dir)
+
+    bus_buffers = {}
+    bus_file_paths = []
+    target_sr = None
+    global_max_frames = 0
+
+    active_solo = set()
+    if os.path.isdir(norm_song_dir):
+        for bus_name in ("Vocals", "Rhythm", "Music"):
+            bus_dir = os.path.join(norm_song_dir, bus_name)
+            if not os.path.isdir(bus_dir):
+                continue
+            for fname in sorted(os.listdir(bus_dir)):
+                if fname.lower().endswith(".wav") and fname.upper().endswith("_CLEAN.WAV"):
+                    stem_name = _stem_console_name(
+                        os.path.join(bus_dir, fname),
+                        song_name,
+                        bus_name,
+                    )
+                    stem_settings = _stem_console_settings(stem_overrides, stem_name)
+                    if stem_settings.get("solo", False):
+                        active_solo.add(stem_name)
+
+    try:
+        for bus_name in ("Vocals", "Rhythm", "Music"):
+            bus_dir = os.path.join(norm_song_dir, bus_name)
+            clean_wavs = []
+            if os.path.isdir(bus_dir):
+                clean_wavs = [
+                    os.path.join(bus_dir, fname)
+                    for fname in sorted(os.listdir(bus_dir))
+                    if fname.lower().endswith(".wav")
+                    and fname.upper().endswith("_CLEAN.WAV")
+                ]
+
+            if not clean_wavs:
+                cached_matches = sorted([
+                    os.path.join(norm_song_dir, fname)
+                    for fname in os.listdir(norm_song_dir)
+                    if fname.lower().endswith("_glued.wav")
+                    and f"_{bus_name.lower()}_" in f"_{fname.lower()}_"
+                ]) if os.path.isdir(norm_song_dir) else []
+                if cached_matches:
+                    log_callback(
+                        f"[WARNING] No *_CLEAN.wav stems found for [{bus_name}]; "
+                        f"falling back to cached {os.path.basename(cached_matches[0])} "
+                        "because per-stem overrides cannot be applied."
+                    )
+                    cached_path = cached_matches[0]
+                    with AudioFile(cached_path) as af:
+                        buf = af.read(af.frames)
+                        cached_sr = int(af.samplerate)
+                    if buf.ndim == 1 or buf.shape[0] == 1:
+                        buf = np.vstack([buf, buf])
+                    elif buf.shape[0] > 2:
+                        buf = buf[:2, :]
+                    if target_sr is None:
+                        target_sr = cached_sr
+                    n_frames = buf.shape[1]
+                    bus_sum = np.zeros((2, n_frames), dtype=np.float32)
+                    bus_sum[:, :buf.shape[1]] = buf[:, :buf.shape[1]]
+                    global_max_frames = max(global_max_frames, n_frames)
+                    bus_buffers[bus_name] = np.ascontiguousarray(bus_sum, dtype=np.float32)
+                    bus_file_paths.append(cached_path)
+                    continue
+                log_callback(f"[INFO] No *_CLEAN.wav or cached bus WAV found for [{bus_name}].")
+                continue
+
+            kept_wavs = filter_valid_bus_stems(bus_name, clean_wavs, min_rms_db=-50.0)
+            if not kept_wavs:
+                log_callback(f"[WARNING] No valid *_CLEAN.wav stems found for [{bus_name}] after filtering.")
+                continue
+
+            discovered = [
+                (wav_path, _stem_console_name(wav_path, song_name, bus_name))
+                for wav_path in kept_wavs
+            ]
+            active_wavs = []
+            for wav_path, stem_name in discovered:
+                settings = _stem_console_settings(stem_overrides, stem_name)
+                if settings.get("mute", False):
+                    log_callback(f"[INFO] Skipping {stem_name} ({bus_name}) due to per-stem mute.")
+                    continue
+                stem_is_solo = any(
+                    stem_name == solo_name
+                    or (stem_name.endswith("s") and stem_name[:-1] == solo_name)
+                    or (solo_name.endswith("s") and solo_name[:-1] == stem_name)
+                    for solo_name in active_solo
+                )
+                if active_solo and not stem_is_solo:
+                    log_callback(f"[INFO] Skipping {stem_name} ({bus_name}) due to per-stem solo.")
+                    continue
+                active_wavs.append((wav_path, stem_name))
+
+            if not active_wavs:
+                log_callback(f"[ERROR] All stems are muted or excluded by solo in [{bus_name}].")
+                continue
+
+            for wav_path, _stem_name in active_wavs:
+                with AudioFile(wav_path) as af:
+                    if target_sr is None:
+                        target_sr = int(af.samplerate)
+                    global_max_frames = max(global_max_frames, int(af.frames))
+
+            bus_sum = np.zeros((2, global_max_frames), dtype=np.float32)
+            for wav_path, stem_name in active_wavs:
+                with AudioFile(wav_path) as af:
+                    buf = af.read(af.frames)
+                    stem_sr = int(af.samplerate)
+                if buf.ndim == 1 or buf.shape[0] == 1:
+                    buf = np.vstack([buf, buf])
+                elif buf.shape[0] > 2:
+                    buf = buf[:2, :]
+                buf = _apply_stem_console(
+                    buf,
+                    stem_sr,
+                    _stem_console_settings(stem_overrides, stem_name),
+                )
+                n_frames = min(buf.shape[1], global_max_frames)
+                bus_sum[:, :n_frames] += buf[:, :n_frames].astype(np.float32)
+
+            if len(active_wavs) > 1:
+                bus_sum *= 0.75
+
+            bus_buffers[bus_name] = np.ascontiguousarray(bus_sum, dtype=np.float32)
+            bus_file_path = os.path.join(norm_song_dir, f"{song_name}_{bus_name}_GLUED.wav")
+            if write_wav_atomic(bus_file_path, bus_buffers[bus_name], target_sr, bit_depth=24):
+                bus_file_paths.append(bus_file_path)
+            else:
+                log_callback(f"[ERROR] Failed atomically refreshing [{bus_name}] glued bus.")
+
+        return {
+            "bus_buffers": bus_buffers,
+            "glued_bus_paths": bus_file_paths,
+            "target_sr": target_sr,
+            "global_max_frames": global_max_frames,
+        }
+    except Exception:
+        log_callback("[ERROR] Failed resumming clean stems with per-stem overrides:")
+        log_callback(traceback.format_exc())
+        return {
+            "bus_buffers": {},
+            "glued_bus_paths": [],
+            "target_sr": target_sr,
+            "global_max_frames": global_max_frames,
+        }
 
 
 def render_null_diff_wav(raw_path, clean_path, out_path):
@@ -1146,95 +1334,19 @@ def render_master_mixdown(
             print(f"[ERROR] Destination song directory does not exist: {norm_dest}")
             return result
 
-        bus_file_map = {}
-        global_max_frames = 0
-        target_sr = None
+        resum_result = resum_clean_stems_with_overrides(
+            norm_dest,
+            stem_overrides=stem_overrides,
+            song_name=song_name,
+            log_callback=print,
+        )
+        bus_buffers = resum_result["bus_buffers"]
+        target_sr = resum_result["target_sr"]
+        global_max_frames = resum_result["global_max_frames"]
 
-        for bus_name in ["Vocals", "Rhythm", "Music"]:
-            bus_dir = os.path.join(norm_dest, bus_name)
-            if not os.path.exists(bus_dir):
-                continue
-
-            all_wavs = sorted([f for f in os.listdir(bus_dir) if f.lower().endswith(".wav")])
-            clean_wavs = [os.path.join(bus_dir, f) for f in all_wavs if f.upper().endswith("_CLEAN.WAV")]
-
-            if not clean_wavs and all_wavs:
-                print(f"[INFO] No *_CLEAN.wav found in [{bus_name}], falling back to {len(all_wavs)} sorted .wav file(s).")
-                clean_wavs = [os.path.join(bus_dir, f) for f in all_wavs]
-
-            if not clean_wavs:
-                continue
-
-            kept_wavs = filter_valid_bus_stems(bus_name, clean_wavs, min_rms_db=-50.0)
-            if not kept_wavs:
-                continue
-
-            bus_file_map[bus_name] = kept_wavs
-
-            for wav_path in kept_wavs:
-                with AudioFile(wav_path) as af:
-                    if target_sr is None:
-                        target_sr = int(af.samplerate)
-                    if af.frames > global_max_frames:
-                        global_max_frames = int(af.frames)
-
-        if not bus_file_map or global_max_frames == 0 or target_sr is None:
+        if not bus_buffers or global_max_frames == 0 or target_sr is None:
             print(f"[ERROR] No valid WAV stems found inside {norm_dest}\\Vocals, Rhythm, or Music!")
             return result
-
-        discovered = [
-            (bus_name, wav_path, _stem_console_name(wav_path, song_name, bus_name))
-            for bus_name, files in bus_file_map.items()
-            for wav_path in files
-        ]
-        active_solo = {
-            stem_name for _, _, stem_name in discovered
-            if stem_overrides.get(stem_name, {}).get("solo", False)
-        }
-        if active_solo:
-            print(f"[RUN] Per-stem Solo active: {', '.join(sorted(active_solo))}")
-        for bus_name, wav_path, stem_name in discovered:
-            settings = stem_overrides.get(stem_name, {})
-            muted = settings.get("mute", False)
-            solo_excluded = active_solo and stem_name not in active_solo
-            if muted or solo_excluded:
-                reason = "mute" if muted else "solo"
-                print(f"[INFO] Skipping {stem_name} ({bus_name}) due to per-stem {reason}.")
-                bus_file_map[bus_name].remove(wav_path)
-        bus_file_map = {bus: files for bus, files in bus_file_map.items() if files}
-        if not bus_file_map:
-            print("[ERROR] All stems are muted or excluded by solo; master mix was not rendered.")
-            return result
-
-        bus_buffers = {}
-
-        for bus_name, file_list in bus_file_map.items():
-            print(f"[RUN] Gluing {len(file_list)} active stem(s) for [{bus_name}] bus...")
-            bus_sum = np.zeros((2, global_max_frames), dtype=np.float32)
-
-            for wav_path in file_list:
-                with AudioFile(wav_path) as af:
-                    buf = af.read(af.frames)
-                    stem_sample_rate = int(af.samplerate)
-
-                if buf.ndim == 1 or buf.shape[0] == 1:
-                    buf = np.vstack([buf, buf])
-                elif buf.shape[0] > 2:
-                    buf = buf[:2, :]
-
-                stem_name = _stem_console_name(wav_path, song_name, bus_name)
-                buf = _apply_stem_console(
-                    buf,
-                    stem_sample_rate,
-                    stem_overrides.get(stem_name, {}),
-                )
-                n_frames = min(buf.shape[1], global_max_frames)
-                bus_sum[:, :n_frames] += buf[:, :n_frames].astype(np.float32)
-
-            if len(file_list) > 1:
-                bus_sum *= 0.75
-
-            bus_buffers[bus_name] = np.ascontiguousarray(bus_sum, dtype=np.float32)
 
         if "Music" in bus_buffers and "Vocals" in bus_buffers:
             _v15_ovr = vst_overrides if isinstance(vst_overrides, dict) else {}
@@ -1355,6 +1467,24 @@ def render_master_mixdown(
         peak_db = round(float(20 * np.log10(np.max(np.abs(master_finished)) + 1e-9)), 2)
         elapsed = round(time.time() - t0, 2)
         result["peak_db"] = peak_db
+
+        mix_style = "heavy"
+        try:
+            saved_mix_for_persist = load_song_mix_json(norm_dest, log_callback=lambda _message: None)
+            if isinstance(saved_mix_for_persist, dict):
+                mix_style = str(saved_mix_for_persist.get("mix_style") or "heavy")
+        except Exception:
+            mix_style = "heavy"
+
+        save_song_mix_json(
+            song_dir=norm_dest,
+            bus_weights=bus_weights,
+            vocal_gate_db=vocal_gate_db,
+            mix_style=mix_style,
+            vst_overrides=vst_overrides,
+            stem_overrides=stem_overrides,
+            log_callback=print,
+        )
 
         tp_str = f" | True Peak: {result.get('true_peak_dbtp')} dBTP" if result.get("true_peak_dbtp") is not None else ""
         print("=" * 75)
