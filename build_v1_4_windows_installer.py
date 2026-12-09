@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 HMS_REPO_DIR = str(Path(__file__).resolve().parent)
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.5.1"
 APP_NAME = "HMS Unified Studio Suite"
 APP_EXE_BASENAME = "HMS_Studio_Suite"
 CURRENT_UI_HTML_NAME = "337_west_hms_unified_studio_web_daw_v1.4.html"
@@ -35,7 +35,7 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} v{#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-VersionInfoVersion=1.5.0.0
+VersionInfoVersion=1.5.1.0
 VersionInfoProductVersion={#MyAppVersion}
 VersionInfoProductName={#MyAppName}
 VersionInfoCompany={#MyAppPublisher}
@@ -75,7 +75,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [InstallDelete]
-; Clear stale PyInstaller _internal runtime files before copying the new v1.5.0 bundle
+; Clear stale PyInstaller _internal runtime files before copying the new v1.5.1 bundle
 Type: filesandordirs; Name: "{app}\_internal"
 
 [Files]
@@ -145,7 +145,7 @@ def validate_bundle_and_find_iscc(repo_dir=HMS_REPO_DIR, app_exe_basename=APP_EX
                 f"[ERROR] Bundled HTML validation failed "
                 f"(UIFix={has_ui_fix}, BadPrepend={has_bad_prepend}, V15Controls={has_v15_controls})!"
             )
-            print("[INFO] Rebuild from the current v1.5.0 HTML using fix_v1_4_html_and_rebuild.py.")
+            print("[INFO] Rebuild from the current v1.5.1 HTML using fix_v1_4_html_and_rebuild.py.")
             return None
 
         print(f"[SUCCESS] Verified --onedir EXE : {exe_path}")
@@ -252,7 +252,7 @@ def generate_inno_setup_script(bundle_info, repo_dir=HMS_REPO_DIR, version=APP_V
 
 
 # ==============================================================================
-# FUNCTION 3: COMPILE HMS_STUDIO_SUITE_V1.5.0_SETUP.EXE VIA ISCC.EXE
+# FUNCTION 3: COMPILE HMS_STUDIO_SUITE_V1.5.1_SETUP.EXE VIA ISCC.EXE
 # ==============================================================================
 def compile_windows_installer(iss_path, iscc_path, version=APP_VERSION):
     """

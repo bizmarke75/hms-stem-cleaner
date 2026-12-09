@@ -248,6 +248,24 @@
         "exe": "Stale",
         "git": "Uncommitted"
       }
+    },
+    {
+      "id": "UPG-151-01",
+      "category": "UPGRADE",
+      "modules": [
+        "build_v1_4_windows_installer.py",
+        "hms_web_daw_launcher.py",
+        "337_west_hms_unified_studio_web_daw_v1.4.html",
+        "README.md"
+      ],
+      "description": "Bump HMS Unified Studio Suite to v1.5.1 shipping BUG-v150-001 (PR #12) and BUG-v150-002 (PR #13)",
+      "status": "VERIFIED",
+      "updated_at": "2026-12-08 21:43",
+      "live_sync": {
+        "source": "OK",
+        "exe": "Stale",
+        "git": "Uncommitted"
+      }
     }
   ]
 }

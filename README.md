@@ -1,4 +1,4 @@
-# HMS Unified Studio Suite (`v1.5.0`)
+# HMS Unified Studio Suite (`v1.5.1`)
 **By 337 West Productions** | Automated MVSep Cloud Stem Splitting, Headless 64-Bit VST3 Stem Cleanup & 24-Bit Master Mixdown
 
 > **PROVIDED STRICTLY "AS-IS" (MIT LICENSE — NO WARRANTY OR SUPPORT)**  
@@ -22,21 +22,21 @@ The application does not replace a full DAW: its browser A/B audition DSP is a l
 ## Quick Start (Any Skill Level)
 
 ### Option A: Windows Installer (Recommended — No Python Required)
-1. Download **`HMS_Studio_Suite_v1.5.0_Setup.exe`** from [GitHub Releases](https://github.com/bizmarke75/hms-stem-cleaner/releases/tag/v1.5.0) and run it.
+1. Download **`HMS_Studio_Suite_v1.5.1_Setup.exe`** from [GitHub Releases](https://github.com/bizmarke75/hms-stem-cleaner/releases/tag/v1.5.1) and run it.
 2. Approve the Administrator prompt to install into `C:\Program Files\HMS Studio Suite` (or pick any drive/folder during setup).
 3. *(Optional, Recommended)* Install the 3 free 64-bit `.vst3` plugins into `C:\Program Files\Common Files\VST3`:
    - **TDR Nova** (Dynamic EQ)
    - **Klanghelm MJUCjr** (Variable-Mu Vocal Compressor)
    - **CHOWTapeModel** (Analog Tape Saturation)
 4. Launch **HMS Unified Studio Suite** from your Desktop or Start Menu.
-**Package format:** HMS is built as a PyInstaller `--onedir` application, not a single-file EXE. Run `HMS_Studio_Suite.exe` from its complete application folder; do not copy the EXE by itself. The updated v1.5.0 release packages include the current Track 3, A/B telemetry, and visible-console changes.
+**Package format:** HMS is built as a PyInstaller `--onedir` application, not a single-file EXE. Run `HMS_Studio_Suite.exe` from its complete application folder; do not copy the EXE by itself. The updated v1.5.1 release packages include the current Track 3, A/B telemetry, and visible-console changes.
 
 ### Option B: Run From Source (Python 3.11+ on Windows)
 ```powershell
 pip install -r requirements.txt
-python.exe hms_web_daw_launcher.py          # Current v1.5.0 WebView2 desktop UI
+python.exe hms_web_daw_launcher.py          # Current v1.5.1 WebView2 desktop UI
 ```
-The Chrome launcher is a legacy compatibility path, not a v1.5.0 alternative: it uses the older `hms_web_daw.html` UI, which lacks the current Track 2/3, Sub-Bass, A/B, and telemetry workflow, and its source checkout path is hard-coded. Use the WebView2 launcher for the documented v1.5.0 workflow.
+The Chrome launcher is a legacy compatibility path, not a v1.5.1 alternative: it uses the older `hms_web_daw.html` UI, which lacks the current Track 2/3, Sub-Bass, A/B, and telemetry workflow, and its source checkout path is hard-coded. Use the WebView2 launcher for the documented v1.5.1 workflow.
 
 ### Build the Portable App and Installer
 The portable build is a folder-based **PyInstaller `--onedir`** app; distribute the entire `dist\HMS_Studio_Suite` folder (or zip it), not only the `.exe`. To build both artifacts on Windows:
@@ -49,13 +49,13 @@ python .\fix_v1_4_html_and_rebuild.py
 winget install JRSoftware.InnoSetup
 python .\build_v1_4_windows_installer.py
 ```
-The portable bundle and installer are written under `dist\` and `installer_out\HMS_Studio_Suite_v1.5.0_Setup.exe`. If that exact installer already exists, the builder preserves a timestamped backup in `installer_out\backups` before replacing it. The build scripts use their own repository location, so they can be run from any checkout.
+The portable bundle and installer are written under `dist\` and `installer_out\HMS_Studio_Suite_v1.5.1_Setup.exe`. If that exact installer already exists, the builder preserves a timestamped backup in `installer_out\backups` before replacing it. The build scripts use their own repository location, so they can be run from any checkout.
 
 To watch logs from the portable build in PowerShell, run `& ".\dist\HMS_Studio_Suite\HMS_Studio_Suite.exe"` from the repository root. The current WebView2 UI also keeps its own in-app log console.
 
 ---
 
-## Workflow Inside the v1.5.0 Web-DAW
+## Workflow Inside the v1.5.1 Web-DAW
 1. **Enter API Keys Once (Top API Vault):** Save your **MVSep API Token** (for cloud splitting) and optional **Gemini API Key** (for Cloud AI listening). Keys are stored outside the repo in `~/.mvsep_hms_config.json`.
 2. **Split or Load Stems:**
    - **From a Full Song:** Use **Step 1: MVSep Cloud Stem Splitter**. Leave **Free-Tier Safe Mode** checked on a Registered Free account to block Premium Ensemble models & 24/32-bit formats and run the Multi-Pass Recipe strictly 1 job at a time. Generated `.hms_recipe.json` files also store the current mix and Track 1/2 settings; loading a recipe restores them for a later master render, not for MVSep separation.
@@ -72,11 +72,11 @@ To watch logs from the portable build in PowerShell, run `& ".\dist\HMS_Studio_S
 
 ---
 
-## Core v1.5.0 Repository Layout
-- `337_west_hms_unified_studio_web_daw_v1.4.html` — Current v1.5.0 Web-DAW UI with per-stem Track 3 controls, A/B audition and telemetry, Track 1/2 processing controls, stereo waveform, and MVSep Free-Tier Multi-Pass.
+## Core v1.5.1 Repository Layout
+- `337_west_hms_unified_studio_web_daw_v1.4.html` — Current v1.5.1 Web-DAW UI with per-stem Track 3 controls, A/B audition and telemetry, Track 1/2 processing controls, stereo waveform, and MVSep Free-Tier Multi-Pass.
 - `hms_web_daw.html` — Legacy Chrome REST UI; it does not have current Track 2/3, Sub-Bass, A/B, or telemetry features. It is not feature-equivalent to the current WebView2 UI.
 - `hms_web_daw_launcher.py` — Native Windows Edge WebView2 (`pywebview`) desktop launcher & JS bridge.
-- `launch_chrome_web_daw.py` — Legacy local HTTP/REST server (`127.0.0.1:8765`) and Chrome App Mode launcher; not recommended for v1.5.0 use.
+- `launch_chrome_web_daw.py` — Legacy local HTTP/REST server (`127.0.0.1:8765`) and Chrome App Mode launcher; not recommended for v1.5.1 use.
 - `hms_runtime_paths.py` — Frozen/non-portable path resolver routing writable vault, logs, presets, and `WebView2Cache` into `%LOCALAPPDATA%\HMS Studio Suite`.
 - `hms_mvsep_multipass.py` — Registered Free-Tier validator, duplicate-stem isolator, and 1-concurrent-job sequential 4-pass MVSep queue runner.
 - `hms_stem_cleaner_app.py` — Headless 64-bit VST3 & Pedalboard DSP engine, atomic WAV writer, and Rollback Vault.
@@ -85,4 +85,4 @@ To watch logs from the portable build in PowerShell, run `& ".\dist\HMS_Studio_S
 - `fix_v1_4_html_and_rebuild.py` & `build_v1_4_windows_installer.py` — PyInstaller `--onedir` bundle compiler and Inno Setup 6 Admin installer builder.
 - `DEV_LOG.md` — Complete engineering notebook, VST3 C++ parameter tables, and troubleshooting history.
 
-The Web-DAW HTML filename retains its historical `v1.4` suffix for packaging/runtime compatibility; the application and installer metadata are **1.5.0**. The Windows installer and portable ZIP in the [v1.5.0 release](https://github.com/bizmarke75/hms-stem-cleaner/releases/tag/v1.5.0) are rebuilt from current source. Clean-machine install testing and real-vocal listening sign-off remain outstanding.
+The Web-DAW HTML filename retains its historical `v1.4` suffix for packaging/runtime compatibility; the application and installer metadata are **1.5.1**. The Windows installer and portable ZIP in the [v1.5.1 release](https://github.com/bizmarke75/hms-stem-cleaner/releases/tag/v1.5.1) are rebuilt from current source. Real-vocal Track 2/3 A/B listening sign-off passed on Signal With No Return (-16.68 LUFS / -0.31 dBFS); clean-machine Windows install testing remains open.
