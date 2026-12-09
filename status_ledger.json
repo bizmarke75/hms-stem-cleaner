@@ -14,7 +14,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.0",
+        "exe": "v1.5.1",
         "git": "Synced"
       }
     },
@@ -29,7 +29,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.0 Setup",
+        "exe": "v1.5.1",
         "git": "Synced"
       }
     },
@@ -44,7 +44,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.0",
+        "exe": "v1.5.1",
         "git": "Synced"
       }
     },
@@ -60,7 +60,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.0",
+        "exe": "v1.5.1",
         "git": "Synced"
       }
     },
@@ -77,7 +77,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.0",
+        "exe": "v1.5.1",
         "git": "Synced"
       }
     },
@@ -94,7 +94,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.0",
+        "exe": "v1.5.1",
         "git": "Synced"
       }
     },
@@ -110,7 +110,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.0",
+        "exe": "v1.5.1",
         "git": "Synced"
       }
     },
@@ -127,7 +127,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.0",
+        "exe": "v1.5.1",
         "git": "Synced"
       }
     },
@@ -144,7 +144,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.0",
+        "exe": "v1.5.1",
         "git": "Synced"
       }
     },
@@ -160,7 +160,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.0",
+        "exe": "v1.5.1",
         "git": "Synced"
       }
     },
@@ -176,7 +176,7 @@
       "updated_at": "2026-12-03 02:44",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.0",
+        "exe": "v1.5.1",
         "git": "Synced"
       }
     },
@@ -192,7 +192,7 @@
       "updated_at": "2026-12-03 02:44",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.0",
+        "exe": "v1.5.1",
         "git": "Synced"
       }
     },
@@ -210,7 +210,7 @@
       "updated_at": "2026-12-03 02:44",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.0",
+        "exe": "v1.5.1",
         "git": "Synced"
       }
     },
@@ -225,12 +225,12 @@
         "test_track3_micro_console.py"
       ],
       "description": "BUG-v150-001: Restored Track 3 stem_overrides in glue_only by resumming individual CLEAN stems, forwarding REST/PyWebView payloads, and adding bridge/regression coverage",
-      "status": "VERIFIED",
-      "updated_at": "2026-12-08 12:47",
+      "status": "PUSHED",
+      "updated_at": "2026-12-08 22:05",
       "live_sync": {
         "source": "OK",
-        "exe": "NoDist",
-        "git": "Uncommitted"
+        "exe": "v1.5.1",
+        "git": "Synced"
       }
     },
     {
@@ -241,12 +241,12 @@
         "test_track3_micro_console.py"
       ],
       "description": "BUG-v150-002: Preserve imported mix style, mixer faders, CHOWTape drive aliases, and Track 3 stem settings across preset and folder hydration",
-      "status": "VERIFIED",
-      "updated_at": "2026-12-08 16:22",
+      "status": "PUSHED",
+      "updated_at": "2026-12-08 22:05",
       "live_sync": {
         "source": "OK",
-        "exe": "Stale",
-        "git": "Uncommitted"
+        "exe": "v1.5.1",
+        "git": "Synced"
       }
     },
     {
@@ -259,12 +259,12 @@
         "README.md"
       ],
       "description": "Bump HMS Unified Studio Suite to v1.5.1 shipping BUG-v150-001 (PR #12) and BUG-v150-002 (PR #13)",
-      "status": "VERIFIED",
-      "updated_at": "2026-12-08 21:43",
+      "status": "PUSHED",
+      "updated_at": "2026-12-08 22:05",
       "live_sync": {
         "source": "OK",
-        "exe": "Stale",
-        "git": "Uncommitted"
+        "exe": "v1.5.1",
+        "git": "Synced"
       }
     }
   ]
