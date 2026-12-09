@@ -232,6 +232,22 @@
         "exe": "NoDist",
         "git": "Uncommitted"
       }
+    },
+    {
+      "id": "BUG-v150-002",
+      "category": "REPAIR",
+      "modules": [
+        "337_west_hms_unified_studio_web_daw_v1.4.html",
+        "test_track3_micro_console.py"
+      ],
+      "description": "BUG-v150-002: Preserve imported mix style, mixer faders, CHOWTape drive aliases, and Track 3 stem settings across preset and folder hydration",
+      "status": "VERIFIED",
+      "updated_at": "2026-12-08 16:22",
+      "live_sync": {
+        "source": "OK",
+        "exe": "Stale",
+        "git": "Uncommitted"
+      }
     }
   ]
 }

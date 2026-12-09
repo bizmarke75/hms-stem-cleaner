@@ -1,8 +1,8 @@
 # HMS Unified Studio Suite — Repair, Upgrade & Update Status Log
 **Owner:** Charles Pinkerton Sr. / 337 West Productions
 **Active Release Target:** `v1.5.0`
-**Last Audited:** 2026-12-08 12:47
-**Lifecycle Summary:** `OPEN`: 0 | `PATCHED`: 0 | `VERIFIED`: 1 | `BUILT`: 0 | `PUSHED`: 13
+**Last Audited:** 2026-12-08 16:22
+**Lifecycle Summary:** `OPEN`: 0 | `PATCHED`: 0 | `VERIFIED`: 2 | `BUILT`: 0 | `PUSHED`: 13
 
 ---
 
@@ -33,6 +33,7 @@
 | `2026-12-03 02:44` | `UPG-150-02` | **UPGRADE** | `hms_stem_cleaner_app.py`, `hms_web_daw_launcher.py` | Integrated Track 1 DSP and glue_only override forwarding into the render path | `PUSHED` | `OK` | `v1.5.0` | `Synced` |
 | `2026-12-03 02:44` | `UPG-150-03` | **UPGRADE** | `hms_stem_cleaner_app.py`, `hms_web_daw_launcher.py`, `337_west_hms_unified_studio_web_daw_v1.4.html`, `hms_mix_json_manager.py` | Completed Track 2 vocal rider/de-esser controls, presets, A/B file audition, and Sub-Bass UI integration; automated tests passed | `PUSHED` | `OK` | `v1.5.0` | `Synced` |
 | `2026-12-08 12:47` | `BUG-v150-001` | **REPAIR** | `hms_stem_cleaner_app.py`, `hms_web_daw_launcher.py`, `hms_ai_api_bridge.py`, `337_west_hms_unified_studio_web_daw_v1.4.html`, `test_track3_micro_console.py` | BUG-v150-001: Restored Track 3 stem_overrides in glue_only by resumming individual CLEAN stems, forwarding REST/PyWebView payloads, and adding bridge/regression coverage | `VERIFIED` | `OK` | `NoDist` | `Uncommitted` |
+| `2026-12-08 16:22` | `BUG-v150-002` | **REPAIR** | `337_west_hms_unified_studio_web_daw_v1.4.html`, `test_track3_micro_console.py` | BUG-v150-002: Preserve imported mix style, mixer faders, CHOWTape drive aliases, and Track 3 stem settings across preset and folder hydration | `VERIFIED` | `OK` | `Stale` | `Uncommitted` |
 
 ---
 
