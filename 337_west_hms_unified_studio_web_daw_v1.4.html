@@ -1908,6 +1908,8 @@
     let bridgeInitialized = false;
     let stemOverrides = {};
     let stemConsoleChannels = [];
+    let pendingStemOverrides = false;
+    let pendingImportedMixSettings = null;
 
 
 
@@ -2284,8 +2286,12 @@
           } else if (target === 'source') {
 
             document.getElementById('input-source-dir').value = res.path;
-            applyStemOverrides(res.saved_mix?.stem_overrides || {});
-            await refreshStemConsole(res.path, res.saved_mix?.stem_overrides);
+            const settings = pendingImportedMixSettings
+              ? { ...(res.saved_mix || {}), ...pendingImportedMixSettings }
+              : res.saved_mix;
+            if (settings) applyMixSettings(settings, { source: 'folder' });
+            pendingImportedMixSettings = null;
+            await refreshStemConsole(res.path, settings?.stem_overrides);
 
             logConsole(`[SUCCESS] Selected Console Source Song Dir -> ${res.path}`);
 
@@ -2535,16 +2541,22 @@
 
 
 
-    function applyRecipeMixSettings(settings) {
+    function applyMixSettings(settings, options = {}) {
 
       if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return false;
+      const source = options.source || 'import';
+      if (source === 'import') {
+        pendingImportedMixSettings = !stemConsoleChannels.length && settings.stem_overrides
+          ? { ...settings }
+          : null;
+      }
       let applied = false;
 
       const styleSelect = document.getElementById('mix-style-select');
       const validStyles = ['auto', 'heavy', 'acoustic'];
       if (styleSelect && validStyles.includes(settings.mix_style)) {
         styleSelect.value = settings.mix_style;
-        onMixStyleChanged(settings.mix_style);
+        onMixStyleChanged(settings.mix_style, true);
         applied = true;
       }
 
@@ -2577,12 +2589,23 @@
         applyNumber('music_weight', settings.bus_weights.Music);
       }
       applyNumber('vocal_gate_db', settings.vocal_gate_db);
+      applyNumber('master_ceiling_db', settings.master_ceiling_db);
 
       if (settings.vst_overrides && typeof settings.vst_overrides === 'object') {
-        Object.entries(settings.vst_overrides).forEach(([key, value]) => applyNumber(key, value));
+        const vstOverrides = settings.vst_overrides;
+        Object.entries(vstOverrides).forEach(([key, value]) => {
+          if (key !== 'chow_rhythm_drive' && key !== 'rhythm_tape_drive') {
+            applyNumber(key, value);
+          }
+        });
+        const rhythmDrive = Number.isFinite(vstOverrides.rhythm_tape_drive)
+          ? vstOverrides.rhythm_tape_drive
+          : vstOverrides.chow_rhythm_drive;
+        applyNumber('rhythm_tape_drive', rhythmDrive);
       }
       if (settings.stem_overrides && typeof settings.stem_overrides === 'object') {
         applyStemOverrides(settings.stem_overrides);
+        pendingStemOverrides = stemConsoleChannels.length === 0;
         applied = true;
       }
       const presetSelect = document.getElementById('mix-preset-select');
@@ -2594,6 +2617,10 @@
       }
 
       return applied;
+    }
+
+    function applyRecipeMixSettings(settings) {
+      return applyMixSettings(settings);
     }
 
     const STEM_CONSOLE_DEFAULTS = {
@@ -2626,22 +2653,28 @@
       return next;
     }
 
+    function normalizeStemKey(rawKey) {
+      const key = String(rawKey || '').toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '');
+      const aliases = {
+        vocal: 'vocals',
+        guitar: 'guitars',
+        drum: 'drums',
+        basses: 'bass',
+        synth: 'synths',
+        other_synth: 'other_synths'
+      };
+      return aliases[key] || key;
+    }
+
     function applyStemOverrides(rawOverrides) {
       if (!rawOverrides || typeof rawOverrides !== 'object' || Array.isArray(rawOverrides)) return;
       stemOverrides = {};
       Object.entries(rawOverrides).forEach(([key, values]) => {
-        const normalizedKey = String(key).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+        const normalizedKey = normalizeStemKey(key);
         if (normalizedKey) stemOverrides[normalizedKey] = normalizedStemOverride(values);
       });
-      if (Array.isArray(stemConsoleChannels)) {
-        stemConsoleChannels.forEach((stem) => {
-          if (stem && stem.key) {
-            stemOverrides[stem.key] = normalizedStemOverride(
-              stemOverrides[stem.key] || stem.overrides || {}
-            );
-          }
-        });
-      }
       renderStemConsole();
     }
 
@@ -2656,7 +2689,7 @@
       }
       status.textContent = `${stemConsoleChannels.length} stem${stemConsoleChannels.length === 1 ? '' : 's'} discovered`;
       host.innerHTML = stemConsoleChannels.map((stem, index) => {
-        const key = stem.key;
+        const key = normalizeStemKey(stem.key);
         const values = stemOverrides[key] || normalizedStemOverride(stem.overrides);
         stemOverrides[key] = values;
         const sliders = Object.entries(STEM_CONSOLE_RANGES).map(([field, range]) => `
@@ -2687,10 +2720,11 @@
         const index = Number(row.dataset.stemIndex);
         const stem = stemConsoleChannels[index];
         if (!stem) return;
+        const stemKey = normalizeStemKey(stem.key);
         row.querySelectorAll('[data-stem-field]').forEach((input) => {
           input.addEventListener('input', () => {
             const field = input.dataset.stemField;
-            const values = stemOverrides[stem.key];
+            const values = stemOverrides[stemKey];
             values[field] = Number(input.value);
             const output = row.querySelector(`[data-stem-output="${field}"]`);
             if (output) output.value = input.value;
@@ -2699,14 +2733,14 @@
         row.querySelectorAll('[data-stem-flag]').forEach((button) => {
           button.addEventListener('click', () => {
             const flag = button.dataset.stemFlag;
-            const values = stemOverrides[stem.key];
+            const values = stemOverrides[stemKey];
             values[flag] = !values[flag];
             renderStemConsole();
           });
         });
         const reset = row.querySelector('[data-stem-reset]');
         if (reset) reset.addEventListener('click', () => {
-          stemOverrides[stem.key] = normalizedStemOverride({});
+          stemOverrides[stemKey] = normalizedStemOverride({});
           renderStemConsole();
         });
       });
@@ -2714,7 +2748,10 @@
 
     function resetAllStemOverrides() {
       stemOverrides = {};
-      stemConsoleChannels.forEach((stem) => { stemOverrides[stem.key] = normalizedStemOverride({}); });
+      stemConsoleChannels.forEach((stem) => {
+        stemOverrides[normalizeStemKey(stem.key)] = normalizedStemOverride({});
+      });
+      pendingStemOverrides = false;
       renderStemConsole();
       logConsole('[INFO] Reset all per-stem console controls.');
     }
@@ -2732,15 +2769,23 @@
         const result = await window.pywebview.api.list_song_stems(folder);
         if (!result || result.status !== 'ok') throw new Error(result?.message || 'Stem discovery failed.');
         stemConsoleChannels = Array.isArray(result.stems) ? result.stems : [];
-        const saved = savedOverrides || result.stem_overrides;
-        if (saved && typeof saved === 'object') applyStemOverrides(saved);
+        const saved = savedOverrides && typeof savedOverrides === 'object' && !Array.isArray(savedOverrides)
+          ? savedOverrides
+          : result.stem_overrides;
+        if (saved && typeof saved === 'object' && Object.keys(saved).length > 0) {
+          applyStemOverrides(saved);
+        } else if (!pendingStemOverrides) {
+          applyStemOverrides({});
+        }
         stemConsoleChannels.forEach((stem) => {
           if (stem && stem.key) {
-            stemOverrides[stem.key] = normalizedStemOverride(
-              stemOverrides[stem.key] || stem.overrides || {}
+            const key = normalizeStemKey(stem.key);
+            stemOverrides[key] = normalizedStemOverride(
+              stemOverrides[key] || stem.overrides || {}
             );
           }
         });
+        pendingStemOverrides = false;
         renderStemConsole();
       } catch (error) {
         stemConsoleChannels = [];
@@ -3318,50 +3363,17 @@
 
 
 
-    function onMixStyleChanged(mode) {
-
-      if (mode === 'acoustic') {
-
-        updateParam('vocals_weight', 0.90);
-
-        updateParam('rhythm_weight', 1.02);
-
-        updateParam('music_weight', 0.98);
-
-        updateParam('vocal_gate_db', -38.0);
-
-        updateParam('nova_music_pocket_db', -1.0);
-
-        updateParam('mjuc_compress', 14.0);
-
-        updateParam('mjuc_makeup', 0.5);
-
-        logConsole('[INFO] Switched to ACOUSTIC / DYNAMIC ROCK: Center guitars preserved, gentle -1.0 dB pocket.');
-
-      } else if (mode === 'heavy') {
-
-        updateParam('vocals_weight', 1.08);
-
-        updateParam('rhythm_weight', 1.04);
-
-        updateParam('music_weight', 0.90);
-
-        updateParam('vocal_gate_db', -33.0);
-
-        updateParam('nova_music_pocket_db', -3.2);
-
-        updateParam('mjuc_compress', 18.0);
-
-        updateParam('mjuc_makeup', 1.5);
-
-        logConsole('[INFO] Switched to HEAVY METAL / INDUSTRIAL: Mid/Side 2.5kHz vocal pocket (-3.2 dB) & tight gate active.');
-
-      } else {
-
-        logConsole('[INFO] Switched to AUTO-DETECT mode.');
-
-      }
-
+    function onMixStyleChanged(mode, isHydration = false) {
+      const styleNames = {
+        auto: 'AUTO-DETECT',
+        heavy: 'HEAVY METAL / INDUSTRIAL',
+        acoustic: 'ACOUSTIC / DYNAMIC ROCK'
+      };
+      const styleName = styleNames[mode] || styleNames.auto;
+      logConsole(
+        `[INFO] Mix style set to ${styleName}; mixer faders and DSP controls are preserved.` +
+        (isHydration ? ' Imported settings applied.' : '')
+      );
     }
 
 
@@ -3415,6 +3427,7 @@
 
           mjuc_makeup: studioState.mjuc_makeup,
           rhythm_tape_drive: studioState.rhythm_tape_drive,
+          chow_rhythm_drive: studioState.rhythm_tape_drive,
           master_ceiling_db: studioState.master_ceiling_db,
           v15_sub_xover_hz: subBassOverrides.v15_sub_xover_hz,
           v15_sub_weight_db: subBassOverrides.v15_sub_weight_db,
@@ -3470,34 +3483,17 @@
 
       const reader = new FileReader();
 
-      reader.onload = (e) => {
+      reader.onload = async (e) => {
 
         try {
 
           const data = JSON.parse(e.target.result);
 
-          if (data.bus_weights) {
-
-            if (data.bus_weights.Vocals !== undefined) updateParam('vocals_weight', data.bus_weights.Vocals);
-
-            if (data.bus_weights.Rhythm !== undefined) updateParam('rhythm_weight', data.bus_weights.Rhythm);
-
-            if (data.bus_weights.Music !== undefined) updateParam('music_weight', data.bus_weights.Music);
-
-          }
-
-          if (data.vocal_gate_db !== undefined) updateParam('vocal_gate_db', data.vocal_gate_db);
-
-          if (data.master_ceiling_db !== undefined) updateParam('master_ceiling_db', data.master_ceiling_db);
-
-          if (data.vst_overrides) {
-
-            Object.entries(data.vst_overrides).forEach(([k, v]) => updateParam(k, v));
-
-          }
-          if (data.stem_overrides) applyStemOverrides(data.stem_overrides);
-          if (typeof window.hmsApplyV15SubBassPreset === 'function') {
-            window.hmsApplyV15SubBassPreset(data);
+          applyMixSettings(data);
+          const sourceDir = data.song_dir ||
+            document.getElementById('input-source-dir')?.value?.trim();
+          if (sourceDir && data.stem_overrides && typeof data.stem_overrides === 'object') {
+            await refreshStemConsole(sourceDir, data.stem_overrides);
           }
           logConsole(`[SUCCESS] Loaded Mix JSON from "${file.name}".`);
 
@@ -7061,17 +7057,16 @@
             if (typeof loadRecipeIntoUI === "function") loadRecipeIntoUI(data);
             if (typeof logConsole === "function") logConsole(`[SUCCESS] Loaded multi-pass recipe "${res.filename}" (${data.passes.length} passes).`);
           } else {
-            if (data.bus_weights && typeof updateParam === "function") {
-              if (data.bus_weights.Vocals !== undefined) updateParam('vocals_weight', data.bus_weights.Vocals);
-              if (data.bus_weights.Rhythm !== undefined) updateParam('rhythm_weight', data.bus_weights.Rhythm);
-              if (data.bus_weights.Music !== undefined) updateParam('music_weight', data.bus_weights.Music);
+            if (typeof applyMixSettings !== "function") {
+              throw new Error("Mix settings hydration is unavailable.");
             }
-            if (data.vocal_gate_db !== undefined && typeof updateParam === "function") updateParam('vocal_gate_db', data.vocal_gate_db);
-            if (data.master_ceiling_db !== undefined && typeof updateParam === "function") updateParam('master_ceiling_db', data.master_ceiling_db);
-            if (data.vst_overrides && typeof updateParam === "function") {
-              Object.entries(data.vst_overrides).forEach(([k, v]) => updateParam(k, v));
+            applyMixSettings(data);
+            const sourceDir = data.song_dir ||
+              document.getElementById("input-source-dir")?.value?.trim();
+            if (sourceDir && data.stem_overrides && typeof data.stem_overrides === "object" &&
+                typeof refreshStemConsole === "function") {
+              await refreshStemConsole(sourceDir, data.stem_overrides);
             }
-            if (typeof window.hmsApplyV15SubBassPreset === "function") window.hmsApplyV15SubBassPreset(data);
             if (typeof logConsole === "function") logConsole(`[SUCCESS] Loaded Mix JSON from "${res.filename}".`);
           }
         } catch (err) {
