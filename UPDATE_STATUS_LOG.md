@@ -1,8 +1,8 @@
 # HMS Unified Studio Suite — Repair, Upgrade & Update Status Log
 **Owner:** Charles Pinkerton Sr. / 337 West Productions
-**Active Release Target:** `v1.6.0`
-**Last Audited:** 2026-12-10 20:11
-**Lifecycle Summary:** `OPEN`: 0 | `PATCHED`: 0 | `VERIFIED`: 0 | `BUILT`: 0 | `PUSHED`: 17
+**Active Release Target:** `v1.6.1`
+**Last Audited:** 2026-12-11 12:30
+**Lifecycle Summary:** `OPEN`: 0 | `PATCHED`: 0 | `VERIFIED`: 1 | `BUILT`: 0 | `PUSHED`: 17
 
 ---
 
@@ -36,6 +36,7 @@
 | `2026-12-08 22:05` | `BUG-v150-002` | **REPAIR** | `337_west_hms_unified_studio_web_daw_v1.4.html`, `test_track3_micro_console.py` | BUG-v150-002: Preserve imported mix style, mixer faders, CHOWTape drive aliases, and Track 3 stem settings across preset and folder hydration | `PUSHED` | `OK` | `Stale, v1.6.0` | `Synced` |
 | `2026-12-08 22:05` | `UPG-151-01` | **UPGRADE** | `build_v1_4_windows_installer.py`, `hms_web_daw_launcher.py`, `337_west_hms_unified_studio_web_daw_v1.4.html`, `README.md` | Bump HMS Unified Studio Suite to v1.5.1 shipping BUG-v150-001 (PR #12) and BUG-v150-002 (PR #13) | `PUSHED` | `OK` | `Stale` | `Synced` |
 | `2026-12-10 20:11` | `UPG-160-01` | **UPGRADE** | `hms_stem_engine.py`, `hms_batch_master.py`, `hms_web_daw_launcher.py`, `hms_ai_api_bridge.py`, `launch_chrome_web_daw.py`, `337_west_hms_unified_studio_web_daw_v1.4.html`, `build_v1_4_windows_installer.py`, `fix_v1_4_html_and_rebuild.py`, `CHANGELOG.md`, `README.md` | Track 4 (Phases 4A-4D) v1.6.0: Unified Stem Engine, EP Batch Mastering & WAV/FLAC/MP3 Export, Optional Offline audio-separator Fallback, and Canonical :8765 Server Consolidation | `PUSHED` | `OK` | `Stale` | `Synced` |
+| `2026-12-11 12:30` | `BUG-v160-001` | **REPAIR** | `hms_wav_telemetry.py`, `hms_runtime_paths.py`, `hms_web_daw_launcher.py`, `test_track4_stem_consolidation.py` | BUG-v160-001 (v1.6.1): Route _hms_web_daw_telemetry_runtime.html and frozen Downloads recovery to atomic writes inside %LOCALAPPDATA%\HMS Studio Suite\runtime_ui with %TEMP% fallback, eliminating Program Files read-only PermissionError | `VERIFIED` | `OK` | `Pending v1.6.1` | `Branch` |
 
 ---
 

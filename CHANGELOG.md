@@ -1,5 +1,11 @@
 # Changelog — HMS Unified Studio Suite
 
+## [1.6.1] - 2026-12-11
+### Fixed
+- `BUG-v160-001` (Program Files Read-Only Crash): Updated `hms_wav_telemetry.py` (`_wrapped_resolve`) to write `_hms_web_daw_telemetry_runtime.html` atomically into `%LOCALAPPDATA%\HMS Studio Suite\runtime_ui` (with automatic `%TEMP%` fallback) via `hms_runtime_paths.resolve_writable_runtime_ui_dir()` instead of next to the read-only installed HTML under `C:\Program Files\HMS Studio Suite\_internal\`.
+- Hardened `hms_web_daw_launcher.py` (`resolve_v1_4_ui_html`) Downloads auto-recovery to use atomic copies into the writable `runtime_ui` directory whenever running frozen or when the install directory is read-only.
+- Added `--selftest` driver to `hms_wav_telemetry.py` and read-only install regression tests in `test_track4_stem_consolidation.py` (15 tests passing).
+
 ## [1.6.0] - 2026-12-10
 ### Added
 - **Track 4A — Unified Stem Engine & Console:** Consolidated multi-pass and individual-stem separation pipelines inside `hms_stem_engine.py` behind a pluggable `SeparationProvider` interface with atomic `.part`/fsync writes, shared singleton `HMSWebDawBridge` across PyWebView and `:8765`, thread-safe native WAV/folder/JSON pickers, bidirectional `active_song_dir` sync across Tab 1 ↔ Tab 2 ↔ Track 3, `:8765` REST fallback, Free-Tier output format selector, and live pass-plan preview.
