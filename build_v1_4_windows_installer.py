@@ -107,6 +107,7 @@ def validate_bundle_and_find_iscc(repo_dir=HMS_REPO_DIR, app_exe_basename=APP_EX
     internal_html = os.path.join(bundle_dir, "_internal", CURRENT_UI_HTML_NAME)
     required_runtime_files = (
         "hms_stem_engine.py",
+        "hms_batch_master.py",
         "repair_telemetry_isolation_and_graphs_v141.py",
     )
 
@@ -139,6 +140,8 @@ def validate_bundle_and_find_iscc(repo_dir=HMS_REPO_DIR, app_exe_basename=APP_EX
             "HMS_V15_SUB_BASS_UI_MARKER_CONTROLS_START" in html_text
             and "function applyRecipeMixSettings" in html_text
             and "v15_deesser_max_reduction_db" in html_text
+            and "HMS_UNIFIED_STEM_CONSOLE_V1_START" in html_text
+            and "HMS_EP_BATCH_PANEL_V1_START" in html_text
         )
         if not has_ui_fix or has_bad_prepend or not has_v15_controls:
             print(
@@ -238,10 +241,22 @@ def generate_inno_setup_script(bundle_info, repo_dir=HMS_REPO_DIR, version=APP_V
             .replace("__DOC_SHORTCUTS__", "\n".join(doc_shortcut_lines))
         )
 
-        tmp_iss = f"{iss_path}.tmp"
-        with open(tmp_iss, "w", encoding="utf-8", newline="\n") as f:
-            f.write(iss_content)
-        os.replace(tmp_iss, iss_path)
+        tmp_iss = f"{iss_path}.{os.getpid()}.tmp"
+        try:
+            with open(tmp_iss, "w", encoding="utf-8", newline="\n") as f:
+                f.write(iss_content)
+                f.flush()
+                os.fsync(f.fileno())
+            if not os.path.isfile(tmp_iss) or os.path.getsize(tmp_iss) <= 0:
+                raise IOError(f"Generated .iss is 0 bytes: {tmp_iss}")
+            os.replace(tmp_iss, iss_path)
+        except Exception:
+            if os.path.exists(tmp_iss):
+                try:
+                    os.remove(tmp_iss)
+                except OSError:
+                    pass
+            raise
 
         print(f"[SUCCESS] Wrote Inno Setup script ({os.path.getsize(iss_path)} bytes) -> {iss_path}")
         return iss_path
@@ -311,10 +326,43 @@ def compile_windows_installer(iss_path, iscc_path, version=APP_VERSION):
         return None
 
 
+def run_selftest() -> bool:
+    """Validate Track 4 bundle verification and atomic .iss generation inside a temp directory."""
+    print("[RUN] build_v1_4_windows_installer self-test")
+    try:
+        src_html = Path(HMS_REPO_DIR) / CURRENT_UI_HTML_NAME
+        assert src_html.is_file() and src_html.stat().st_size > 0
+        with tempfile.TemporaryDirectory(prefix="hms_installer_selftest_") as tmp:
+            fake_repo = Path(tmp)
+            bundle = fake_repo / "dist" / APP_EXE_BASENAME
+            internal = bundle / "_internal"
+            internal.mkdir(parents=True)
+            (bundle / f"{APP_EXE_BASENAME}.exe").write_bytes(b"MZ-stub")
+            shutil.copy2(src_html, internal / CURRENT_UI_HTML_NAME)
+            for mod in ("hms_stem_engine.py", "hms_batch_master.py", "repair_telemetry_isolation_and_graphs_v141.py"):
+                (internal / mod).write_text("# stub\n", encoding="utf-8")
+
+            info = validate_bundle_and_find_iscc(str(fake_repo))
+            assert info is not None and info["exe_name"] == f"{APP_EXE_BASENAME}.exe"
+            iss_path = generate_inno_setup_script(info, str(fake_repo), version=APP_VERSION)
+            assert iss_path and os.path.isfile(iss_path) and os.path.getsize(iss_path) > 0
+            iss_text = Path(iss_path).read_text(encoding="utf-8")
+            assert f"HMS_Studio_Suite_v{APP_VERSION}_Setup" in iss_text
+            assert not list((fake_repo / "installer_out").glob("*.tmp"))
+        print("[SUCCESS] build_v1_4_windows_installer self-test PASSED 100%.")
+        return True
+    except Exception:
+        print("[ERROR] build_v1_4_windows_installer self-test failed:")
+        print(traceback.format_exc())
+        return False
+
+
 # ==============================================================================
 # ISOLATED TEST DRIVER & ENTRYPOINT
 # ==============================================================================
 if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        sys.exit(0 if run_selftest() else 1)
     iss_only = "--iss-only" in sys.argv
     print(f"=== HMS Unified Studio Suite v{APP_VERSION} — Admin Windows Installer Builder ===")
 

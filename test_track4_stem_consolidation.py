@@ -455,6 +455,56 @@ class OfflineFallbackProviderTests(unittest.TestCase):
             self.assertEqual([w["role"] for w in wavs], ["vocals"])
 
 
+class CanonicalServerAndPackagingTests(unittest.TestCase):
+    def test_canonical_server_serves_ui_and_byte_range_wav_streaming(self) -> None:
+        srv, _ = api_bridge.start_local_hms_api_server(host="127.0.0.1", port=0, log_callback=lambda _: None)
+        self.assertIsNotNone(srv)
+        assert srv is not None
+        try:
+            port = srv.server_address[1]
+            base = f"http://127.0.0.1:{port}"
+            ui = requests.get(f"{base}/", timeout=5)
+            self.assertEqual(ui.status_code, 200)
+            self.assertIn("HMS_UNIFIED_STEM_CONSOLE_V1_START", ui.text)
+            self.assertIn("HMS_EP_BATCH_PANEL_V1_START", ui.text)
+
+            with tempfile.TemporaryDirectory(prefix="hms_t4d_stream_") as tmp:
+                wav = Path(tmp) / "Song_EP_MASTER.wav"
+                stem_engine.atomic_write_bytes(wav, b"RIFF0123456789WAVE")
+
+                listed = requests.get(f"{base}/api/list_song_wavs", params={"song_dir": tmp}, timeout=5)
+                self.assertEqual(listed.status_code, 200)
+                self.assertEqual(listed.json()["count"], 1)
+                self.assertEqual(listed.json()["tracks"][0]["category"], "1_MASTER")
+
+                partial = requests.get(
+                    f"{base}/api/stream_wav",
+                    params={"path": str(wav)},
+                    headers={"Range": "bytes=4-9"},
+                    timeout=5,
+                )
+                self.assertEqual(partial.status_code, 206)
+                self.assertEqual(partial.content, b"012345")
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_packaging_scripts_include_track4_modules_and_markers(self) -> None:
+        root = Path(__file__).resolve().parent
+        rebuild_text = (root / "fix_v1_4_html_and_rebuild.py").read_text(encoding="utf-8")
+        installer_text = (root / "build_v1_4_windows_installer.py").read_text(encoding="utf-8")
+        targets = [rebuild_text, installer_text]
+        spec_path = root / "HMS_Studio_Suite.spec"
+        if spec_path.is_file():
+            targets.append(spec_path.read_text(encoding="utf-8"))
+        for text in targets:
+            self.assertIn("hms_batch_master.py", text)
+            self.assertIn("hms_stem_engine.py", text)
+        for text in (rebuild_text, installer_text):
+            self.assertIn("HMS_UNIFIED_STEM_CONSOLE_V1_START", text)
+            self.assertIn("HMS_EP_BATCH_PANEL_V1_START", text)
+
+
 def run_selftest() -> bool:
     """Run all Track 4 Phase 4A unit tests via unittest runner."""
     suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])

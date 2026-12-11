@@ -44,6 +44,9 @@ def resolve_and_stage_v1_5_html(repo_dir=HMS_REPO_DIR):
             "HMS_V15_SUB_BASS_UI_MARKER_CONTROLS_START",
             "function applyRecipeMixSettings",
             "v15_deesser_max_reduction_db",
+            "HMS_DOM_ORDER_GUARD_V1_4_2",
+            "HMS_UNIFIED_STEM_CONSOLE_V1_START",
+            "HMS_EP_BATCH_PANEL_V1_START",
         )
         missing_markers = [marker for marker in required_ui_markers if marker not in html_text]
         if missing_markers:
@@ -151,16 +154,21 @@ def rebuild_v1_5_onedir_bundle(
         for mod in (
             "hms_runtime_paths",
             "hms_stem_cleaner_app",
+            "hms_dsp_v15_core",
             "hms_mix_json_manager",
             "hms_gemini_tuner",
             "hms_ai_api_bridge",
-            "hms_stem_engine", "hms_mvsep_multipass", "hms_stem_picker_engine",
+            "hms_stem_engine",
+            "hms_batch_master",
+            "hms_wav_telemetry",
+            "hms_mvsep_multipass",
+            "hms_stem_picker_engine",
             "repair_telemetry_isolation_and_graphs_v141",
             "requests",
         ):
             cmd.extend(["--hidden-import", mod])
 
-        for module_file in ("hms_stem_engine.py", "repair_telemetry_isolation_and_graphs_v141.py"):
+        for module_file in ("hms_stem_engine.py", "hms_batch_master.py", "repair_telemetry_isolation_and_graphs_v141.py"):
             source_path = os.path.join(norm_repo, module_file)
             if not os.path.isfile(source_path):
                 raise FileNotFoundError(f"Required runtime module is missing: {source_path}")
@@ -201,10 +209,29 @@ def rebuild_v1_5_onedir_bundle(
         return None
 
 
+def run_selftest() -> bool:
+    """Validate canonical HTML staging and required Track 4 packaging markers without building."""
+    print("[RUN] fix_v1_4_html_and_rebuild self-test")
+    try:
+        staged = resolve_and_stage_v1_5_html(HMS_REPO_DIR)
+        assert len(staged) == 1 and os.path.basename(staged[0]) == CURRENT_UI_HTML_NAME, staged
+        for req_file in ("hms_stem_engine.py", "hms_batch_master.py", "repair_telemetry_isolation_and_graphs_v141.py"):
+            full = os.path.join(HMS_REPO_DIR, req_file)
+            assert os.path.isfile(full) and os.path.getsize(full) > 0, f"Missing/empty runtime module: {full}"
+        print("[SUCCESS] fix_v1_4_html_and_rebuild self-test PASSED 100%.")
+        return True
+    except Exception:
+        print("[ERROR] fix_v1_4_html_and_rebuild self-test failed:")
+        print(traceback.format_exc())
+        return False
+
+
 # ==============================================================================
 # ISOLATED TEST DRIVER & ENTRYPOINT
 # ==============================================================================
 if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        sys.exit(0 if run_selftest() else 1)
     quick_mode = "--quick" in sys.argv
     staged = resolve_and_stage_v1_5_html(HMS_REPO_DIR)
     if not staged:
