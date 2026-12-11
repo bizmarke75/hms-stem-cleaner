@@ -18,9 +18,11 @@ import zipfile
 from pathlib import Path
 from typing import Any, Dict
 
+import numpy as np
 import requests
 
 import hms_ai_api_bridge as api_bridge
+import hms_batch_master as batch_master
 import hms_mvsep_multipass as multipass_shim
 import hms_stem_engine as stem_engine
 import hms_stem_picker_engine as picker_shim
@@ -217,6 +219,9 @@ class WebDawUnifiedStemConsoleTests(unittest.TestCase):
             "HMS_UNIFIED_STEM_CONSOLE_V1_START",
             "hms-stem-plan-preview",
             "hmsSyncActiveSongDirFromConsole",
+            "HMS_EP_BATCH_PANEL_V1_START",
+            "hms-ep-batch-panel",
+            "hmsAddEpBatchPaths",
         ):
             self.assertIn(marker, self.html)
         self.assertNotIn("host.prepend(card);", self.html)
@@ -322,6 +327,66 @@ class WebDawUnifiedStemConsoleTests(unittest.TestCase):
         self.assertEqual(out["tab1Val"], r"C:\Songs\AlbumTrack_Stems")
         self.assertEqual(out["tab2Val"], r"C:\Songs\AlbumTrack_Stems")
         self.assertTrue(any("/api/active-song-dir" in u for u in out["fetchUrls"]), out["fetchUrls"])
+
+
+class EpBatchMasteringTests(unittest.TestCase):
+    def test_ep_batch_rest_end_to_end_lufs_matching_and_exports(self) -> None:
+        srv, _ = api_bridge.start_local_hms_api_server(host="127.0.0.1", port=0, log_callback=lambda _: None)
+        self.assertIsNotNone(srv)
+        assert srv is not None
+        try:
+            port = srv.server_address[1]
+            base = f"http://127.0.0.1:{port}"
+            sr = 44100
+            t = np.linspace(0.0, 1.5, int(sr * 1.5), endpoint=False, dtype=np.float64)
+            quiet = np.vstack([0.08 * np.sin(2.0 * np.pi * 440.0 * t)] * 2).astype(np.float32)
+            loud = np.vstack([0.42 * np.sin(2.0 * np.pi * 330.0 * t)] * 2).astype(np.float32)
+
+            with tempfile.TemporaryDirectory(prefix="hms_t4b_rest_") as tmp:
+                root = Path(tmp)
+                in_dir = root / "ep_in"
+                out_dir = root / "ep_out"
+                t1 = batch_master.export_audio_atomic(in_dir / "Track01.wav", quiet, sr, fmt="wav")
+                t2 = batch_master.export_audio_atomic(in_dir / "Track02.wav", loud, sr, fmt="wav")
+
+                scan = requests.post(f"{base}/api/batch/scan", json={"folder_path": str(in_dir)}, timeout=5)
+                self.assertEqual(scan.status_code, 200)
+                self.assertEqual(len(scan.json()["tracks"]), 2)
+
+                started = requests.post(
+                    f"{base}/api/batch/start",
+                    json={
+                        "items": [str(t1), str(t2)],
+                        "output_root": str(out_dir),
+                        "target_lufs": -14.0,
+                        "ceiling_dbtp": -1.0,
+                        "export_formats": ["wav", "flac", "mp3"],
+                        "mode": "master_match",
+                    },
+                    timeout=5,
+                )
+                self.assertEqual(started.status_code, 200)
+                self.assertEqual(started.json()["status"], "ok")
+
+                deadline = time.monotonic() + 30.0
+                st = {}
+                while time.monotonic() < deadline:
+                    st = requests.get(f"{base}/api/batch/status", timeout=5).json()
+                    if not st.get("running"):
+                        break
+                    time.sleep(0.1)
+
+                self.assertFalse(st.get("running"))
+                self.assertEqual(st["summary"]["completed_tracks"], 2)
+                self.assertLessEqual(st["summary"]["lufs_spread_lu"], 0.6)
+                self.assertTrue(Path(st["manifest_path"]).is_file())
+                for tr in st["results"]:
+                    self.assertEqual(tr["status"], "ok")
+                    for fmt in ("wav", "flac", "mp3"):
+                        self.assertTrue(Path(tr["exports"][fmt]).is_file())
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 def run_selftest() -> bool:
