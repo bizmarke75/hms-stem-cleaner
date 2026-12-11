@@ -8,6 +8,7 @@ sequential single-job queue runner.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import logging
 import os
@@ -1089,31 +1090,18 @@ def download_mvsep_job_stems(
             else:
                 expanded_audio_files.append(str(fpath))
 
-        keep_set = {str(s).strip().lower() for s in keep_stems} if keep_stems is not None else None
-        kept_roles: set[str] = set()
-
-        for src_audio in expanded_audio_files:
-            fname = os.path.basename(src_audio)
-            role = classify_mvsep_stem_role(fname)
-            should_keep = (keep_set is None) or (role in keep_set)
-            duplicate_role = should_keep and _is_duplicate_stem_role(role, kept_roles)
-
-            if should_keep and not duplicate_role:
-                dest_name = f"{pass_id}_{fname}" if not fname.startswith(f"{pass_id}_") else fname
-                dest_path = str(workspace / dest_name)
-                shutil.move(src_audio, dest_path)
-                result["kept"].append(dest_path)
-                log_callback(f"[SUCCESS] [{role.upper():<12}] KEPT     -> {dest_name}")
-                if role == "drums" and pass_id != "pass4_drumsep":
-                    result["isolated_drums"] = dest_path
-            else:
-                arch_path = str(pass_unused / fname)
-                shutil.move(src_audio, arch_path)
-                result["archived"].append(arch_path)
-                quarantine_note = " DUPLICATE" if duplicate_role else ""
-                log_callback(f"[INFO]    [{role.upper():<12}] ARCHIVED{quarantine_note} -> {pass_id}/{fname}")
-                if role == "drums" and (temp_feed_drums_only or result["isolated_drums"] is None):
-                    result["isolated_drums"] = arch_path
+        staged = _stage_classified_stems(
+            expanded_audio_files=expanded_audio_files,
+            workspace=workspace,
+            pass_unused=pass_unused,
+            pass_id=pass_id,
+            keep_stems=keep_stems,
+            temp_feed_drums_only=temp_feed_drums_only,
+            log_callback=log_callback,
+        )
+        result["kept"] = staged["kept"]
+        result["archived"] = staged["archived"]
+        result["isolated_drums"] = staged["isolated_drums"]
 
         shutil.rmtree(tmp_dl_dir, ignore_errors=True)
         result["ok"] = True
@@ -1127,6 +1115,54 @@ def download_mvsep_job_stems(
         result["error"] = str(ex)
         log_callback(f"[ERROR] Failed downloading MVSep job '{job_hash}': {ex}")
         return result
+
+
+def _stage_classified_stems(
+    *,
+    expanded_audio_files: Sequence[str],
+    workspace: Path,
+    pass_unused: Path,
+    pass_id: str,
+    keep_stems: Optional[Sequence[str]],
+    temp_feed_drums_only: bool = False,
+    log_callback: Callable[[str], None] = print,
+) -> Dict[str, Any]:
+    """Classify, deduplicate, keep, or quarantine audio stems into ``workspace``."""
+    workspace.mkdir(parents=True, exist_ok=True)
+    pass_unused.mkdir(parents=True, exist_ok=True)
+    keep_set = {str(s).strip().lower() for s in keep_stems} if keep_stems is not None else None
+    kept_roles: set[str] = set()
+    kept: List[str] = []
+    archived: List[str] = []
+    isolated_drums: Optional[str] = None
+
+    for src_audio in expanded_audio_files:
+        src_path = Path(src_audio)
+        if not src_path.is_file() or src_path.stat().st_size <= 0:
+            continue
+        fname = sanitize_windows_filename(src_path.name)
+        role = classify_mvsep_stem_role(fname)
+        should_keep = (keep_set is None) or (role in keep_set)
+        duplicate_role = should_keep and _is_duplicate_stem_role(role, kept_roles)
+
+        if should_keep and not duplicate_role:
+            dest_name = f"{pass_id}_{fname}" if not fname.startswith(f"{pass_id}_") else fname
+            dest_path = str(workspace / dest_name)
+            shutil.move(str(src_path), dest_path)
+            kept.append(dest_path)
+            log_callback(f"[SUCCESS] [{role.upper():<12}] KEPT     -> {dest_name}")
+            if role == "drums" and pass_id != "pass4_drumsep":
+                isolated_drums = dest_path
+        else:
+            arch_path = str(pass_unused / fname)
+            shutil.move(str(src_path), arch_path)
+            archived.append(arch_path)
+            quarantine_note = " DUPLICATE" if duplicate_role else ""
+            log_callback(f"[INFO]    [{role.upper():<12}] ARCHIVED{quarantine_note} -> {pass_id}/{fname}")
+            if role == "drums" and (temp_feed_drums_only or isolated_drums is None):
+                isolated_drums = arch_path
+
+    return {"kept": kept, "archived": archived, "isolated_drums": isolated_drums}
 
 
 # ==============================================================================
@@ -1298,6 +1334,273 @@ class MVSepCloudProvider(SeparationProvider):
         return dl_res
 
 
+LOCAL_AUDIO_SEPARATOR_MODELS: Dict[int, str] = {
+    40: "model_bs_roformer_ep_317_sdr_12.9755.ckpt",
+    63: "htdemucs_6s.yaml",
+    20: "htdemucs_ft.yaml",
+    37: "MDX23C-DrumSep-aufr33-jarredou.ckpt",
+    49: "mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt",
+}
+
+LOCAL_FORMAT_NAMES: Dict[int, str] = {
+    0: "MP3",
+    1: "WAV",
+    2: "FLAC",
+}
+
+
+class LocalAudioSeparatorProvider(SeparationProvider):
+    """Optional offline stem separation provider powered by ``python-audio-separator``.
+
+    Uses lazy imports so core HMS Studio Suite runs with zero hard dependency on
+    PyTorch/ONNX/audio-separator unless the user opts into local offline mode.
+    """
+
+    provider_id: str = "local_audio_separator"
+
+    def __init__(
+        self,
+        model_dir: Optional[os.PathLike[str] | str] = None,
+        model_map: Optional[Dict[int, str]] = None,
+        separator_factory: Optional[Callable[..., Any]] = None,
+    ) -> None:
+        local_appdata = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        default_cache = Path(local_appdata) / "HMS Studio Suite" / "audio_separator_models"
+        self.model_dir = Path(model_dir) if model_dir else default_cache
+        self.model_map = dict(LOCAL_AUDIO_SEPARATOR_MODELS)
+        if model_map:
+            self.model_map.update(model_map)
+        self._separator_factory = separator_factory
+
+    def is_available(self) -> Tuple[bool, str]:
+        """Return whether the optional ``audio_separator`` package (or injected factory) is ready."""
+        if self._separator_factory is not None:
+            return True, "Local audio-separator provider ready (injected factory)."
+        if importlib.util.find_spec("audio_separator") is not None:
+            return True, f"Local offline audio-separator ready (models: {self.model_dir})."
+        return (
+            False,
+            "Optional local backend 'audio-separator' is not installed. "
+            "Install with: pip install \"audio-separator[cpu]\" (or \"audio-separator[gpu]\").",
+        )
+
+    def _resolve_model_filename(self, sep_type: int) -> str:
+        return self.model_map.get(int(sep_type), self.model_map[63])
+
+    def execute_pass(
+        self,
+        *,
+        api_token: str,
+        audio_path: str,
+        pass_spec: Dict[str, Any],
+        output_format: int,
+        workspace_dir: str,
+        unused_root_dir: str,
+        cancel_event: threading.Event,
+        log_callback: Callable[[str], None] = print,
+        on_job_hash: Optional[Callable[[str, str], None]] = None,
+    ) -> Dict[str, Any]:
+        """Run one offline pass via ``audio_separator.separator.Separator`` and stage kept stems."""
+        available, detail = self.is_available()
+        if not available:
+            return {"ok": False, "status": "unavailable", "kept": [], "archived": [], "isolated_drums": None, "error": detail}
+        if cancel_event.is_set():
+            return {"ok": False, "status": "cancelled", "kept": [], "archived": [], "isolated_drums": None, "error": "Cancelled."}
+
+        pid = str(pass_spec["pass_id"])
+        sep_type = int(pass_spec.get("sep_type", 63))
+        model_name = self._resolve_model_filename(sep_type)
+        fmt_name = LOCAL_FORMAT_NAMES.get(int(output_format), "WAV")
+        workspace = Path(workspace_dir)
+        pass_unused = Path(unused_root_dir) / pid
+        local_staging = pass_unused / "_local_staging"
+        local_staging.mkdir(parents=True, exist_ok=True)
+
+        try:
+            if self._separator_factory is not None:
+                separator = self._separator_factory(
+                    output_dir=str(local_staging),
+                    output_format=fmt_name,
+                    model_file_dir=str(self.model_dir),
+                )
+            else:
+                self.model_dir.mkdir(parents=True, exist_ok=True)
+                from audio_separator.separator import Separator
+                separator = Separator(
+                    output_dir=str(local_staging),
+                    output_format=fmt_name,
+                    model_file_dir=str(self.model_dir),
+                )
+
+            log_callback(f"[RUN] [LOCAL] Loading model '{model_name}' (format={fmt_name})...")
+            separator.load_model(model_filename=model_name)
+            if cancel_event.is_set():
+                return {"ok": False, "status": "cancelled", "kept": [], "archived": [], "isolated_drums": None}
+
+            log_callback(f"[RUN] [LOCAL] Separating '{os.path.basename(audio_path)}' offline...")
+            raw_outputs = separator.separate(audio_path) or []
+
+            resolved_outputs: List[str] = []
+            for item in raw_outputs:
+                p = Path(item)
+                if not p.is_absolute():
+                    p = local_staging / p
+                if p.is_file() and p.stat().st_size > 0:
+                    resolved_outputs.append(str(p))
+
+            if not resolved_outputs:
+                raise RuntimeError(f"Local separator produced 0 non-empty audio files for model '{model_name}'.")
+
+            staged = _stage_classified_stems(
+                expanded_audio_files=resolved_outputs,
+                workspace=workspace,
+                pass_unused=pass_unused,
+                pass_id=pid,
+                keep_stems=pass_spec.get("keep_stems"),
+                temp_feed_drums_only=bool(pass_spec.get("temp_feed_drums_only", False)),
+                log_callback=log_callback,
+            )
+            shutil.rmtree(local_staging, ignore_errors=True)
+            log_callback(
+                f"[SUCCESS] [LOCAL] Staged kept={len(staged['kept'])} stem(s), "
+                f"archived={len(staged['archived'])} stem(s) -> {workspace}"
+            )
+            return {
+                "ok": True,
+                "status": "done",
+                "kept": staged["kept"],
+                "archived": staged["archived"],
+                "isolated_drums": staged["isolated_drums"],
+                "job_hash": f"local:{model_name}",
+                "provider_used": self.provider_id,
+            }
+        except Exception as exc:
+            logger.exception("LocalAudioSeparatorProvider failed on pass %s", pid)
+            shutil.rmtree(local_staging, ignore_errors=True)
+            return {
+                "ok": False,
+                "status": "error",
+                "kept": [],
+                "archived": [],
+                "isolated_drums": None,
+                "error": str(exc),
+            }
+
+
+class AutoFallbackSeparationProvider(SeparationProvider):
+    """Cloud-first provider that falls back to ``LocalAudioSeparatorProvider`` when available."""
+
+    provider_id: str = "auto_fallback"
+
+    def __init__(
+        self,
+        cloud_provider: Optional[SeparationProvider] = None,
+        local_provider: Optional[SeparationProvider] = None,
+    ) -> None:
+        self.cloud_provider: SeparationProvider = cloud_provider or MVSepCloudProvider()
+        self.local_provider: SeparationProvider = local_provider or LocalAudioSeparatorProvider()
+
+    def is_available(self) -> Tuple[bool, str]:
+        local_ok, _ = self.local_provider.is_available()
+        return True, (
+            "Auto Fallback ready (MVSep Cloud + Local offline fallback installed)."
+            if local_ok
+            else "Auto Fallback ready (MVSep Cloud active; local offline audio-separator not installed)."
+        )
+
+    def execute_pass(
+        self,
+        *,
+        api_token: str,
+        audio_path: str,
+        pass_spec: Dict[str, Any],
+        output_format: int,
+        workspace_dir: str,
+        unused_root_dir: str,
+        cancel_event: threading.Event,
+        log_callback: Callable[[str], None] = print,
+        on_job_hash: Optional[Callable[[str, str], None]] = None,
+    ) -> Dict[str, Any]:
+        local_ok, local_detail = self.local_provider.is_available()
+        if str(api_token or "").strip():
+            try:
+                cloud_res = self.cloud_provider.execute_pass(
+                    api_token=api_token,
+                    audio_path=audio_path,
+                    pass_spec=pass_spec,
+                    output_format=output_format,
+                    workspace_dir=workspace_dir,
+                    unused_root_dir=unused_root_dir,
+                    cancel_event=cancel_event,
+                    log_callback=log_callback,
+                    on_job_hash=on_job_hash,
+                )
+                if cloud_res.get("ok") or cloud_res.get("status") == "cancelled":
+                    return cloud_res
+                cloud_err = cloud_res.get("error", "MVSep Cloud pass failed.")
+            except Exception as exc:
+                cloud_err = str(exc)
+
+            if not local_ok:
+                return {
+                    "ok": False,
+                    "status": "error",
+                    "kept": [],
+                    "archived": [],
+                    "isolated_drums": None,
+                    "error": f"MVSep Cloud failed ({cloud_err}) and local fallback unavailable ({local_detail}).",
+                }
+            log_callback(f"[INFO] MVSep Cloud failed ({cloud_err}); falling back to local offline audio-separator...")
+        elif not local_ok:
+            return {
+                "ok": False,
+                "status": "error",
+                "kept": [],
+                "archived": [],
+                "isolated_drums": None,
+                "error": f"Missing MVSep API token and local fallback unavailable ({local_detail}).",
+            }
+        else:
+            log_callback("[INFO] No MVSep API token provided; routing pass directly to local offline audio-separator...")
+
+        return self.local_provider.execute_pass(
+            api_token="",
+            audio_path=audio_path,
+            pass_spec=pass_spec,
+            output_format=output_format,
+            workspace_dir=workspace_dir,
+            unused_root_dir=unused_root_dir,
+            cancel_event=cancel_event,
+            log_callback=log_callback,
+            on_job_hash=on_job_hash,
+        )
+
+
+def resolve_separation_provider(engine_mode: str = "mvsep_cloud") -> SeparationProvider:
+    """Resolve an engine mode string into its corresponding ``SeparationProvider``."""
+    mode = str(engine_mode or "mvsep_cloud").strip().lower()
+    if mode in ("local_offline", "local", "local_audio_separator", "offline"):
+        return LocalAudioSeparatorProvider()
+    if mode in ("auto_fallback", "auto"):
+        return AutoFallbackSeparationProvider()
+    return MVSepCloudProvider()
+
+
+def get_available_separation_providers() -> Dict[str, Any]:
+    """Return runtime availability metadata for cloud, local offline, and auto-fallback providers."""
+    cloud = MVSepCloudProvider()
+    local = LocalAudioSeparatorProvider()
+    auto = AutoFallbackSeparationProvider(cloud_provider=cloud, local_provider=local)
+    cloud_ok, cloud_msg = cloud.is_available()
+    local_ok, local_msg = local.is_available()
+    auto_ok, auto_msg = auto.is_available()
+    return {
+        "mvsep_cloud": {"available": cloud_ok, "detail": cloud_msg, "requires_token": True},
+        "local_offline": {"available": local_ok, "detail": local_msg, "requires_token": False},
+        "auto_fallback": {"available": auto_ok, "detail": auto_msg, "requires_token": not local_ok},
+    }
+
+
 # ==============================================================================
 # SEQUENTIAL 1-AT-A-TIME STEM QUEUE RUNNER
 # ==============================================================================
@@ -1310,6 +1613,7 @@ class SequentialMVSepQueueRunner:
     """
 
     def __init__(self, provider: Optional[SeparationProvider] = None) -> None:
+        self._injected_provider: Optional[SeparationProvider] = provider
         self._provider: SeparationProvider = provider or MVSepCloudProvider()
         self._job_lock = threading.Lock()
         self._cancel_event = threading.Event()
@@ -1317,6 +1621,7 @@ class SequentialMVSepQueueRunner:
         self._state: Dict[str, Any] = {
             "running": False,
             "provider": self._provider.provider_id,
+            "engine_mode": "mvsep_cloud",
             "free_tier_safe": True,
             "current_pass_index": 0,
             "total_passes": 0,
@@ -1328,6 +1633,28 @@ class SequentialMVSepQueueRunner:
             "error": "",
             "logs": [],
         }
+
+    def _select_provider_for_run(self, engine_mode: str, api_token: str) -> Tuple[Optional[SeparationProvider], str]:
+        """Select and validate the provider for a single queued job."""
+        clean_mode = str(engine_mode or "mvsep_cloud").strip().lower()
+        if self._injected_provider is not None:
+            provider = self._injected_provider
+        else:
+            provider = resolve_separation_provider(clean_mode)
+
+        available, detail = provider.is_available()
+        if not available:
+            return None, detail
+
+        needs_token = provider.provider_id == "mvsep_cloud"
+        if provider.provider_id == "auto_fallback" and not str(api_token or "").strip():
+            local_ok, local_detail = LocalAudioSeparatorProvider().is_available()
+            if not local_ok:
+                return None, f"Missing MVSep API token and local offline fallback is unavailable ({local_detail})."
+        elif needs_token and not str(api_token or "").strip():
+            return None, "Missing MVSep API token. Save your token in the API Vault first (or switch to Local Offline mode)."
+
+        return provider, ""
 
     def _log(self, msg: str) -> None:
         print(msg)
@@ -1363,11 +1690,12 @@ class SequentialMVSepQueueRunner:
         mix_style: str = "auto",
         mix_settings: Optional[Dict[str, Any]] = None,
         target_dir: Optional[str] = None,
+        engine_mode: str = "mvsep_cloud",
     ) -> Dict[str, Any]:
         """Validate recipe passes upfront and launch the unified sequential worker.
 
         Args:
-            api_token: MVSep API token.
+            api_token: MVSep API token (optional when ``engine_mode='local_offline'``).
             song_file_path: Source audio file path.
             pass_ids: Ordered keys from ``HMS_FREE_MULTIPASS_RECIPE``.
             output_format: Output encoding ID.
@@ -1376,13 +1704,15 @@ class SequentialMVSepQueueRunner:
             mix_style: Mix style hint (``auto``, ``heavy``, ``acoustic``).
             mix_settings: Optional mix overrides passed into ``execute_stem_cleanup``.
             target_dir: Optional explicit stem destination directory.
+            engine_mode: ``"mvsep_cloud"``, ``"local_offline"``, or ``"auto_fallback"``.
 
         Returns:
             Status dict ``{"status": "ok"|"error", ...}``.
         """
         selected_passes = list(pass_ids or ["pass1_vocals", "pass2_music", "pass3_rhythm"])
-        if not api_token or not str(api_token).strip():
-            return {"status": "error", "message": "Missing MVSep API token."}
+        provider, provider_err = self._select_provider_for_run(engine_mode, api_token)
+        if provider is None:
+            return {"status": "error", "message": provider_err}
         ok_audio, audio_detail = validate_audio_file(song_file_path)
         if not ok_audio:
             return {"status": "error", "message": audio_detail}
@@ -1422,7 +1752,7 @@ class SequentialMVSepQueueRunner:
             "passes": passes,
         }
         return self._launch_plan(
-            api_token=api_token.strip(),
+            api_token=str(api_token or "").strip(),
             song_file_path=audio_detail,
             plan=plan,
             free_tier_safe=bool(free_tier_safe),
@@ -1430,8 +1760,10 @@ class SequentialMVSepQueueRunner:
             mix_style=str(mix_style or "auto"),
             mix_settings=dict(mix_settings or {}),
             target_dir=target_dir,
-            start_log=f"[RUN] Queued {len(passes)} sequential MVSep pass(es) (Free-Tier Safe={free_tier_safe}).",
+            start_log=f"[RUN] Queued {len(passes)} sequential pass(es) via {provider.provider_id} (Free-Tier Safe={free_tier_safe}).",
             return_plan=False,
+            provider=provider,
+            engine_mode=engine_mode,
         )
 
     def start_selected_stems(
@@ -1446,11 +1778,12 @@ class SequentialMVSepQueueRunner:
         target_dir: Optional[str] = None,
         free_tier_safe: bool = True,
         mix_settings: Optional[Dict[str, Any]] = None,
+        engine_mode: str = "mvsep_cloud",
     ) -> Dict[str, Any]:
         """Plan minimum passes for selected stems and launch the sequential worker.
 
         Args:
-            api_token: MVSep API token.
+            api_token: MVSep API token (optional when ``engine_mode='local_offline'``).
             song_file_path: Source audio file path.
             selected_stems: Individual stem labels or canonical names.
             quality_mode: ``"fast"`` or ``"pro"``.
@@ -1460,12 +1793,14 @@ class SequentialMVSepQueueRunner:
             target_dir: Optional explicit destination directory.
             free_tier_safe: Enforce Free-Tier guardrails.
             mix_settings: Optional mix settings for auto-clean.
+            engine_mode: ``"mvsep_cloud"``, ``"local_offline"``, or ``"auto_fallback"``.
 
         Returns:
             Status dict including the resolved ``plan`` on success.
         """
-        if not api_token or not str(api_token).strip():
-            return {"status": "error", "message": "Missing MVSep API token. Save your token in the API Vault first."}
+        provider, provider_err = self._select_provider_for_run(engine_mode, api_token)
+        if provider is None:
+            return {"status": "error", "message": provider_err}
         ok_audio, audio_detail = validate_audio_file(song_file_path)
         if not ok_audio:
             return {"status": "error", "message": audio_detail}
@@ -1491,7 +1826,7 @@ class SequentialMVSepQueueRunner:
             pspec["warnings"] = list(check["warnings"])
 
         return self._launch_plan(
-            api_token=api_token.strip(),
+            api_token=str(api_token or "").strip(),
             song_file_path=audio_detail,
             plan=plan,
             free_tier_safe=bool(free_tier_safe),
@@ -1500,10 +1835,12 @@ class SequentialMVSepQueueRunner:
             mix_settings=dict(mix_settings or {}),
             target_dir=target_dir,
             start_log=(
-                f"[RUN] Free-Tier Individual Stem Queue: stems={plan['selected_stems']} | "
+                f"[RUN] Individual Stem Queue ({provider.provider_id}): stems={plan['selected_stems']} | "
                 f"mode={quality_mode} | {len(plan['passes'])} pass(es)."
             ),
             return_plan=True,
+            provider=provider,
+            engine_mode=engine_mode,
         )
 
     def _launch_plan(
@@ -1519,18 +1856,22 @@ class SequentialMVSepQueueRunner:
         target_dir: Optional[str],
         start_log: str,
         return_plan: bool,
+        provider: Optional[SeparationProvider] = None,
+        engine_mode: str = "mvsep_cloud",
     ) -> Dict[str, Any]:
         if not self._job_lock.acquire(blocking=False):
             msg = "MVSep Free-Tier Concurrency Lock: Another job is already running (max 1 concurrent job)."
             self._log(f"[ERROR] {msg}")
             return {"status": "error", "message": msg}
 
+        active_provider = provider or self._provider
         self._cancel_event.clear()
         passes = list(plan["passes"])
         with self._state_lock:
             self._state.update({
                 "running": True,
-                "provider": self._provider.provider_id,
+                "provider": active_provider.provider_id,
+                "engine_mode": str(engine_mode or "mvsep_cloud"),
                 "free_tier_safe": free_tier_safe,
                 "current_pass_index": 0,
                 "total_passes": len(passes),
@@ -1545,18 +1886,19 @@ class SequentialMVSepQueueRunner:
 
         worker = threading.Thread(
             target=self._run_plan_worker,
-            args=(api_token, song_file_path, plan, auto_clean, mix_style, mix_settings, target_dir),
+            args=(api_token, song_file_path, plan, auto_clean, mix_style, mix_settings, target_dir, active_provider),
             daemon=True,
         )
         worker.start()
 
         response: Dict[str, Any] = {
             "status": "ok",
+            "provider": active_provider.provider_id,
             "total_passes": len(passes),
             "message": (
-                f"Queued {len(passes)} Free-Tier pass(es) for {', '.join(plan['selected_stems'])}."
+                f"Queued {len(passes)} pass(es) via {active_provider.provider_id} for {', '.join(plan['selected_stems'])}."
                 if return_plan and plan.get("selected_stems")
-                else "Sequential multi-pass queue started."
+                else f"Sequential multi-pass queue started ({active_provider.provider_id})."
             ),
         }
         if return_plan:
@@ -1577,7 +1919,9 @@ class SequentialMVSepQueueRunner:
         mix_style: str,
         mix_settings: Dict[str, Any],
         target_dir: Optional[str] = None,
+        provider: Optional[SeparationProvider] = None,
     ) -> None:
+        active_provider = provider or self._provider
         try:
             workspace_dir = (
                 str(Path(target_dir).resolve())
@@ -1619,7 +1963,7 @@ class SequentialMVSepQueueRunner:
                         self._log("[ERROR] Skipping DrumSep: isolated Drums stem was not found from prior pass.")
                         continue
 
-                dl_res = self._provider.execute_pass(
+                dl_res = active_provider.execute_pass(
                     api_token=api_token,
                     audio_path=pass_input,
                     pass_spec=pspec,
@@ -1653,7 +1997,7 @@ class SequentialMVSepQueueRunner:
                     )
                     self._log("[INFO] Archived unsplit Drums WAV (replaced by DrumSep kit stems).")
 
-                if idx < len(passes) and not self._cancel_event.is_set():
+                if idx < len(passes) and not self._cancel_event.is_set() and active_provider.provider_id == "mvsep_cloud":
                     self._log(f"[INFO] Free-Tier 1-job cooldown ({INTER_PASS_COOLDOWN_SECONDS}s) before next pass...")
                     self._cancel_event.wait(INTER_PASS_COOLDOWN_SECONDS)
 
@@ -1936,6 +2280,81 @@ def run_selftest() -> bool:
             assert not mp_st["running"] and not mp_st["error"], mp_st
             assert mp_st["last_job_hash"] == "mock_pass1_vocals_hash", mp_st
             assert (dest_mp / "pass1_vocals_vocals.wav").is_file()
+
+            # Phase 4C: LocalAudioSeparatorProvider & AutoFallbackSeparationProvider verification
+            providers_meta = get_available_separation_providers()
+            assert "mvsep_cloud" in providers_meta and "local_offline" in providers_meta and "auto_fallback" in providers_meta
+
+            class _FakeLocalSeparator:
+                def __init__(self, output_dir: str, output_format: str, model_file_dir: str) -> None:
+                    self.output_dir = Path(output_dir)
+                    self.loaded_model = ""
+
+                def load_model(self, model_filename: str) -> None:
+                    self.loaded_model = model_filename
+
+                def separate(self, audio_path: str) -> List[str]:
+                    f_vox = self.output_dir / "song_(Vocals).wav"
+                    f_inst = self.output_dir / "song_(Instrumental).wav"
+                    atomic_write_bytes(f_vox, b"RIFFlocalvox")
+                    atomic_write_bytes(f_inst, b"RIFFlocalinst")
+                    return [str(f_vox), str(f_inst)]
+
+            local_provider = LocalAudioSeparatorProvider(
+                model_dir=tmp_path / "models",
+                separator_factory=lambda **kw: _FakeLocalSeparator(**kw),
+            )
+            local_runner = SequentialMVSepQueueRunner(provider=local_provider)
+            dest_local = tmp_path / "out_local"
+            loc_res = local_runner.start_selected_stems(
+                api_token="",
+                song_file_path=str(source_file),
+                selected_stems=["Vocals"],
+                quality_mode="fast",
+                output_format=1,
+                auto_clean=False,
+                target_dir=str(dest_local),
+                engine_mode="local_offline",
+            )
+            assert loc_res["status"] == "ok", loc_res
+            deadline = time.monotonic() + 10.0
+            while local_runner.get_status()["running"] and time.monotonic() < deadline:
+                time.sleep(0.05)
+            loc_st = local_runner.get_status()
+            assert not loc_st["running"] and not loc_st["error"], loc_st
+            assert loc_st["provider"] == "local_audio_separator"
+            assert len(list_destination_wavs(dest_local)) == 1
+
+            class _FailingCloudProvider(SeparationProvider):
+                provider_id = "mvsep_cloud"
+
+                def is_available(self) -> Tuple[bool, str]:
+                    return True, "Mock failing cloud"
+
+                def execute_pass(self, **kwargs: Any) -> Dict[str, Any]:
+                    raise ConnectionError("Simulated offline network")
+
+            auto_provider = AutoFallbackSeparationProvider(
+                cloud_provider=_FailingCloudProvider(),
+                local_provider=local_provider,
+            )
+            auto_runner = SequentialMVSepQueueRunner(provider=auto_provider)
+            dest_auto = tmp_path / "out_auto_fallback"
+            auto_res = auto_runner.start_selected_stems(
+                api_token="tok_simulated_cloud",
+                song_file_path=str(source_file),
+                selected_stems=["Vocals"],
+                auto_clean=False,
+                target_dir=str(dest_auto),
+                engine_mode="auto_fallback",
+            )
+            assert auto_res["status"] == "ok", auto_res
+            deadline = time.monotonic() + 10.0
+            while auto_runner.get_status()["running"] and time.monotonic() < deadline:
+                time.sleep(0.05)
+            auto_st = auto_runner.get_status()
+            assert not auto_st["running"] and not auto_st["error"], auto_st
+            assert len(list_destination_wavs(dest_auto)) == 1
 
         print("[SUCCESS] hms_stem_engine self-test PASSED 100%.")
         return True
