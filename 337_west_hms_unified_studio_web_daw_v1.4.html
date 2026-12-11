@@ -2292,6 +2292,9 @@
             if (settings) applyMixSettings(settings, { source: 'folder' });
             pendingImportedMixSettings = null;
             await refreshStemConsole(res.path, settings?.stem_overrides);
+            if (typeof window.hmsSyncActiveSongDirFromConsole === 'function') {
+              window.hmsSyncActiveSongDirFromConsole(res.path);
+            }
 
             logConsole(`[SUCCESS] Selected Console Source Song Dir -> ${res.path}`);
 
@@ -2330,7 +2333,12 @@
       mvsepDest.addEventListener('input', () => { consoleDest.value = mvsepDest.value; });
       const sourceInput = document.getElementById('input-source-dir');
       if (sourceInput) {
-        sourceInput.addEventListener('change', () => refreshStemConsole(sourceInput.value));
+        sourceInput.addEventListener('change', () => {
+          refreshStemConsole(sourceInput.value);
+          if (typeof window.hmsSyncActiveSongDirFromConsole === 'function') {
+            window.hmsSyncActiveSongDirFromConsole(sourceInput.value);
+          }
+        });
       }
 
     }
@@ -8546,27 +8554,69 @@
     ['other', 'Other_Synths']
   ];
 
+  const restBase = (typeof window !== 'undefined' && window.location && String(window.location.origin || '').startsWith('http'))
+    ? window.location.origin
+    : 'http://127.0.0.1:8765';
+
+  async function restRequest(method, path, payload) {
+    const opts = { method, headers: { 'Content-Type': 'application/json' } };
+    if (method === 'POST') opts.body = JSON.stringify(payload || {});
+    const resp = await fetch(restBase + path, opts);
+    if (!resp.ok) throw new Error(`REST ${method} ${path} failed (HTTP ${resp.status})`);
+    return await resp.json();
+  }
+
   function bridge() {
-    if (!window.pywebview || !window.pywebview.api) throw new Error('Desktop bridge is not ready.');
-    return window.pywebview.api;
+    if (window.pywebview && window.pywebview.api) return window.pywebview.api;
+    return {
+      browse_audio_file: () => restRequest('POST', '/api/stem/browse-audio', {}),
+      browse_destination_dir: (initial_dir) => restRequest('POST', '/api/stem/browse-destination', { initial_dir }),
+      open_destination_dir: (folder_path) => restRequest('POST', '/api/stem/open-destination', { folder_path }),
+      list_destination_wavs: (folder) => restRequest('GET', '/api/stem/wavs?folder=' + encodeURIComponent(folder || '')),
+      plan_free_tier_stems: (payload) => restRequest('POST', '/api/stem/plan', payload),
+      run_unified_stem_split: (payload) => restRequest('POST', '/api/stem/split', payload),
+      get_unified_stem_status: () => restRequest('GET', '/api/stem/status'),
+      cancel_stem_split: () => restRequest('POST', '/api/stem/cancel', {}),
+      recover_stem_hash: (payload) => restRequest('POST', '/api/stem/recover', payload),
+      set_active_song_dir: (path) => restRequest('POST', '/api/active-song-dir', { path }),
+      get_active_song_dir: () => restRequest('GET', '/api/active-song-dir'),
+      read_audio_file_data: (file_path) => restRequest('POST', '/api/stem/read-audio', { file_path }),
+      analyze_wav_telemetry: (payload) => restRequest('POST', '/api/run_action', payload)
+    };
   }
 
   function log(message) {
     if (typeof window.appendLog === 'function') window.appendLog(message);
+    else if (typeof window.logConsole === 'function') window.logConsole(message);
     else console.log(message);
   }
 
-  function setActiveSongDir(path) {
+  function setActiveSongDir(path, options) {
+    const opts = options || {};
     const value = String(path || '').trim();
     window.__HMS_ACTIVE_SONG_DIR__ = value;
-    ['source-dir-input', 'song-dir-input', 'input-source-dir', 'mvsep-dest-root'].forEach(id => {
+    ['source-dir-input', 'song-dir-input', 'input-source-dir', 'hms-stem-destination'].forEach(id => {
       const input = document.getElementById(id);
-      if (input) input.value = value;
+      if (input && input.value !== value) input.value = value;
     });
     const badge = document.getElementById('hms-stem-sync-badge');
     if (badge) badge.textContent = value
       ? 'Synced for Tuning · Full Clean · Reglue · Track 3'
       : 'Choose a destination to sync Tuning / Full Clean / Reglue';
+
+    if (opts.syncBackend !== false) {
+      try {
+        const api = bridge();
+        if (api && typeof api.set_active_song_dir === 'function') {
+          Promise.resolve(api.set_active_song_dir(value)).catch(() => {});
+        }
+      } catch (_err) {}
+    }
+    if (opts.syncTrack3 !== false && value && typeof window.refreshStemConsole === 'function') {
+      try {
+        Promise.resolve(window.refreshStemConsole(value)).catch(() => {});
+      } catch (_err) {}
+    }
   }
 
   function defaultDestination(sourcePath) {
@@ -8604,18 +8654,23 @@
           <button id="hms-stem-refresh" class="studio-btn px-3 rounded bg-slate-700 text-white text-xs">Refresh WAVs</button></div>
       </div>
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3" id="hms-stem-matrix"></div>
-      <div class="flex flex-wrap gap-2 mb-3">
+      <div class="flex flex-wrap items-center gap-2 mb-3">
         <button data-stem-preset="vocals,drums,bass,other" class="hms-stem-preset studio-btn px-3 py-1 rounded bg-slate-800 text-xs">4-Stem Fast</button>
         <button data-stem-preset="vocals,drums,bass,guitar,piano,other" class="hms-stem-preset studio-btn px-3 py-1 rounded bg-slate-800 text-xs">6-Stem Studio</button>
         <button data-stem-preset="vocals,lead_backing,drums,drum_kit,bass,guitar,piano,other" class="hms-stem-preset studio-btn px-3 py-1 rounded bg-slate-800 text-xs">Full Multi-Pass</button>
         <label class="flex items-center gap-2 text-xs text-emerald-200"><input id="hms-stem-safe" type="checkbox" checked /> Free-Tier Safe Mode</label>
-        <input id="hms-stem-format" type="hidden" value="1" />
-        <select id="hms-stem-quality" class="bg-[#11151f] border border-slate-700 rounded px-2 text-xs">
+        <select id="hms-stem-format" class="bg-[#11151f] border border-slate-700 rounded px-2 py-1 text-xs text-slate-200" title="MVSep Output Format">
+          <option value="1" selected>WAV 16-bit</option>
+          <option value="2">FLAC 16-bit</option>
+          <option value="0">MP3 320 kbps</option>
+        </select>
+        <select id="hms-stem-quality" class="bg-[#11151f] border border-slate-700 rounded px-2 py-1 text-xs text-slate-200">
           <option value="fast">Fast</option><option value="pro">Studio</option>
         </select>
+        <span id="hms-stem-plan-preview" class="text-[11px] font-mono text-slate-400"></span>
       </div>
       <div class="flex flex-wrap items-center gap-2 border-t border-slate-800 pt-3">
-        <select id="hms-stem-post-action" class="bg-[#11151f] border border-slate-700 rounded px-2 py-2 text-xs">
+        <select id="hms-stem-post-action" class="bg-[#11151f] border border-slate-700 rounded px-2 py-2 text-xs text-slate-200">
           <option value="split_only">Split Only</option><option value="autotune">Split + AI Auto-Tune</option>
           <option value="live">Split + Full Live Clean</option><option value="live_glue">Split + Full Clean + Reglue</option>
         </select>
@@ -8644,13 +8699,50 @@
     const destination = panel.querySelector('#hms-stem-destination');
     const status = panel.querySelector('#hms-stem-status');
     const list = panel.querySelector('#hms-stem-wav-list');
+    const planPreview = panel.querySelector('#hms-stem-plan-preview');
+    const safeCheckbox = panel.querySelector('#hms-stem-safe');
+    const formatSelect = panel.querySelector('#hms-stem-format');
+    const qualitySelect = panel.querySelector('#hms-stem-quality');
     let pollTimer = null;
     let logCursor = 0;
 
-    async function refreshWavs(sync = true) {
+    function selectedStems() {
+      return Array.from(matrix.querySelectorAll('input:checked')).map(input => input.value);
+    }
+
+    async function updatePlanPreview() {
+      if (!planPreview) return;
+      const stems = selectedStems();
+      if (!stems.length) {
+        planPreview.textContent = 'Select at least 1 stem.';
+        planPreview.className = 'text-[11px] font-mono text-amber-400';
+        return;
+      }
+      try {
+        const res = await bridge().plan_free_tier_stems({
+          selected_stems: stems,
+          quality_mode: qualitySelect.value,
+          output_format: Number(formatSelect.value),
+          free_tier_safe: safeCheckbox.checked
+        });
+        if (res && res.ok) {
+          const count = (res.passes || []).length;
+          planPreview.textContent = `Plan: ${count} sequential pass${count === 1 ? '' : 'es'}`;
+          planPreview.className = 'text-[11px] font-mono text-emerald-300';
+        } else {
+          planPreview.textContent = (res && (res.reason || res.message)) || 'Plan blocked by Safe Mode.';
+          planPreview.className = 'text-[11px] font-mono text-amber-400';
+        }
+      } catch (_err) {
+        planPreview.textContent = `${stems.length} stem(s) selected`;
+        planPreview.className = 'text-[11px] font-mono text-slate-400';
+      }
+    }
+
+    async function refreshWavs(sync = true, syncTrack3 = true) {
       const folder = destination.value.trim();
       if (!folder) return;
-      if (sync) setActiveSongDir(folder);
+      if (sync) setActiveSongDir(folder, { syncTrack3 });
       const response = await bridge().list_destination_wavs(folder);
       if (!response || response.status !== 'ok') throw new Error((response && response.message) || 'Could not list destination WAVs.');
       list.replaceChildren();
@@ -8685,6 +8777,14 @@
       status.textContent = `${response.files.length} WAV file(s) · active folder synced`;
     }
 
+    window.hmsSyncActiveSongDirFromConsole = function (folderPath) {
+      const value = String(folderPath || '').trim();
+      setActiveSongDir(value, { syncTrack3: false, syncBackend: true });
+      if (value) {
+        refreshWavs(false, false).catch(() => {});
+      }
+    };
+
     panel.querySelector('#hms-stem-browse-audio').addEventListener('click', async () => {
       try {
         const result = await bridge().browse_audio_file();
@@ -8692,7 +8792,7 @@
           source.value = result.file_path;
           if (!destination.value.trim()) destination.value = defaultDestination(result.file_path);
           setActiveSongDir(destination.value);
-          await refreshWavs();
+          await refreshWavs(false, false);
         }
       } catch (error) { log(`[ERROR] Browse audio failed: ${error.message}`); }
     });
@@ -8700,7 +8800,7 @@
       if (source.value.trim()) {
         if (!destination.value.trim()) destination.value = defaultDestination(source.value.trim());
         setActiveSongDir(destination.value);
-        refreshWavs().catch(error => log(`[ERROR] ${error.message}`));
+        refreshWavs(false, false).catch(error => log(`[ERROR] ${error.message}`));
       }
     });
     panel.querySelector('#hms-stem-browse-destination').addEventListener('click', async () => {
@@ -8709,7 +8809,7 @@
         if (result && result.path) {
           destination.value = result.path;
           setActiveSongDir(result.path);
-          await refreshWavs();
+          await refreshWavs(false, false);
         }
       } catch (error) { log(`[ERROR] Browse destination failed: ${error.message}`); }
     });
@@ -8724,10 +8824,15 @@
     panel.querySelectorAll('.hms-stem-preset').forEach(button => button.addEventListener('click', () => {
       const selected = new Set(button.dataset.stemPreset.split(','));
       matrix.querySelectorAll('input').forEach(input => { input.checked = selected.has(input.value); });
+      updatePlanPreview();
     }));
+    matrix.addEventListener('change', updatePlanPreview);
+    safeCheckbox.addEventListener('change', updatePlanPreview);
+    formatSelect.addEventListener('change', updatePlanPreview);
+    qualitySelect.addEventListener('change', updatePlanPreview);
 
     panel.querySelector('#hms-stem-start').addEventListener('click', async () => {
-      const selected = Array.from(matrix.querySelectorAll('input:checked')).map(input => input.value);
+      const selected = selectedStems();
       try {
         if (!source.value.trim() || !selected.length) throw new Error('Select a source audio file and at least one stem.');
         if (!destination.value.trim()) destination.value = defaultDestination(source.value.trim());
@@ -8736,9 +8841,9 @@
           source_file: source.value.trim(),
           dest_dir: destination.value.trim(),
           selected_stems: selected,
-          free_tier_safe: panel.querySelector('#hms-stem-safe').checked,
-          output_format: Number(panel.querySelector('#hms-stem-format').value),
-          quality_mode: panel.querySelector('#hms-stem-quality').value,
+          free_tier_safe: safeCheckbox.checked,
+          output_format: Number(formatSelect.value),
+          quality_mode: qualitySelect.value,
           post_action: panel.querySelector('#hms-stem-post-action').value
         });
         if (!result || result.status !== 'ok') throw new Error((result && result.message) || 'Separation could not start.');
@@ -8764,7 +8869,7 @@
                 destination.value = state.song_workspace_dir;
                 setActiveSongDir(state.song_workspace_dir);
                 status.textContent = 'Complete · shared folder is active';
-                await refreshWavs();
+                await refreshWavs(false, false);
               }
             }
           } catch (error) { log(`[ERROR] Status polling failed: ${error.message}`); }
@@ -8780,15 +8885,32 @@
         const result = await bridge().recover_stem_hash({
           job_hash: panel.querySelector('#hms-stem-hash').value.trim(),
           dest_dir: destination.value.trim(),
-          selected_stems: Array.from(matrix.querySelectorAll('input:checked')).map(input => input.value)
+          selected_stems: selectedStems()
         });
         if (result.status !== 'ok') throw new Error(result.message || 'Hash recovery failed.');
         destination.value = result.song_workspace_dir;
         setActiveSongDir(result.song_workspace_dir);
-        await refreshWavs();
+        await refreshWavs(false, false);
         status.textContent = result.message;
       } catch (error) { status.textContent = error.message; log(`[ERROR] ${error.message}`); }
     });
+
+    // Hydrate from existing Tab 1 folder or backend active_song_dir
+    const initialDir = (document.getElementById('input-source-dir') && document.getElementById('input-source-dir').value.trim()) || '';
+    if (initialDir) {
+      setActiveSongDir(initialDir, { syncTrack3: false, syncBackend: true });
+      refreshWavs(false, false).catch(() => {});
+    } else {
+      try {
+        Promise.resolve(bridge().get_active_song_dir()).then(res => {
+          if (res && res.active_song_dir) {
+            setActiveSongDir(res.active_song_dir, { syncBackend: false });
+            refreshWavs(false, false).catch(() => {});
+          }
+        }).catch(() => {});
+      } catch (_err) {}
+    }
+    updatePlanPreview();
   }
 
   window.addEventListener('DOMContentLoaded', () => setTimeout(mount, 700));
