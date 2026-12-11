@@ -14,17 +14,22 @@ _hms_os.environ.setdefault('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS', '--disable-g
 
 import argparse
 import json
+import logging
 import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import traceback
 import webbrowser
 from pathlib import Path
+from typing import Any, Dict, Optional
 import tkinter as tk
 from tkinter import filedialog
 import requests
+
+logger = logging.getLogger(__name__)
 
 # Resolve frozen (--onedir) vs script runtime paths & configure %LOCALAPPDATA% WebView2 cache
 try:
@@ -41,17 +46,67 @@ HMS_REPO_DIR = _HMS_PATHS.get("bundle_dir") or (
 if os.path.isdir(HMS_REPO_DIR) and HMS_REPO_DIR not in sys.path:
     sys.path.insert(0, HMS_REPO_DIR)
 
-APP_VERSION = "1.5.1"
+APP_VERSION = "1.6.0"
 V14_HTML_NAME = "337_west_hms_unified_studio_web_daw_v1.4.html"
 LEGACY_HTML_NAME = "hms_web_daw.html"
 ACTIVE_SONG_DIR = ""
+_ACTIVE_SONG_LOCK = threading.Lock()
+_SHARED_BRIDGE_LOCK = threading.Lock()
+_SHARED_BRIDGE_INSTANCE: Optional["HMSWebDawBridge"] = None
 
 
-def _set_active_song_dir(path):
+def _atomic_write_json(target_path: os.PathLike[str] | str, payload: Any) -> Path:
+    """Atomically write JSON with flush, fsync, non-zero check, and os.replace."""
+    target = Path(target_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    serialized = json.dumps(payload, indent=2).encode("utf-8")
+    if not serialized:
+        raise ValueError(f"Refusing to write empty JSON to {target}")
+    tmp_path = target.with_name(f"{target.name}.{os.getpid()}.tmp")
+    try:
+        with tmp_path.open("wb") as fh:
+            fh.write(serialized)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if not tmp_path.is_file() or tmp_path.stat().st_size <= 0:
+            raise IOError(f"Atomic JSON write produced 0 bytes: {tmp_path}")
+        os.replace(tmp_path, target)
+        return target.resolve()
+    except Exception:
+        logger.exception("Atomic JSON write failed for %s", target)
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+        raise
+
+
+def _set_active_song_dir(path: Any) -> str:
+    """Thread-safely update the module-wide active song directory."""
     global ACTIVE_SONG_DIR
-    value = os.path.normpath(str(path or "").strip()) if str(path or "").strip() else ""
-    ACTIVE_SONG_DIR = value
+    raw = str(path or "").strip()
+    value = os.path.normpath(raw) if raw else ""
+    with _ACTIVE_SONG_LOCK:
+        ACTIVE_SONG_DIR = value
+        if _SHARED_BRIDGE_INSTANCE is not None:
+            _SHARED_BRIDGE_INSTANCE.active_song_dir = value
     return value
+
+
+def _get_active_song_dir() -> str:
+    """Return the current module-wide active song directory."""
+    with _ACTIVE_SONG_LOCK:
+        return ACTIVE_SONG_DIR
+
+
+def get_shared_bridge(repo_dir: str = HMS_REPO_DIR) -> "HMSWebDawBridge":
+    """Return the canonical singleton HMSWebDawBridge shared by PyWebView and REST (:8765)."""
+    global _SHARED_BRIDGE_INSTANCE
+    with _SHARED_BRIDGE_LOCK:
+        if _SHARED_BRIDGE_INSTANCE is None:
+            _SHARED_BRIDGE_INSTANCE = HMSWebDawBridge(repo_dir=repo_dir)
+        return _SHARED_BRIDGE_INSTANCE
 
 
 # ==============================================================================
@@ -93,7 +148,7 @@ def resolve_v1_4_ui_html(override_path=None):
 # ==============================================================================
 class HMSWebDawBridge:
     """
-    Self-contained v1.5.1 bridge connecting the Web-DAW UI to HMS Stem Cleaner,
+    Self-contained v1.6.0 bridge connecting the Web-DAW UI to HMS Stem Cleaner,
     JSON Mix Presets, Gemini Tuner, and Free-Tier Safe MVSep Multi-Pass Queue.
     """
 
@@ -105,6 +160,7 @@ class HMSWebDawBridge:
         self.gemini_tuner = None
         self.ai_bridge = None
         self.mp_mod = None
+        self.batch_mod = None
         self.active_song_dir = ACTIVE_SONG_DIR
         self._load_backend_modules()
 
@@ -122,6 +178,7 @@ class HMSWebDawBridge:
             ("gemini_tuner", "hms_gemini_tuner", False),
             ("ai_bridge", "hms_ai_api_bridge", False),
             ("mp_mod", "hms_stem_engine", False),
+            ("batch_mod", "hms_batch_master", False),
         ):
             try:
                 setattr(self, attr, __import__(mod_name))
@@ -157,6 +214,7 @@ class HMSWebDawBridge:
                 "engine_loaded": self.hms_app is not None,
                 "multipass_loaded": self.mp_mod is not None,
                 "stem_engine_loaded": self.mp_mod is not None,
+                "batch_engine_loaded": self.batch_mod is not None,
                 "active_song_dir": self.active_song_dir,
                 "vst3_status": {k: bool(v) for k, v in vst3_map.items()},
                 "has_mvsep_token": bool(mv_tok),
@@ -168,25 +226,52 @@ class HMSWebDawBridge:
             print(traceback.format_exc())
             return {"status": "error", "message": traceback.format_exc()}
 
-    def save_credentials(self, mvsep_token="", gemini_key=""):
-        """Saves MVSep & Gemini keys to ~/.mvsep_hms_config.json (accepts dict or positional args)."""
+    def get_active_song_dir(self) -> Dict[str, Any]:
+        """Return the synchronized active song directory and any saved mix profile."""
+        current = _get_active_song_dir()
+        self.active_song_dir = current
+        saved_mix = None
+        if current and os.path.isdir(current) and self.json_mgr and hasattr(self.json_mgr, "load_song_mix_json"):
+            saved_mix = self.json_mgr.load_song_mix_json(current)
+        return {"status": "ok", "active_song_dir": current, "path": current, "saved_mix": saved_mix}
+
+    def set_active_song_dir(self, folder_path: Any = "") -> Dict[str, Any]:
+        """Synchronize the active song directory across Tab 1, Tab 2, PyWebView, and REST."""
+        if isinstance(folder_path, dict):
+            folder_path = folder_path.get("active_song_dir") or folder_path.get("path") or folder_path.get("folder_path") or ""
+        updated = _set_active_song_dir(folder_path)
+        self.active_song_dir = updated
+        saved_mix = None
+        if updated and os.path.isdir(updated) and self.json_mgr and hasattr(self.json_mgr, "load_song_mix_json"):
+            saved_mix = self.json_mgr.load_song_mix_json(updated)
+        return {"status": "ok", "active_song_dir": updated, "path": updated, "saved_mix": saved_mix}
+
+    def save_credentials(self, mvsep_token="", gemini_key="", config_path=None):
+        """Atomically saves MVSep & Gemini keys to ~/.mvsep_hms_config.json (accepts dict or positional args)."""
         try:
             if isinstance(mvsep_token, dict):
                 payload = mvsep_token
                 mvsep_token = payload.get("mvsep_api_token") or payload.get("mvsep_token") or ""
                 gemini_key = payload.get("gemini_api_key") or ""
-            cfg_path = Path.home() / ".mvsep_hms_config.json"
-            existing = self._read_config()
+                if config_path is None:
+                    config_path = payload.get("config_path")
+            cfg_path = Path(config_path) if config_path else Path.home() / ".mvsep_hms_config.json"
+            existing: Dict[str, Any] = {}
+            if cfg_path.is_file():
+                try:
+                    existing = json.loads(cfg_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    existing = {}
             if str(mvsep_token).strip():
                 existing["mvsep_api_token"] = str(mvsep_token).strip()
                 existing["mvsep_token"] = str(mvsep_token).strip()
             if str(gemini_key).strip():
                 existing["gemini_api_key"] = str(gemini_key).strip()
-            with open(cfg_path, "w", encoding="utf-8") as f:
-                json.dump(existing, f, indent=2)
+            _atomic_write_json(cfg_path, existing)
             print(f"[SUCCESS] Saved credentials -> {cfg_path}")
-            return {"status": "ok"}
+            return {"status": "ok", "vault_path": str(cfg_path)}
         except Exception:
+            logger.exception("save_credentials failed")
             return {"status": "error", "message": traceback.format_exc()}
 
     def browse_folder(self, title="Select Song Stem Folder"):
@@ -379,6 +464,112 @@ class HMSWebDawBridge:
                 return {"status": "ok", "launched": p}
         return {"status": "error", "message": "mvsep_gui.py not found."}
 
+    # ---- Phase 4B: Multi-Song EP Batch Master & Multi-Format Export ----
+    def browse_batch_files(self, title: str = "Select Audio Tracks for EP Batch") -> Dict[str, Any]:
+        """Open a thread-safe multi-select native audio picker for EP batch tracks."""
+        selected_files: list[str] = []
+        try:
+            win = getattr(self, "_window", None)
+            if win is not None and hasattr(win, "create_file_dialog"):
+                try:
+                    import webview as _wv
+                    dlg_type = getattr(getattr(_wv, "FileDialog", _wv), "OPEN", getattr(_wv, "OPEN_DIALOG", 10))
+                    picked = win.create_file_dialog(
+                        dlg_type,
+                        allow_multiple=True,
+                        file_types=("Audio Files (*.wav;*.flac;*.mp3;*.m4a;*.ogg)", "All files (*.*)"),
+                    )
+                    if picked:
+                        selected_files = [os.path.normpath(str(p)) for p in (picked if isinstance(picked, (list, tuple)) else [picked]) if str(p).strip()]
+                except Exception as _wv_err:
+                    logger.info("pywebview multi-file dialog fallback triggered: %s", _wv_err)
+
+            if not selected_files:
+                safe_title = str(title or "Select Audio Tracks").replace("'", "''")
+                ps_cmd = (
+                    "Add-Type -AssemblyName System.Windows.Forms; "
+                    "$f = New-Object System.Windows.Forms.Form; $f.TopMost = $true; $f.StartPosition = 'CenterScreen'; "
+                    "$d = New-Object System.Windows.Forms.OpenFileDialog; "
+                    "$d.Multiselect = $true; "
+                    f"$d.Title = '{safe_title}'; "
+                    "$d.Filter = 'Audio Files (*.wav;*.flac;*.mp3;*.m4a;*.ogg)|*.wav;*.flac;*.mp3;*.m4a;*.ogg|All Files (*.*)|*.*'; "
+                    "if ($d.ShowDialog($f) -eq [System.Windows.Forms.DialogResult]::OK) { "
+                    "[Console]::Out.Write(($d.FileNames -join \"`n\")) }; "
+                    "$f.Dispose()"
+                )
+                proc = subprocess.run(
+                    ["powershell.exe", "-NoProfile", "-STA", "-Command", ps_cmd],
+                    capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                raw_lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
+                selected_files = [os.path.normpath(ln) for ln in raw_lines]
+
+            if not selected_files:
+                return {"status": "cancelled", "files": []}
+            return {"status": "ok", "files": selected_files}
+        except Exception:
+            logger.exception("browse_batch_files failed")
+            return {"status": "error", "files": [], "message": traceback.format_exc()}
+
+    def scan_batch_folder(self, folder_path: Any = "") -> Dict[str, Any]:
+        """Discover song folders or master audio files inside an album root directory."""
+        if not self.batch_mod:
+            return {"status": "error", "message": "hms_batch_master.py is not loaded.", "tracks": []}
+        try:
+            if isinstance(folder_path, dict):
+                folder_path = folder_path.get("folder_path") or folder_path.get("path") or ""
+            target = str(folder_path or "").strip()
+            if not target:
+                picked = self.browse_folder("Select Album / EP Root Folder")
+                if picked.get("status") != "ok":
+                    return {"status": "cancelled", "folder_path": "", "tracks": []}
+                target = picked.get("path", "")
+            norm = os.path.normpath(target)
+            if not os.path.isdir(norm):
+                return {"status": "error", "message": f"Folder does not exist: {norm}", "tracks": []}
+            tracks = self.batch_mod.discover_album_tracks(norm)
+            return {"status": "ok", "folder_path": norm, "tracks": tracks}
+        except Exception:
+            logger.exception("scan_batch_folder failed")
+            return {"status": "error", "message": traceback.format_exc(), "tracks": []}
+
+    def start_ep_batch(self, payload: Any = None) -> Dict[str, Any]:
+        """Start the sequential EP batch mastering & multi-format export queue."""
+        if not self.batch_mod:
+            return {"status": "error", "message": "hms_batch_master.py is not loaded."}
+        try:
+            if isinstance(payload, str):
+                payload = json.loads(payload)
+            req = dict(payload or {})
+            return self.batch_mod.SHARED_BATCH_QUEUE.start_batch(
+                items=req.get("items") or [],
+                output_root=str(req.get("output_root") or "").strip(),
+                target_lufs=float(req.get("target_lufs", -14.0)),
+                ceiling_dbtp=float(req.get("ceiling_dbtp", -1.0)),
+                export_formats=req.get("export_formats") or ["wav", "flac", "mp3"],
+                mode=str(req.get("mode") or "master_match").strip().lower(),
+                mix_settings=req.get("mix_settings"),
+                bit_depth=int(req.get("bit_depth", 24)),
+                mp3_quality=int(req.get("mp3_quality", 320)),
+            )
+        except Exception:
+            logger.exception("start_ep_batch failed")
+            return {"status": "error", "message": traceback.format_exc()}
+
+    def get_ep_batch_status(self) -> Dict[str, Any]:
+        """Return the current EP batch queue progress, logs, and track results."""
+        if not self.batch_mod:
+            return {"status": "error", "running": False, "message": "hms_batch_master.py is not loaded."}
+        state = self.batch_mod.SHARED_BATCH_QUEUE.get_status()
+        state["status"] = "ok"
+        return state
+
+    def cancel_ep_batch(self) -> Dict[str, Any]:
+        """Request cancellation of the active EP batch queue."""
+        if not self.batch_mod:
+            return {"status": "error", "message": "hms_batch_master.py is not loaded."}
+        return self.batch_mod.SHARED_BATCH_QUEUE.cancel()
+
 
 # ==============================================================================
 # COMPONENT 3: LOCAL REST SERVER (:8765) & DESKTOP WINDOW LAUNCHER
@@ -406,8 +597,8 @@ def ensure_local_rest_server_running(host="127.0.0.1", port=8765):
 
 
 def launch_hms_web_daw_desktop(html_path=None, width=1520, height=920):
+    bridge = get_shared_bridge()
     ensure_local_rest_server_running(port=8765)
-    bridge = HMSWebDawBridge()
     resolved_html = resolve_v1_4_ui_html(html_path)
     if not os.path.isfile(resolved_html):
         print(f"[ERROR] Missing Web-DAW UI HTML: {resolved_html}")
@@ -551,6 +742,10 @@ def _install_threadsafe_windows_pickers():
                 return {"status": "cancelled", "ok": False, "path": "", "dir_path": "", "folder_path": ""}
 
             norm_dir = _os.path.normpath(selected)
+            low_title = str(title or "").lower()
+            is_export_root = any(tok in low_title for tok in ("destination root", "export root", "dest root"))
+            if not is_export_root:
+                self.active_song_dir = _set_active_song_dir(norm_dir)
             saved_mix = None
             jm = getattr(self, "json_mgr", None)
             if jm and hasattr(jm, "load_song_mix_json"):
@@ -562,6 +757,7 @@ def _install_threadsafe_windows_pickers():
                 "path": norm_dir,
                 "dir_path": norm_dir,
                 "folder_path": norm_dir,
+                "active_song_dir": _get_active_song_dir(),
                 "saved_mix": saved_mix,
             }
         except Exception:
@@ -569,7 +765,7 @@ def _install_threadsafe_windows_pickers():
             print(f"[ERROR] browse_folder failed:\n{err}")
             return {"status": "error", "ok": False, "path": "", "message": err}
 
-    for _fn_name in ['browse_audio_file', 'browse_file', 'browse_master_audio', 'browse_mvsep_file', 'browse_song_file', 'choose_file', 'jsonFilePicker', 'pick_audio_file', 'pick_file', 'pick_mvsep_file', 'pick_song_file', 'select_audio_file', 'select_file', 'select_mvsep_file', 'select_song_file', 'wavFilePicker']:
+    for _fn_name in ['browse_audio_file', 'browse_file', 'browse_master_audio', 'browse_mvsep_file', 'browse_song_file', 'choose_file', 'pick_audio_file', 'pick_file', 'pick_mvsep_file', 'pick_song_file', 'select_audio_file', 'select_file', 'select_mvsep_file', 'select_song_file', 'wavFilePicker']:
         setattr(HMSWebDawBridge, _fn_name, _threadsafe_browse_song_file)
     for _fn_name in ['browse_directory', 'browse_folder', 'browse_output_folder', 'browse_stem_folder', 'choose_folder', 'pick_folder', 'select_directory', 'select_folder']:
         setattr(HMSWebDawBridge, _fn_name, _threadsafe_browse_folder)
@@ -674,31 +870,49 @@ def _hms_attach_v1_4_bridge_methods():
                 saved_fields.append("gemini_api_key")
 
             p = _vault_path()
-            tmp = p.with_suffix(".tmp")
-            tmp.write_text(_json.dumps(cfg, indent=2), encoding="utf-8")
-            _os.replace(tmp, p)
+            _atomic_write_json(p, cfg)
             self._push_ui_log(f"[SUCCESS] Saved {saved_fields} to {p}")
             return {"status": "ok", "vault_path": str(p), "saved_fields": saved_fields}
         except Exception:
             return {"status": "error", "error": _tb.format_exc()}
 
     def browse_json_file(self, title="Select JSON File"):
-        """Opens a topmost native Windows JSON picker so WebView2 never dims/locks."""
+        """Opens a thread-safe topmost native Windows JSON picker so WebView2 never dims/locks."""
         self._push_ui_log(f"[RUN] Opening native JSON picker: {title}")
         try:
-            import tkinter as _tk
-            from tkinter import filedialog as _fd
-            root = _tk.Tk()
-            root.withdraw()
-            root.attributes("-topmost", True)
-            root.lift()
-            root.focus_force()
-            picked = _fd.askopenfilename(
-                parent=root,
-                title=title,
-                filetypes=[("JSON Files", "*.json"), ("All Files", "*.*")],
-            )
-            root.destroy()
+            picked = ""
+            win = getattr(self, "_window", None)
+            if win is not None and hasattr(win, "create_file_dialog"):
+                try:
+                    import webview as _wv
+                    dlg_type = getattr(getattr(_wv, "FileDialog", _wv), "OPEN", getattr(_wv, "OPEN_DIALOG", 10))
+                    res = win.create_file_dialog(
+                        dlg_type,
+                        allow_multiple=False,
+                        file_types=("JSON Files (*.json)", "All files (*.*)"),
+                    )
+                    if res:
+                        picked = res[0] if isinstance(res, (list, tuple)) else str(res)
+                except Exception as _wv_err:
+                    print(f"[INFO] pywebview JSON dialog fallback triggered: {_wv_err}")
+
+            if not picked:
+                safe_title = str(title or "Select JSON File").replace("'", "''")
+                ps_cmd = (
+                    "Add-Type -AssemblyName System.Windows.Forms; "
+                    "$f = New-Object System.Windows.Forms.Form; $f.TopMost = $true; $f.StartPosition = 'CenterScreen'; "
+                    "$d = New-Object System.Windows.Forms.OpenFileDialog; "
+                    f"$d.Title = '{safe_title}'; "
+                    "$d.Filter = 'JSON Files (*.json)|*.json|All Files (*.*)|*.*'; "
+                    "if ($d.ShowDialog($f) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.FileName) }; "
+                    "$f.Dispose()"
+                )
+                proc = subprocess.run(
+                    ["powershell.exe", "-NoProfile", "-STA", "-Command", ps_cmd],
+                    capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                picked = (proc.stdout or "").strip()
+
             if not picked:
                 self._push_ui_log("[INFO] JSON selection cancelled.")
                 return {"status": "cancelled", "path": "", "filename": "", "content": ""}
@@ -836,8 +1050,7 @@ def _hms_attach_v1_4_bridge_methods():
             preset_path = (preset_dir / name).resolve()
             if preset_path.parent != preset_dir.resolve():
                 return {"status": "error", "message": "Preset path must stay inside the local presets folder."}
-            with preset_path.open("w", encoding="utf-8") as preset_file:
-                _json.dump(preset, preset_file, indent=2)
+            _atomic_write_json(preset_path, preset)
             return {"status": "ok", "name": name}
         except Exception:
             return {"status": "error", "message": _tb.format_exc()}
@@ -1030,10 +1243,7 @@ def _hms_attach_v1_4_bridge_methods():
 
             if linked_mix_preset:
                 recipe["mix_preset"] = linked_mix_preset
-            tmp_recipe = save_path + ".tmp"
-            with open(tmp_recipe, "w", encoding="utf-8") as rf:
-                _json.dump(recipe, rf, indent=2)
-            _os.replace(tmp_recipe, save_path)
+            _atomic_write_json(save_path, recipe)
             self._push_ui_log(f"[SUCCESS] Saved recipe file -> {save_path}")
 
             return {"status": "ok", "source": source_used, "saved_path": save_path, "recipe": recipe}
@@ -1136,6 +1346,7 @@ def _hms_attach_v1_4_bridge_methods():
     _cls.get_keys_status = get_keys_status
     _cls.save_keys = save_keys
     _cls.browse_json_file = browse_json_file
+    _cls.jsonFilePicker = browse_json_file
     _cls.list_song_stems = list_song_stems
     _cls.list_mix_presets = list_mix_presets
     _cls.save_mix_preset = save_mix_preset
@@ -1358,6 +1569,7 @@ def _attach_individual_stem_picker_to_bridge():
                 auto_clean=bool(payload.get("auto_clean", False)),
                 mix_style=str(payload.get("mix_style") or "auto"),
                 free_tier_safe=bool(payload.get("free_tier_safe", True)),
+                engine_mode=str(payload.get("engine_mode") or "mvsep_cloud"),
             )
         except Exception:
             return {"status": "error", "message": _tb.format_exc()}
@@ -1462,6 +1674,11 @@ def _attach_unified_stem_console_to_bridge():
         except Exception:
             return {"status": "error", "message": _traceback.format_exc(), "files": []}
 
+    def get_stem_providers(self):
+        if not self.mp_mod or not hasattr(self.mp_mod, "get_available_separation_providers"):
+            return {"status": "error", "providers": {}, "message": "hms_stem_engine.py is not loaded."}
+        return {"status": "ok", "providers": self.mp_mod.get_available_separation_providers()}
+
     def get_unified_stem_status(self):
         if not self.mp_mod:
             return {"status": "error", "running": False, "message": "hms_stem_engine.py is not loaded."}
@@ -1471,6 +1688,8 @@ def _attach_unified_stem_console_to_bridge():
         state["active_song_dir"] = ACTIVE_SONG_DIR
         state["post_action_running"] = bool(getattr(self, "_stem_post_action_running", False))
         state["post_action_error"] = str(getattr(self, "_stem_post_action_error", ""))
+        if hasattr(self.mp_mod, "get_available_separation_providers"):
+            state["providers"] = self.mp_mod.get_available_separation_providers()
         return state
 
     def run_unified_stem_split(self, payload=None):
@@ -1501,6 +1720,7 @@ def _attach_unified_stem_console_to_bridge():
             self.active_song_dir = _set_active_song_dir(destination)
             self._stem_post_action_error = ""
             self._stem_post_action_running = action != "split_only"
+            engine_mode = str(payload.get("engine_mode") or "mvsep_cloud").strip().lower()
             result = self.mp_mod.SHARED_MULTIPASS_RUNNER.start_selected_stems(
                 api_token=api_token,
                 song_file_path=source,
@@ -1511,6 +1731,7 @@ def _attach_unified_stem_console_to_bridge():
                 mix_style=str(payload.get("mix_style") or "auto"),
                 target_dir=destination,
                 free_tier_safe=safe_mode,
+                engine_mode=engine_mode,
             )
             if result.get("status") != "ok":
                 self._stem_post_action_running = False
@@ -1605,6 +1826,7 @@ def _attach_unified_stem_console_to_bridge():
     HMSWebDawBridge.browse_destination_dir = browse_destination_dir
     HMSWebDawBridge.open_destination_dir = open_destination_dir
     HMSWebDawBridge.list_destination_wavs = list_destination_wavs
+    HMSWebDawBridge.get_stem_providers = get_stem_providers
     HMSWebDawBridge.get_unified_stem_status = get_unified_stem_status
     HMSWebDawBridge.run_unified_stem_split = run_unified_stem_split
     HMSWebDawBridge.recover_stem_hash = recover_stem_hash
@@ -1624,27 +1846,38 @@ except Exception:
     print(traceback.format_exc())
 # === HMS_WAV_TELEMETRY_HOOK_END ===
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=f"HMS Unified Studio Suite v{APP_VERSION} Desktop Launcher")
-    parser.add_argument("--test-bridge", action="store_true", help="Verify HMSWebDawBridge in isolation")
-    parser.add_argument("--test-server", action="store_true", help="Verify Local REST API (:8765)")
-    parser.add_argument("--html", type=str, default=None, help="Optional explicit HTML path")
-    args = parser.parse_args()
-
-    if args.test_bridge:
-        b = HMSWebDawBridge()
+def run_selftest() -> bool:
+    """Run isolated self-tests for HMSWebDawBridge, singleton sharing, active_song_dir, and atomic writes."""
+    import tempfile as _tempfile
+    try:
+        b = get_shared_bridge()
+        assert get_shared_bridge() is b, "get_shared_bridge() must return the same singleton instance"
         st = b.get_status()
         assert st.get("status") == "ok" and st.get("engine_loaded") is True
         assert st.get("stem_engine_loaded") is True
-        import tempfile as _tempfile
-        from pathlib import Path as _Path
+        assert st.get("batch_engine_loaded") is True
+        assert b.get_ep_batch_status().get("status") == "ok"
+        prov = b.get_stem_providers()
+        assert prov.get("status") == "ok" and "local_offline" in prov.get("providers", {})
+
         with _tempfile.TemporaryDirectory(prefix="hms_stem_bridge_") as stem_dir:
-            _Path(stem_dir, "song_vocals.wav").write_bytes(b"RIFF-test")
+            stem_path = Path(stem_dir)
+            (stem_path / "song_vocals.wav").write_bytes(b"RIFF-test")
+            set_res = b.set_active_song_dir(stem_dir)
+            assert set_res.get("status") == "ok" and set_res.get("active_song_dir") == os.path.normpath(stem_dir)
+            assert b.get_active_song_dir().get("active_song_dir") == os.path.normpath(stem_dir)
+            assert b.get_status().get("active_song_dir") == os.path.normpath(stem_dir)
+
             wav_listing = b.list_destination_wavs(stem_dir)
             assert wav_listing.get("status") == "ok"
             assert wav_listing["files"][0]["role"] == "vocals"
             assert b.get_unified_stem_status().get("active_song_dir") == os.path.abspath(stem_dir)
-            source_audio = _Path(stem_dir, "source.wav")
+
+            audio_data = b.read_audio_file_data(str(stem_path / "song_vocals.wav"))
+            assert audio_data.get("status") == "ok" and audio_data.get("data")
+            assert b.read_audio_file_data(str(stem_path / "missing.wav")).get("status") == "error"
+
+            source_audio = stem_path / "source.wav"
             source_audio.write_bytes(b"RIFF-test")
             lead_plan = b.run_unified_stem_split({
                 "source_file": str(source_audio),
@@ -1652,70 +1885,100 @@ if __name__ == "__main__":
                 "free_tier_safe": True,
             })
             assert lead_plan.get("status") == "error" and "unverified" in lead_plan.get("message", "").lower()
+
+            plan_ok = b.plan_free_tier_stems({"selected_stems": ["Vocals", "Guitar"], "quality_mode": "fast", "output_format": 1})
+            assert plan_ok.get("status") == "ok" and len(plan_ok.get("passes", [])) == 1
+
+            # Atomic credentials write in isolated temp path
+            tmp_cfg = stem_path / "vault_test.json"
+            cred_res = b.save_credentials({"mvsep_api_token": "tok_test_123456", "gemini_api_key": "gem_test_123456", "config_path": str(tmp_cfg)})
+            assert cred_res.get("status") == "ok" and tmp_cfg.is_file() and tmp_cfg.stat().st_size > 0
+            assert not list(stem_path.glob("*.tmp"))
+
         blocked = b.start_mvsep_separation({"sep_type": 26, "output_format": 1, "free_tier_safe": True})
         assert blocked.get("status") == "error" and "Free-Tier Safe Mode" in blocked.get("message", "")
-        import json as _json
 
+        orig_ai_bridge = b.ai_bridge
         b.ai_bridge = None
-        with _tempfile.TemporaryDirectory(prefix="hms_recipe_settings_") as temp_dir:
-            master_path = _Path(temp_dir) / "recipe_test.wav"
-            master_path.write_bytes(b"recipe test fixture")
-            supplied_settings = {
-                "mix_style": "acoustic",
-                "vocal_gate_db": -27.0,
-                "bus_weights": {"Vocals": 1.2, "Rhythm": 0.9, "Music": 1.1},
-                "vst_overrides": {
-                    "master_ceiling_db": -0.8,
-                    "v15_sub_xover_hz": 132.0,
-                    "v15_sub_weight_db": 0.7,
-                    "v15_deesser_max_reduction_db": 5.5,
-                    "v15_vocal_rider_range_db": 3.5,
-                },
-                "stem_overrides": {
-                    "Vocals": {"solo": True, "gain_db": 2.0},
-                    "Other Synths": {"width_pct": 0.0},
-                },
-            }
-            generated = b.generate_recipe(str(master_path), "Acoustic / Dynamic Rock", supplied_settings)
-            assert generated.get("status") == "ok", generated
-            saved_recipe = _json.loads(_Path(generated["saved_path"]).read_text(encoding="utf-8"))
-            recipe_settings = saved_recipe["mix_settings"]
-            assert recipe_settings["mix_style"] == "acoustic"
-            assert recipe_settings["vst_overrides"]["v15_sub_xover_hz"] == 132.0
-            assert recipe_settings["vst_overrides"]["v15_sub_weight_db"] == 0.7
-            assert recipe_settings["vst_overrides"]["v15_deesser_max_reduction_db"] == 5.5
-            assert recipe_settings["vst_overrides"]["v15_vocal_rider_range_db"] == 3.5
-            assert recipe_settings["vst_overrides"]["master_ceiling_db"] == -0.8
-            assert recipe_settings["stem_overrides"]["vocals"]["solo"] is True
-            assert recipe_settings["stem_overrides"]["other_synths"]["width_pct"] == 0.0
-            vocals_dir = _Path(temp_dir) / "Vocals"
-            vocals_dir.mkdir()
-            (vocals_dir / "raw_voice.wav").write_bytes(b"fixture")
-            music_dir = _Path(temp_dir) / "Music"
-            music_dir.mkdir()
-            (music_dir / "raw_other_synths.wav").write_bytes(b"fixture")
-            listed = b.list_song_stems(str(_Path(temp_dir)))
-            vocal_stem = next(stem for stem in listed.get("stems", []) if stem["bus"] == "Vocals")
-            other_synth_stem = next(stem for stem in listed.get("stems", []) if stem["key"] == "other_synths")
-            assert listed.get("status") == "ok" and vocal_stem["key"] == "vocals"
-            assert other_synth_stem["bus"] == "Music"
-            previous_localappdata = os.environ.get("LOCALAPPDATA")
-            os.environ["LOCALAPPDATA"] = temp_dir
-            try:
-                saved_preset = b.save_mix_preset("bridge self test", supplied_settings)
-                assert saved_preset.get("status") == "ok", saved_preset
-                presets = b.list_mix_presets()
-                assert saved_preset["name"] in presets.get("presets", [])
-                loaded_preset = b.load_mix_preset(saved_preset["name"])
-                assert loaded_preset.get("settings", {}).get("stem_overrides", {}).get("vocals", {}).get("solo") is True
-                assert b.save_mix_preset("../unsafe", supplied_settings).get("status") == "error"
-            finally:
-                if previous_localappdata is None:
-                    os.environ.pop("LOCALAPPDATA", None)
-                else:
-                    os.environ["LOCALAPPDATA"] = previous_localappdata
-            print("[SUCCESS] Recipe mix settings, stem discovery, and linked presets verified.")
+        try:
+            with _tempfile.TemporaryDirectory(prefix="hms_recipe_settings_") as temp_dir:
+                master_path = Path(temp_dir) / "recipe_test.wav"
+                master_path.write_bytes(b"recipe test fixture")
+                supplied_settings = {
+                    "mix_style": "acoustic",
+                    "vocal_gate_db": -27.0,
+                    "bus_weights": {"Vocals": 1.2, "Rhythm": 0.9, "Music": 1.1},
+                    "vst_overrides": {
+                        "master_ceiling_db": -0.8,
+                        "v15_sub_xover_hz": 132.0,
+                        "v15_sub_weight_db": 0.7,
+                        "v15_deesser_max_reduction_db": 5.5,
+                        "v15_vocal_rider_range_db": 3.5,
+                    },
+                    "stem_overrides": {
+                        "Vocals": {"solo": True, "gain_db": 2.0},
+                        "Other Synths": {"width_pct": 0.0},
+                    },
+                }
+                generated = b.generate_recipe(str(master_path), "Acoustic / Dynamic Rock", supplied_settings)
+                assert generated.get("status") == "ok", generated
+                saved_recipe = json.loads(Path(generated["saved_path"]).read_text(encoding="utf-8"))
+                recipe_settings = saved_recipe["mix_settings"]
+                assert recipe_settings["mix_style"] == "acoustic"
+                assert recipe_settings["vst_overrides"]["v15_sub_xover_hz"] == 132.0
+                assert recipe_settings["vst_overrides"]["v15_sub_weight_db"] == 0.7
+                assert recipe_settings["vst_overrides"]["v15_deesser_max_reduction_db"] == 5.5
+                assert recipe_settings["vst_overrides"]["v15_vocal_rider_range_db"] == 3.5
+                assert recipe_settings["vst_overrides"]["master_ceiling_db"] == -0.8
+                assert recipe_settings["stem_overrides"]["vocals"]["solo"] is True
+                assert recipe_settings["stem_overrides"]["other_synths"]["width_pct"] == 0.0
+                vocals_dir = Path(temp_dir) / "Vocals"
+                vocals_dir.mkdir()
+                (vocals_dir / "raw_voice.wav").write_bytes(b"fixture")
+                music_dir = Path(temp_dir) / "Music"
+                music_dir.mkdir()
+                (music_dir / "raw_other_synths.wav").write_bytes(b"fixture")
+                listed = b.list_song_stems(str(Path(temp_dir)))
+                vocal_stem = next(stem for stem in listed.get("stems", []) if stem["bus"] == "Vocals")
+                other_synth_stem = next(stem for stem in listed.get("stems", []) if stem["key"] == "other_synths")
+                assert listed.get("status") == "ok" and vocal_stem["key"] == "vocals"
+                assert other_synth_stem["bus"] == "Music"
+                previous_localappdata = os.environ.get("LOCALAPPDATA")
+                os.environ["LOCALAPPDATA"] = temp_dir
+                try:
+                    saved_preset = b.save_mix_preset("bridge self test", supplied_settings)
+                    assert saved_preset.get("status") == "ok", saved_preset
+                    presets = b.list_mix_presets()
+                    assert saved_preset["name"] in presets.get("presets", [])
+                    loaded_preset = b.load_mix_preset(saved_preset["name"])
+                    assert loaded_preset.get("settings", {}).get("stem_overrides", {}).get("vocals", {}).get("solo") is True
+                    assert b.save_mix_preset("../unsafe", supplied_settings).get("status") == "error"
+                finally:
+                    if previous_localappdata is None:
+                        os.environ.pop("LOCALAPPDATA", None)
+                    else:
+                        os.environ["LOCALAPPDATA"] = previous_localappdata
+        finally:
+            b.ai_bridge = orig_ai_bridge
+
+        _set_active_song_dir("")
         print(f"[SUCCESS] v{APP_VERSION} SELF-CONTAINED BRIDGE & FREE-TIER GUARDRAILS PASSED 100%!")
+        return True
+    except Exception:
+        logger.exception("hms_web_daw_launcher selftest failed")
+        return False
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=f"HMS Unified Studio Suite v{APP_VERSION} Desktop Launcher")
+    parser.add_argument("--selftest", action="store_true", help="Run localized module self-tests")
+    parser.add_argument("--test-bridge", action="store_true", help="Verify HMSWebDawBridge in isolation")
+    parser.add_argument("--test-server", action="store_true", help="Verify Local REST API (:8765)")
+    parser.add_argument("--html", type=str, default=None, help="Optional explicit HTML path")
+    args = parser.parse_args()
+
+    if args.selftest or args.test_bridge:
+        sys.exit(0 if run_selftest() else 1)
     elif args.test_server:
         ok, srv = ensure_local_rest_server_running(port=8765)
         assert ok is True

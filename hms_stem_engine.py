@@ -1,29 +1,42 @@
-# Save as: C:\github\projects\hms-stem-cleaner\hms_mvsep_multipass.py
-# Isolated Verification: python.exe C:\github\projects\hms-stem-cleaner\hms_mvsep_multipass.py --self-test
+"""Unified HMS stem separation engine (MVSep Free-Tier cloud + extensible provider interface).
 
-import os
+Consolidates multi-pass planning, Free-Tier guardrails, atomic .part downloads,
+stem role classification, duplicate quarantine, metadata preservation, and the
+sequential single-job queue runner.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
 import json
+import logging
+import os
 import re
 import shutil
 import sys
 import tempfile
 import threading
 import time
-import traceback
 import zipfile
 from pathlib import Path
-from pathlib import Path
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 from urllib.parse import unquote, urlparse
 
 import requests
 
+logger = logging.getLogger(__name__)
+
 API_CREATE_URL = "https://mvsep.com/api/separation/create"
 API_GET_URL = "https://mvsep.com/api/separation/get"
-REQUEST_TIMEOUT = (15, 120)
-UPLOAD_SOCKET_TIMEOUT = 600.0
-POLL_INTERVAL_SECONDS = 10
-MAX_POLL_SECONDS = 6 * 60 * 60
-INTER_PASS_COOLDOWN_SECONDS = 3
+MVSEP_API_CREATE_URL = API_CREATE_URL
+MVSEP_API_GET_URL = API_GET_URL
+
+REQUEST_TIMEOUT: Tuple[int, int] = (15, 120)
+UPLOAD_SOCKET_TIMEOUT: float = 600.0
+POLL_INTERVAL_SECONDS: int = 10
+MAX_POLL_SECONDS: int = 6 * 60 * 60
+INTER_PASS_COOLDOWN_SECONDS: int = 3
 
 # MVSep Registered Free Tier guardrails
 PREMIUM_BLOCKED_SEP_TYPES = {26, 28, 30}   # Ensemble Vocals/Instrum, Ensemble 5-Stem, Ensemble All-In
@@ -31,8 +44,34 @@ PREMIUM_BLOCKED_FORMATS = {4, 5}           # 4 = WAV 32-bit float, 5 = FLAC 24-b
 FREE_ALLOWED_FORMATS = {0, 1, 2}           # 0 = MP3 320, 1 = WAV 16-bit, 2 = FLAC 16-bit
 FREE_TIER_MAX_FILE_MB = 100.0
 
-# Known model IDs and options exercised by the current HMS Free-Tier recipes.
-HMS_MVSEP_MODEL_REGISTRY = {
+FREE_ALLOWED_OUTPUT_FORMATS: Dict[int, str] = {
+    0: "MP3 320 kbps",
+    1: "WAV 16-bit (Uncompressed)",
+    2: "FLAC 16-bit (Lossless)",
+}
+
+SUPPORTED_INDIVIDUAL_STEMS: Tuple[str, ...] = (
+    "vocals", "instrumental", "drums", "bass", "guitar", "piano", "other", "drum_kit",
+    "lead", "backing",
+)
+
+AUDIO_EXTENSIONS = {".wav", ".flac", ".mp3", ".m4a", ".ogg"}
+
+STEM_LABELS: Dict[str, str] = {
+    "Vocals": "vocals",
+    "Lead/Backing Split": "lead_backing",
+    "Lead/Backing": "lead_backing",
+    "Drums": "drums",
+    "DrumSep Kit": "drum_kit",
+    "DrumSep": "drum_kit",
+    "Bass": "bass",
+    "Guitar": "guitar",
+    "Piano": "piano",
+    "Other_Synths": "other",
+}
+
+# Verified HMS Free-Tier MVSep model registry
+HMS_MVSEP_MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
     "bs_roformer_124_band": {
         "label": "BS Roformer 124-Band (Vocals / Instrumental)",
         "sep_type": 40,
@@ -64,12 +103,13 @@ HMS_MVSEP_MODEL_REGISTRY = {
 }
 
 # Default HMS Multi-Pass Recipe (100% Registered Free Tier compatible)
-HMS_FREE_MULTIPASS_RECIPE = {
+HMS_FREE_MULTIPASS_RECIPE: Dict[str, Dict[str, Any]] = {
     "pass1_vocals": {
         **HMS_MVSEP_MODEL_REGISTRY["bs_roformer_124_band"],
         "label": "Pass 1: Vocals (BS Roformer 124-Band Standalone)",
         "model_key": "bs_roformer_124_band",
         "input_source": "full_song",
+        "keep_stems": ["vocals"],
         "keep_keywords": ["vocal"],
         "exclude_keywords": ["instrum", "no_vocal", "karaoke"],
     },
@@ -78,6 +118,7 @@ HMS_FREE_MULTIPASS_RECIPE = {
         "label": "Pass 2: Music (BS Roformer SW 6-Stems)",
         "model_key": "bs_roformer_sw_6_stem",
         "input_source": "full_song",
+        "keep_stems": ["guitar", "piano", "other"],
         "keep_keywords": ["guitar", "piano", "other", "synth", "keys"],
         "exclude_keywords": ["vocal", "drum", "bass"],
     },
@@ -86,6 +127,7 @@ HMS_FREE_MULTIPASS_RECIPE = {
         "label": "Pass 3: Rhythm (Demucs4 HT ft)",
         "model_key": "demucs4_ht_ft",
         "input_source": "full_song",
+        "keep_stems": ["drums", "bass"],
         "keep_keywords": ["drum", "bass"],
         "exclude_keywords": ["vocal", "other", "instrum"],
     },
@@ -93,7 +135,9 @@ HMS_FREE_MULTIPASS_RECIPE = {
         **HMS_MVSEP_MODEL_REGISTRY["drumsep"],
         "label": "Pass 4 (Optional): Kit Split (DrumSep Standalone)",
         "model_key": "drumsep",
-        "input_source": "isolated_drums",  # Automatically uses Pass 3/Pass 2 Drums WAV
+        "input_source": "isolated_drums",
+        "keep_stems": ["drum_kit"],
+        "archive_unsplit_drums_after": True,
         "keep_keywords": ["kick", "snare", "tom", "hh", "hihat", "hat", "ride", "crash", "cymbal"],
         "exclude_keywords": [],
     },
@@ -101,22 +145,151 @@ HMS_FREE_MULTIPASS_RECIPE = {
 
 
 # ==============================================================================
-# FUNCTION 1: FREE-TIER REQUEST VALIDATOR
+# ATOMIC I/O & VALIDATION HELPERS
 # ==============================================================================
-def validate_mvsep_free_tier_request(sep_type, output_format, file_path=None, free_tier_safe=True):
-    """
-    Validates an MVSep separation request against Registered Free Tier limits.
+def atomic_write_bytes(target_path: os.PathLike[str] | str, contents: bytes) -> Path:
+    """Atomically write non-empty bytes beside ``target_path`` with fsync protection.
 
     Args:
-        sep_type (int | str): MVSep separation algorithm ID.
-        output_format (int | str): MVSep output encoding ID (0, 1, 2, 4, 5).
-        file_path (str | None): Optional local audio file path to check against 100 MB cap.
-        free_tier_safe (bool): When True, blocks Premium Ensemble models & 24/32-bit formats.
+        target_path: Final destination file path.
+        contents: Non-empty byte payload to persist.
 
     Returns:
-        dict: {"ok": bool, "reason": str, "warnings": list[str], "sep_type": int, "output_format": int}
+        Resolved ``Path`` of the committed file.
+
+    Raises:
+        ValueError: If ``contents`` is empty (0-byte protection).
+        OSError: If writing, syncing, or atomic replacement fails.
     """
-    warnings = []
+    if not contents:
+        raise ValueError(f"Refusing to write 0 bytes to {target_path}")
+    target = Path(target_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f"{target.name}.{os.getpid()}.tmp")
+    try:
+        with temporary.open("wb") as target_file:
+            target_file.write(contents)
+            target_file.flush()
+            os.fsync(target_file.fileno())
+        if not temporary.is_file() or temporary.stat().st_size <= 0:
+            raise IOError(f"Atomic write verification failed (0 bytes): {temporary}")
+        os.replace(temporary, target)
+        return target.resolve()
+    except Exception:
+        logger.exception("atomic_write_bytes failed for %s", target)
+        if temporary.exists():
+            try:
+                temporary.unlink()
+            except OSError:
+                logger.warning("Could not remove temp file %s", temporary)
+        raise
+
+
+def validate_audio_file(file_path: os.PathLike[str] | str) -> Tuple[bool, str]:
+    """Validate that an input audio file exists, has non-zero size, and supported extension.
+
+    Args:
+        file_path: Candidate audio file path.
+
+    Returns:
+        ``(ok, detail)`` where ``detail`` is the resolved path on success or error reason.
+    """
+    if not file_path or not str(file_path).strip():
+        return False, "Missing audio file path."
+    candidate = Path(str(file_path).strip()).expanduser()
+    if not candidate.is_file():
+        return False, f"Audio file not found: {candidate}"
+    size_bytes = candidate.stat().st_size
+    if size_bytes <= 0:
+        return False, f"Audio file is empty (0 bytes): {candidate}"
+    ext = candidate.suffix.lower()
+    if ext not in AUDIO_EXTENSIONS:
+        return False, f"Unsupported audio extension '{ext}'. Supported: {sorted(AUDIO_EXTENSIONS)}"
+    return True, str(candidate.resolve())
+
+
+def read_mvsep_api_token(config_path: Optional[os.PathLike[str] | str] = None) -> str:
+    """Read the MVSep API token from env or user config without persisting it in the repo.
+
+    Args:
+        config_path: Optional override path for ``.mvsep_hms_config.json``.
+
+    Returns:
+        Trimmed MVSep API token string, or empty string if unavailable.
+    """
+    token = os.environ.get("MVSEP_API_TOKEN", "").strip()
+    path = Path(config_path) if config_path else Path.home() / ".mvsep_hms_config.json"
+    if path.is_file():
+        try:
+            with path.open("r", encoding="utf-8") as config_file:
+                config = json.load(config_file)
+            if isinstance(config, dict):
+                token = str(config.get("mvsep_api_token") or config.get("mvsep_token") or token).strip()
+        except (OSError, ValueError) as exc:
+            logger.warning("Failed reading MVSep config at %s: %s", path, exc)
+    return token
+
+
+def sanitize_windows_filename(raw_name: Any, fallback_name: str = "mvsep_stem.wav") -> str:
+    """Clean illegal Windows path characters and query strings from remote filenames.
+
+    Args:
+        raw_name: Raw filename or URL basename.
+        fallback_name: Fallback filename when ``raw_name`` is empty after sanitization.
+
+    Returns:
+        Windows-safe basename preserving the file extension.
+    """
+    text = str(raw_name or "").split("?", 1)[0].replace("\\", "/")
+    base = os.path.basename(text).strip()
+    if not base:
+        return fallback_name
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", base)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
+    return cleaned or fallback_name
+
+
+def _sanitize_song_folder_stem(raw_name: str) -> str:
+    """Normalize a song title into a safe Windows directory prefix."""
+    safe = "".join("_" if c in '<>:"/\\|?* ' else c for c in str(raw_name or "")).strip("_")
+    return safe or "MVSep_Song"
+
+
+def default_destination_dir(source_file: os.PathLike[str] | str) -> str:
+    """Return ``<source directory>/<song name>_Stems`` for an audio source file.
+
+    Args:
+        source_file: Path to the source audio mix.
+
+    Returns:
+        Absolute Windows-normalized path to the default stem workspace folder.
+    """
+    source = Path(os.fspath(source_file)).resolve()
+    safe_name = _sanitize_song_folder_stem(source.stem)
+    return str(source.parent / f"{safe_name}_Stems")
+
+
+# ==============================================================================
+# FREE-TIER VALIDATION & STEM PLANNING
+# ==============================================================================
+def validate_mvsep_free_tier_request(
+    sep_type: int | str,
+    output_format: int | str,
+    file_path: Optional[os.PathLike[str] | str] = None,
+    free_tier_safe: bool = True,
+) -> Dict[str, Any]:
+    """Validate an MVSep separation request against Registered Free Tier limits.
+
+    Args:
+        sep_type: MVSep separation algorithm ID.
+        output_format: MVSep output encoding ID (0, 1, 2, 4, 5).
+        file_path: Optional local audio file path to check against the 100 MB cap.
+        free_tier_safe: When True, blocks Premium Ensemble models & 24/32-bit formats.
+
+    Returns:
+        Dictionary ``{"ok", "reason", "warnings", "sep_type", "output_format"}``.
+    """
+    warnings: List[str] = []
     try:
         sep_id = int(sep_type)
         fmt_id = int(output_format)
@@ -133,41 +306,44 @@ def validate_mvsep_free_tier_request(sep_type, output_format, file_path=None, fr
             for spec in HMS_MVSEP_MODEL_REGISTRY.values()
             if spec.get("free_tier_safe") is True
         }
-        if sep_id not in verified_types:
-            msg = f"Blocked by Free-Tier Safe Mode: sep_type={sep_id} is not a verified HMS model."
-            print(f"[ERROR] {msg}")
-            return {"ok": False, "reason": msg, "warnings": warnings, "sep_type": sep_id, "output_format": fmt_id}
-        # 1. Block Premium Ensemble models
         if sep_id in PREMIUM_BLOCKED_SEP_TYPES:
             msg = (
                 f"Blocked by Free-Tier Safe Mode: sep_type={sep_id} is a Premium Ensemble model. "
                 "Use BS Roformer (40), BS Roformer SW (63), Demucs4 HT (20), or DrumSep (37)."
             )
-            print(f"[ERROR] {msg}")
+            logger.error(msg)
             return {"ok": False, "reason": msg, "warnings": warnings, "sep_type": sep_id, "output_format": fmt_id}
 
-        # 2. Block 24-bit FLAC (5) and 32-bit WAV (4)
+        if sep_id not in verified_types:
+            msg = f"Blocked by Free-Tier Safe Mode: sep_type={sep_id} is not a verified HMS model."
+            logger.error(msg)
+            return {"ok": False, "reason": msg, "warnings": warnings, "sep_type": sep_id, "output_format": fmt_id}
+
         if fmt_id in PREMIUM_BLOCKED_FORMATS or fmt_id not in FREE_ALLOWED_FORMATS:
             msg = (
                 f"Blocked by Free-Tier Safe Mode: output_format={fmt_id} requires Premium credits. "
                 "Switch to WAV 16-bit (1), FLAC 16-bit (2), or MP3 320 kbps (0)."
             )
-            print(f"[ERROR] {msg}")
+            logger.error(msg)
             return {"ok": False, "reason": msg, "warnings": warnings, "sep_type": sep_id, "output_format": fmt_id}
 
-        # 3. Check local file size against MVSep's 100 MB Free-Tier upload cap
-        if file_path and os.path.isfile(file_path):
-            size_mb = os.path.getsize(file_path) / (1024 * 1024)
-            ext = os.path.splitext(file_path)[1].lower()
-            if size_mb > FREE_TIER_MAX_FILE_MB:
-                if ext == ".wav":
-                    warnings.append(
-                        f"Source WAV is {size_mb:.1f} MB (over 100 MB cap); lossless FLAC pre-compression will shrink it before upload."
-                    )
-                else:
-                    msg = f"Blocked by Free-Tier Safe Mode: '{os.path.basename(file_path)}' is {size_mb:.1f} MB (max 100 MB on Free Tier)."
-                    print(f"[ERROR] {msg}")
-                    return {"ok": False, "reason": msg, "warnings": warnings, "sep_type": sep_id, "output_format": fmt_id}
+        if file_path:
+            fpath = Path(os.fspath(file_path))
+            if fpath.is_file():
+                size_mb = fpath.stat().st_size / (1024 * 1024)
+                ext = fpath.suffix.lower()
+                if size_mb > FREE_TIER_MAX_FILE_MB:
+                    if ext == ".wav":
+                        warnings.append(
+                            f"Source WAV is {size_mb:.1f} MB (over 100 MB cap); lossless FLAC pre-compression will shrink it before upload."
+                        )
+                    else:
+                        msg = (
+                            f"Blocked by Free-Tier Safe Mode: '{fpath.name}' is {size_mb:.1f} MB "
+                            "(max 100 MB on Free Tier)."
+                        )
+                        logger.error(msg)
+                        return {"ok": False, "reason": msg, "warnings": warnings, "sep_type": sep_id, "output_format": fmt_id}
 
     return {
         "ok": True,
@@ -178,495 +354,46 @@ def validate_mvsep_free_tier_request(sep_type, output_format, file_path=None, fr
     }
 
 
-# ==============================================================================
-# FUNCTION 2: STAGE PASS STEMS & ISOLATE DUPLICATES OUTSIDE WORKSPACE
-# ==============================================================================
-def stage_pass_stems(
-    song_workspace_dir,
-    unused_root_dir,
-    pass_id,
-    downloaded_files,
-    keep_keywords,
-    exclude_keywords=None,
-    log_callback=print,
-):
+def normalize_selected_stems(selected_stems: Optional[Iterable[str]]) -> List[str]:
+    """Normalize console labels to the planner's canonical stem identifiers.
+
+    Args:
+        selected_stems: Iterable of UI labels or canonical stem keys.
+
+    Returns:
+        Deduplicated ordered list of canonical stem keys.
     """
-    Moves only the target stems for a given pass into song_workspace_dir and moves
-    redundant stems into a sibling unused_root_dir so os.walk() inside HMS Stem
-    Cleaner never double-sums overlapping vocals or drums across passes.
-    """
-    exclude_keywords = exclude_keywords or []
-    kept = []
-    archived = []
-    isolated_drums = None
-
-    try:
-        os.makedirs(song_workspace_dir, exist_ok=True)
-        pass_unused_dir = os.path.join(unused_root_dir, pass_id)
-        os.makedirs(pass_unused_dir, exist_ok=True)
-
-        # Expand any downloaded ZIP archives into a temporary list of individual audio files
-        expanded_files = []
-        for item in downloaded_files:
-            if not item or not os.path.isfile(item):
-                continue
-            if item.lower().endswith(".zip"):
-                extract_tmp = os.path.join(pass_unused_dir, "_zip_extract")
-                os.makedirs(extract_tmp, exist_ok=True)
-                with zipfile.ZipFile(item, "r") as zf:
-                    for member in zf.infolist():
-                        if member.is_dir():
-                            continue
-                        safe_name = os.path.basename(member.filename)
-                        if not safe_name:
-                            continue
-                        dst = os.path.join(extract_tmp, safe_name)
-                        with zf.open(member) as src_f, open(dst, "wb") as dst_f:
-                            shutil.copyfileobj(src_f, dst_f)
-                        expanded_files.append(dst)
-                # Keep original zip out of the active workspace
-                shutil.move(item, os.path.join(pass_unused_dir, os.path.basename(item)))
-            else:
-                expanded_files.append(item)
-
-        for src_path in expanded_files:
-            fname = os.path.basename(src_path)
-            lower_name = fname.lower()
-
-            # Check whether this stem matches the keeper rules for this pass
-            matches_keep = (not keep_keywords) or any(k in lower_name for k in keep_keywords)
-            matches_exclude = any(ex in lower_name for ex in exclude_keywords)
-
-            if matches_keep and not matches_exclude:
-                dest_path = os.path.join(song_workspace_dir, f"{pass_id}_{fname}")
-                shutil.move(src_path, dest_path)
-                kept.append(dest_path)
-                log_callback(f"[SUCCESS] [{pass_id}] Kept stem -> {os.path.basename(dest_path)}")
-                if "drum" in lower_name and pass_id != "pass4_drumsep":
-                    isolated_drums = dest_path
-            else:
-                arch_path = os.path.join(pass_unused_dir, fname)
-                shutil.move(src_path, arch_path)
-                archived.append(arch_path)
-                log_callback(f"[INFO] [{pass_id}] Archived duplicate stem -> {pass_id}/{fname}")
-
-        return {"kept": kept, "archived": archived, "isolated_drums": isolated_drums}
-
-    except Exception:
-        log_callback(f"[ERROR] Failed staging stems for {pass_id}:")
-        log_callback(traceback.format_exc())
-        return {"kept": kept, "archived": archived, "isolated_drums": isolated_drums}
+    normalized: List[str] = []
+    for stem in selected_stems or []:
+        value = str(stem).strip()
+        if not value:
+            continue
+        canonical = STEM_LABELS.get(value, value.lower())
+        normalized.extend(("lead", "backing") if canonical == "lead_backing" else (canonical,))
+    return list(dict.fromkeys(normalized))
 
 
-# ==============================================================================
-# HELPER: LOSSLESS WAV -> FLAC PRE-COMPRESSION (KEEPS UPLOADS UNDER 100 MB CAP)
-# ==============================================================================
-def _prepare_upload_audio(file_path, log_callback=print):
-    size_mb = os.path.getsize(file_path) / (1024 * 1024)
-    ext = os.path.splitext(file_path)[1].lower()
-    if ext != ".wav" or size_mb <= 15.0:
-        mime = "audio/flac" if ext == ".flac" else "audio/wav"
-        return file_path, False, mime
-    try:
-        import soundfile as sf
-        log_callback(f"[RUN] Pre-compressing {os.path.basename(file_path)} ({size_mb:.1f} MB WAV -> lossless FLAC)...")
-        data, sr = sf.read(file_path, dtype="float32", always_2d=True)
-        fd, tmp_flac = tempfile.mkstemp(suffix=".flac", prefix="hms_mp_upload_")
-        os.close(fd)
-        sf.write(tmp_flac, data, sr, format="FLAC", subtype="PCM_16")
-        new_mb = os.path.getsize(tmp_flac) / (1024 * 1024)
-        log_callback(f"[SUCCESS] Lossless upload ready: {size_mb:.1f} MB -> {new_mb:.1f} MB")
-        return tmp_flac, True, "audio/flac"
-    except Exception as ex:
-        log_callback(f"[INFO] FLAC pre-compression skipped ({ex}); uploading original WAV.")
-        return file_path, False, "audio/wav"
-
-
-# ==============================================================================
-# CLASS: SEQUENTIAL 1-AT-A-TIME MVSEP MULTI-PASS QUEUE RUNNER
-# ==============================================================================
-class SequentialMVSepQueueRunner:
-    """
-    Executes multi-pass MVSep cloud jobs strictly sequentially (max 1 concurrent job)
-    so Registered Free Tier accounts never trigger concurrent-job rejections.
-    """
-
-    def __init__(self):
-        self._job_lock = threading.Lock()
-        self._cancel_event = threading.Event()
-        self._state_lock = threading.Lock()
-        self._state = {
-            "running": False,
-            "free_tier_safe": True,
-            "current_pass_index": 0,
-            "total_passes": 0,
-            "current_pass_label": "",
-            "song_workspace_dir": "",
-            "error": "",
-            "logs": [],
-        }
-
-    def _log(self, msg):
-        print(msg)
-        with self._state_lock:
-            self._state["logs"].append(msg)
-            # Cap in-memory UI log buffer at last 250 lines
-            if len(self._state["logs"]) > 250:
-                self._state["logs"] = self._state["logs"][-250:]
-
-    def get_status(self):
-        with self._state_lock:
-            return dict(self._state, logs=list(self._state["logs"]))
-
-    def cancel(self):
-        self._cancel_event.set()
-        self._log("[INFO] Cancellation requested. Stopping after active HTTP call returns.")
-        return {"status": "ok", "message": "Cancellation signal sent."}
-
-    def start_multipass(
-        self,
-        api_token,
-        song_file_path,
-        pass_ids=None,
-        output_format=1,
-        free_tier_safe=True,
-        auto_clean=True,
-        mix_style="auto",
-        mix_settings=None,
-    ):
-        """
-        Validates all requested passes upfront, acquires the single-job concurrency
-        lock, and starts the sequential background worker thread.
-        """
-        selected_passes = pass_ids or ["pass1_vocals", "pass2_music", "pass3_rhythm"]
-        if not api_token or not str(api_token).strip():
-            return {"status": "error", "message": "Missing MVSep API token."}
-        if not song_file_path or not os.path.isfile(song_file_path):
-            return {"status": "error", "message": f"Audio file not found: {song_file_path}"}
-
-        # Validate every requested pass BEFORE acquiring lock or uploading anything
-        resolved_plan = []
-        for pid in selected_passes:
-            spec = HMS_FREE_MULTIPASS_RECIPE.get(pid)
-            if not spec:
-                return {"status": "error", "message": f"Unknown recipe pass ID: {pid}"}
-            if free_tier_safe and spec.get("free_tier_safe") is not True:
-                return {
-                    "status": "error",
-                    "message": f"Model '{spec.get('label', pid)}' is not verified for Free-Tier Safe Mode.",
-                }
-            check = validate_mvsep_free_tier_request(
-                sep_type=spec["sep_type"],
-                output_format=output_format,
-                file_path=song_file_path,
-                free_tier_safe=free_tier_safe,
-            )
-            if not check["ok"]:
-                return {"status": "error", "message": check["reason"]}
-            resolved_plan.append((pid, spec, check["warnings"]))
-
-        # Enforce strictly 1 concurrent MVSep cloud job at a time
-        if not self._job_lock.acquire(blocking=False):
-            msg = "MVSep Free-Tier Concurrency Lock: Another job is already running (max 1 concurrent job)."
-            self._log(f"[ERROR] {msg}")
-            return {"status": "error", "message": msg}
-
-        self._cancel_event.clear()
-        with self._state_lock:
-            self._state.update({
-                "running": True,
-                "free_tier_safe": bool(free_tier_safe),
-                "current_pass_index": 0,
-                "total_passes": len(resolved_plan),
-                "current_pass_label": "Initializing sequential queue...",
-                "song_workspace_dir": "",
-                "error": "",
-                "logs": [f"[RUN] Queued {len(resolved_plan)} sequential MVSep pass(es) (Free-Tier Safe={free_tier_safe})."],
-            })
-
-        worker = threading.Thread(
-            target=self._run_queue_worker,
-            args=(
-                api_token.strip(),
-                song_file_path,
-                resolved_plan,
-                int(output_format),
-                auto_clean,
-                mix_style,
-                dict(mix_settings or {}),
-            ),
-            daemon=True,
-        )
-        worker.start()
-        return {"status": "ok", "total_passes": len(resolved_plan), "message": "Sequential multi-pass queue started."}
-
-    def _execute_single_cloud_pass(
-        self,
-        api_token,
-        audio_path,
-        sep_type,
-        output_format,
-        add_opt1,
-        add_opt2,
-        download_dir,
-    ):
-        """Uploads, polls every 10s, and downloads all files for a single sequential pass."""
-        upload_path, is_temp, mime = _prepare_upload_audio(audio_path, self._log)
-        try:
-            payload = {
-                "api_token": api_token,
-                "sep_type": str(sep_type),
-                "output_format": str(output_format),
-            }
-            if add_opt1 is not None and str(add_opt1).strip() != "":
-                payload["add_opt1"] = str(add_opt1)
-            if add_opt2 is not None and str(add_opt2).strip() != "":
-                payload["add_opt2"] = str(add_opt2)
-
-            base = os.path.splitext(os.path.basename(audio_path))[0]
-            ext = os.path.splitext(upload_path)[1].lower()
-            with open(upload_path, "rb") as f:
-                resp = requests.post(
-                    API_CREATE_URL,
-                    data=payload,
-                    files={"audiofile": (f"{base}{ext}", f, mime)},
-                    timeout=UPLOAD_SOCKET_TIMEOUT,
-                )
-            if resp.status_code != 200:
-                raise RuntimeError(f"MVSep create HTTP {resp.status_code}: {resp.text[:300]}")
-            res_json = resp.json()
-            if not res_json.get("success"):
-                raise RuntimeError(res_json.get("data", {}).get("message", "MVSep rejected separation creation."))
-
-            job_hash = res_json["data"]["hash"]
-            self._log(f"[SUCCESS] Job accepted (hash={job_hash}). Polling GPU queue every {POLL_INTERVAL_SECONDS}s...")
-
-            poll_started = time.monotonic()
-            while not self._cancel_event.is_set():
-                if time.monotonic() - poll_started > MAX_POLL_SECONDS:
-                    raise TimeoutError(f"MVSep job {job_hash} exceeded the {MAX_POLL_SECONDS}-second polling limit.")
-                if self._cancel_event.wait(POLL_INTERVAL_SECONDS):
-                    return []
-                poll = requests.get(API_GET_URL, params={"hash": job_hash}, timeout=REQUEST_TIMEOUT)
-                if poll.status_code != 200:
-                    self._log(f"[INFO] Poll warning HTTP {poll.status_code}; retrying...")
-                    continue
-                pj = poll.json()
-                status = pj.get("status", "unknown")
-                data_block = pj.get("data", {})
-                if status == "waiting":
-                    self._log(f"[INFO] Queue WAITING (order={data_block.get('current_order', '?')}, ahead={data_block.get('queue_count', '?')})")
-                elif status in ("processing", "distributing", "merging"):
-                    self._log(f"[INFO] GPU Status: {status.upper()}...")
-                elif status == "done":
-                    os.makedirs(download_dir, exist_ok=True)
-                    saved = []
-                    files_list = data_block.get("files") or []
-                    if files_list:
-                        for entry in files_list:
-                            url = entry.get("url") or entry.get("link")
-                            if not url:
-                                continue
-                            raw_name = entry.get("name") or unquote(urlparse(url).path.rsplit("/", 1)[-1])
-                            safe_name = os.path.basename(str(raw_name).replace("\\", "/"))
-                            out_path = os.path.join(download_dir, safe_name)
-                            with requests.get(url, stream=True, timeout=REQUEST_TIMEOUT) as dr:
-                                dr.raise_for_status()
-                                with open(out_path, "wb") as out_f:
-                                    for chunk in dr.iter_content(chunk_size=16384):
-                                        if chunk:
-                                            out_f.write(chunk)
-                            saved.append(out_path)
-                    elif data_block.get("link"):
-                        z_url = data_block["link"]
-                        z_out = os.path.join(download_dir, "stems.zip")
-                        with requests.get(z_url, stream=True, timeout=REQUEST_TIMEOUT) as dr:
-                            dr.raise_for_status()
-                            with open(z_out, "wb") as out_f:
-                                for chunk in dr.iter_content(chunk_size=16384):
-                                    if chunk:
-                                        out_f.write(chunk)
-                        saved.append(z_out)
-                    return saved
-                elif status in ("failed", "not_found"):
-                    raise RuntimeError(data_block.get("message", f"MVSep job ended with status={status}"))
-            return []
-        finally:
-            if is_temp and os.path.isfile(upload_path):
-                try:
-                    os.remove(upload_path)
-                except OSError:
-                    pass
-
-    def _run_queue_worker(
-        self,
-        api_token,
-        song_file_path,
-        resolved_plan,
-        output_format,
-        auto_clean,
-        mix_style,
-        mix_settings=None,
-    ):
-        try:
-            parent_dir = os.path.dirname(os.path.abspath(song_file_path))
-            raw_base = os.path.splitext(os.path.basename(song_file_path))[0]
-            clean_song = "".join("_" if c in '<>:"/\\|?* ' else c for c in raw_base).strip("_") or "MVSep_Song"
-
-            workspace_dir = os.path.join(parent_dir, f"{clean_song}_Stems")
-            unused_sibling_dir = os.path.join(parent_dir, f"{clean_song}_Stems_Unused_Passes")
-            os.makedirs(workspace_dir, exist_ok=True)
-            isolated_drums_path = None
-
-            with self._state_lock:
-                self._state["song_workspace_dir"] = workspace_dir
-
-            for idx, (pid, spec, warns) in enumerate(resolved_plan, start=1):
-                if self._cancel_event.is_set():
-                    self._log("[INFO] Sequential queue stopped by user cancellation.")
-                    return
-
-                with self._state_lock:
-                    self._state["current_pass_index"] = idx
-                    self._state["current_pass_label"] = spec["label"]
-
-                self._log("=" * 65)
-                self._log(f"[RUN] Starting {idx}/{len(resolved_plan)}: {spec['label']}")
-                for w in warns:
-                    self._log(f"[INFO] {w}")
-
-                # Pass 4 (DrumSep) feeds the isolated Drums stem rather than the full mix
-                pass_input = song_file_path
-                if spec.get("input_source") == "isolated_drums":
-                    if isolated_drums_path and os.path.isfile(isolated_drums_path):
-                        pass_input = isolated_drums_path
-                        self._log(f"[INFO] Feeding isolated Drums stem into DrumSep: {os.path.basename(pass_input)}")
-                    else:
-                        self._log("[ERROR] Skipping Pass 4 DrumSep: no isolated Drums WAV from earlier passes.")
-                        continue
-
-                tmp_dl_dir = os.path.join(unused_sibling_dir, f"_dl_{pid}")
-                downloaded = self._execute_single_cloud_pass(
-                    api_token=api_token,
-                    audio_path=pass_input,
-                    sep_type=spec["sep_type"],
-                    output_format=output_format,
-                    add_opt1=spec.get("add_opt1"),
-                    add_opt2=spec.get("add_opt2"),
-                    download_dir=tmp_dl_dir,
-                )
-                if self._cancel_event.is_set():
-                    return
-
-                staged = stage_pass_stems(
-                    song_workspace_dir=workspace_dir,
-                    unused_root_dir=unused_sibling_dir,
-                    pass_id=pid,
-                    downloaded_files=downloaded,
-                    keep_keywords=spec["keep_keywords"],
-                    exclude_keywords=spec["exclude_keywords"],
-                    log_callback=self._log,
-                )
-                if staged.get("isolated_drums"):
-                    isolated_drums_path = staged["isolated_drums"]
-
-                # If DrumSep succeeded, archive the unsplit Drums stem so HMS doesn't double-sum drums
-                if pid == "pass4_drumsep" and staged.get("kept") and isolated_drums_path and os.path.isfile(isolated_drums_path):
-                    shutil.move(isolated_drums_path, os.path.join(unused_sibling_dir, os.path.basename(isolated_drums_path)))
-                    self._log("[INFO] Archived unsplit Drums WAV (replaced by DrumSep kit stems).")
-
-                if idx < len(resolved_plan) and not self._cancel_event.is_set():
-                    self._log(f"[INFO] Free-Tier 1-job cooldown ({INTER_PASS_COOLDOWN_SECONDS}s) before Pass {idx + 1}...")
-                    self._cancel_event.wait(INTER_PASS_COOLDOWN_SECONDS)
-
-            self._log(f"[SUCCESS] All sequential MVSep passes finished! Stems ready in: {workspace_dir}")
-
-            # Optional automatic HMS VST3 Clean + 24-Bit Master Mixdown
-            if auto_clean and not self._cancel_event.is_set():
-                self._log("[RUN] Triggering HMS Stem Cleaner VST3 Auto-Clean + 24-Bit Master...")
-                try:
-                    import hms_stem_cleaner_app as hms
-                    hms.execute_stem_cleanup(
-                        source_dir=workspace_dir,
-                        dest_root=None,
-                        dry_run=False,
-                        move_source_files=False,
-                        render_master=True,
-                        vocal_gate_db=float((mix_settings or {}).get("vocal_gate_db", -33.0)),
-                        bus_weights=(mix_settings or {}).get("bus_weights"),
-                        vst_overrides=(mix_settings or {}).get("vst_overrides"),
-                        stem_overrides=(mix_settings or {}).get("stem_overrides"),
-                    )
-                    self._log("[SUCCESS] HMS Auto-Clean & 24-Bit Master Mixdown complete!")
-                except Exception:
-                    self._log("[ERROR] Post-pass HMS Auto-Clean failed:")
-                    self._log(traceback.format_exc())
-
-        except Exception as ex:
-            with self._state_lock:
-                self._state["error"] = str(ex)
-            self._log(f"[ERROR] Sequential multi-pass queue halted: {ex}")
-            self._log(traceback.format_exc())
-        finally:
-            with self._state_lock:
-                self._state["running"] = False
-            self._job_lock.release()
-
-
-# Shared singleton instance used by both PyWebView and REST API (:8765)
-SHARED_MULTIPASS_RUNNER = SequentialMVSepQueueRunner()
-
-
-MVSEP_API_CREATE_URL = API_CREATE_URL
-MVSEP_API_GET_URL = API_GET_URL
-FREE_ALLOWED_OUTPUT_FORMATS = {
-    0: "MP3 320 kbps",
-    1: "WAV 16-bit (Uncompressed)",
-    2: "FLAC 16-bit (Lossless)",
-}
-SUPPORTED_INDIVIDUAL_STEMS = (
-    "vocals", "instrumental", "drums", "bass", "guitar", "piano", "other", "drum_kit",
-    "lead", "backing",
-)
-AUDIO_EXTENSIONS = {".wav", ".flac", ".mp3", ".m4a", ".ogg"}
-
-
-def read_mvsep_api_token(config_path=None):
-    """Read the MVSep credential from the user-level config without persisting it in the repo."""
-    token = os.environ.get("MVSEP_API_TOKEN", "").strip()
-    path = Path(config_path) if config_path else Path.home() / ".mvsep_hms_config.json"
-    if path.is_file():
-        with path.open("r", encoding="utf-8") as config_file:
-            config = json.load(config_file)
-        token = str(config.get("mvsep_api_token") or config.get("mvsep_token") or token).strip()
-    return token
-
-
-# ==============================================================================
-# FUNCTION 2: INDIVIDUAL STEM -> MINIMUM FREE-TIER MVSEP PLAN BUILDER
-# ==============================================================================
 def build_free_tier_stem_plan(
-    selected_stems,
-    quality_mode="fast",
-    output_format=1,
-):
-    """
-    Maps a user-selected list of individual stems into the minimum ordered sequence
-    of 100% Registered Free-Tier compatible MVSep separation passes.
-    """
-    print("=" * 75)
-    print(
-        f"[RUN] Function 2: Building Free-Tier stem plan "
-        f"(stems={selected_stems}, mode={quality_mode!r}, format={output_format})"
-    )
-    print("=" * 75)
+    selected_stems: Sequence[str],
+    quality_mode: str = "fast",
+    output_format: int | str = 1,
+) -> Dict[str, Any]:
+    """Map selected individual stems into the minimum ordered Free-Tier MVSep pass sequence.
 
+    Args:
+        selected_stems: Canonical stem names to extract.
+        quality_mode: ``"fast"`` (minimum passes) or ``"pro"`` (dedicated specialist passes).
+        output_format: Free-Tier format ID (0=MP3, 1=WAV 16-bit, 2=FLAC 16-bit).
+
+    Returns:
+        Plan dictionary ``{"ok", "reason", "quality_mode", "output_format", "selected_stems", "passes"}``.
+    """
     try:
         try:
             fmt_id = int(output_format)
         except (TypeError, ValueError):
             msg = f"Invalid output_format={output_format!r}. Must be 0, 1, or 2."
-            print(f"[ERROR] {msg}")
+            logger.error(msg)
             return {"ok": False, "reason": msg, "passes": []}
 
         if fmt_id not in FREE_ALLOWED_OUTPUT_FORMATS:
@@ -674,30 +401,30 @@ def build_free_tier_stem_plan(
                 f"Blocked by Free-Tier Guardrail: output_format={fmt_id} is Premium-only "
                 "(24-bit FLAC=5 and 32-bit WAV=4 require credits). Use 1 (WAV 16-bit) or 2 (FLAC 16-bit)."
             )
-            print(f"[ERROR] {msg}")
+            logger.error(msg)
             return {"ok": False, "reason": msg, "passes": []}
 
         mode = str(quality_mode or "fast").strip().lower()
         if mode not in ("fast", "pro"):
             msg = f"Invalid quality_mode={quality_mode!r}. Expected 'fast' or 'pro'."
-            print(f"[ERROR] {msg}")
+            logger.error(msg)
             return {"ok": False, "reason": msg, "passes": []}
 
         if not selected_stems:
             msg = "No individual stems selected. Check at least one stem (e.g., vocals, guitar)."
-            print(f"[ERROR] {msg}")
+            logger.error(msg)
             return {"ok": False, "reason": msg, "passes": []}
 
         raw_normalized = [str(s).strip().lower() for s in selected_stems if str(s).strip()]
         unknown = [s for s in raw_normalized if s not in SUPPORTED_INDIVIDUAL_STEMS]
         if unknown:
             msg = f"Unsupported stem name(s): {unknown}. Valid stems: {list(SUPPORTED_INDIVIDUAL_STEMS)}"
-            print(f"[ERROR] {msg}")
+            logger.error(msg)
             return {"ok": False, "reason": msg, "passes": []}
 
         wanted = [s for s in SUPPORTED_INDIVIDUAL_STEMS if s in raw_normalized]
         wanted_set = set(wanted)
-        passes = []
+        passes: List[Dict[str, Any]] = []
 
         want_drum_kit = "drum_kit" in wanted_set
         want_unsplit_drums = "drums" in wanted_set
@@ -797,13 +524,9 @@ def build_free_tier_stem_plan(
         for p in passes:
             if p["sep_type"] in PREMIUM_BLOCKED_SEP_TYPES:
                 msg = f"Internal safety block: sep_type={p['sep_type']} is Premium-only."
-                print(f"[ERROR] {msg}")
+                logger.error(msg)
                 return {"ok": False, "reason": msg, "passes": []}
 
-        print(
-            f"[SUCCESS] Planned {len(passes)} Free-Tier pass(es) "
-            f"[{FREE_ALLOWED_OUTPUT_FORMATS[fmt_id]}] for stems={wanted}."
-        )
         return {
             "ok": True,
             "reason": f"Planned {len(passes)} Free-Tier sequential pass(es).",
@@ -812,66 +535,114 @@ def build_free_tier_stem_plan(
             "selected_stems": wanted,
             "passes": passes,
         }
+    except Exception as exc:
+        logger.exception("Unexpected failure inside build_free_tier_stem_plan")
+        return {"ok": False, "reason": str(exc), "passes": []}
 
-    except Exception:
-        print("[ERROR] Unexpected failure inside build_free_tier_stem_plan:")
-        print(traceback.format_exc())
-        return {"ok": False, "reason": traceback.format_exc(), "passes": []}
+
+def plan_selected_stems(
+    selected_stems: Optional[Iterable[str]],
+    output_format: int | str = 1,
+    quality_mode: str = "fast",
+    free_tier_safe: bool = True,
+) -> Dict[str, Any]:
+    """Build and validate a minimum-pass separation plan for user-selected stems.
+
+    Args:
+        selected_stems: UI labels or canonical stem identifiers.
+        output_format: MVSep format ID (0, 1, 2; 4/5 blocked in Free-Tier Safe Mode).
+        quality_mode: ``"fast"`` or ``"pro"``.
+        free_tier_safe: Enforce verified Free-Tier models and formats.
+
+    Returns:
+        Validated plan dictionary with ``ok``, ``reason``, ``passes``, and ``selected_stems``.
+    """
+    normalized = normalize_selected_stems(selected_stems)
+    if not normalized:
+        return {"ok": False, "reason": "No individual stems selected.", "passes": []}
+
+    has_lead_backing = "lead" in normalized or "backing" in normalized
+    base_stems = [stem for stem in normalized if stem not in {"lead", "backing"}]
+    if has_lead_backing and free_tier_safe:
+        return {
+            "ok": False,
+            "reason": "Lead/Backing Split uses unverified MVSep model 49 and is blocked by Free-Tier Safe Mode.",
+            "passes": [],
+        }
+
+    if base_stems:
+        plan = build_free_tier_stem_plan(base_stems, quality_mode=quality_mode, output_format=output_format)
+        if not plan.get("ok"):
+            return plan
+    else:
+        try:
+            format_id = int(output_format)
+        except (TypeError, ValueError):
+            return {"ok": False, "reason": f"Invalid output_format={output_format!r}.", "passes": []}
+        if format_id not in FREE_ALLOWED_OUTPUT_FORMATS:
+            return {"ok": False, "reason": f"Unsupported output_format={format_id}.", "passes": []}
+        plan = {
+            "ok": True,
+            "reason": "Planned 1 MVSep pass.",
+            "quality_mode": str(quality_mode or "fast").strip().lower(),
+            "output_format": format_id,
+            "selected_stems": [],
+            "passes": [],
+        }
+
+    if has_lead_backing:
+        plan["passes"].append({
+            "pass_id": "pass_lead_backing",
+            "label": "Mel-Band Roformer Karaoke (Lead / Backing Split)",
+            "sep_type": 49,
+            "add_opt1": None,
+            "add_opt2": None,
+            "free_tier_safe": False,
+            "input_source": "full_song",
+            "keep_stems": ["lead", "backing"],
+            "temp_feed_drums_only": False,
+        })
+
+    plan["selected_stems"] = normalized
+    if free_tier_safe:
+        for spec in plan["passes"]:
+            check = validate_mvsep_free_tier_request(spec["sep_type"], output_format, free_tier_safe=True)
+            if not check.get("ok"):
+                return {"ok": False, "reason": check["reason"], "passes": []}
+    return plan
 
 
 # ==============================================================================
-# HELPER: WINDOWS FILENAME SANITIZER & EXACT STEM-ROLE CLASSIFIER
+# STEM CLASSIFICATION, LISTING, STAGING & METADATA
 # ==============================================================================
-def sanitize_windows_filename(raw_name, fallback_name="mvsep_stem.wav"):
-    """
-    Cleans illegal Windows path characters (<>:"/\\|?*), query strings, and control
-    characters from remote MVSep filenames while preserving the file extension.
-    """
-    text = str(raw_name or "").split("?", 1)[0].replace("\\", "/")
-    base = os.path.basename(text).strip()
-    if not base:
-        return fallback_name
-    # Replace Windows-forbidden characters with underscores
-    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", base)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
-    return cleaned or fallback_name
+def classify_mvsep_stem_role(filename: Any) -> str:
+    """Classify an audio stem filename into one of the canonical stem roles.
 
+    Ordering prevents substring collisions (``no_vocals``/``instrumental`` before
+    ``vocals``; DrumSep kit pieces before generic ``drums``).
 
-def classify_mvsep_stem_role(filename):
-    """
-    Classifies a downloaded MVSep stem filename into one of the canonical
-    SUPPORTED_INDIVIDUAL_STEMS roles without substring collisions.
+    Args:
+        filename: File path or basename.
 
-    Important ordering:
-      1. 'no_vocals' / 'instrum' / 'karaoke' MUST be checked BEFORE 'vocal'
-         so an instrumental stem is never misclassified as 'vocals'.
-      2. Drum-kit sub-elements ('kick', 'snare', 'hihat', etc.) MUST be checked
-         BEFORE generic 'drum' so DrumSep outputs map to 'drum_kit'.
+    Returns:
+        Canonical role string from ``SUPPORTED_INDIVIDUAL_STEMS``.
     """
     stem_only = os.path.splitext(os.path.basename(str(filename or "")))[0].lower()
-    # Normalize separators so word-boundary matching catches "(vocals)", "_no_vocals", etc.
     norm = re.sub(r"[^a-z0-9]+", " ", stem_only).strip()
 
-    # 1. Explicit lead/backing sub-stems must be distinct from karaoke mixes.
     if "backing" in norm:
         return "backing"
     if "lead" in norm and not any(token in norm for token in ("guitar", "synth", "instrument")):
         return "lead"
-
-    # 2. Instrumental check must precede generic vocal matching.
     if any(tok in norm for tok in ("no vocal", "no vocals", "instrum", "instrumental", "karaoke", "accompaniment")):
         return "instrumental"
 
-    # 2. DrumSep individual kit parts check (must precede generic drums!)
     kit_tokens = ("kick", "snare", "toms", "tom", "hihat", "hi hat", "hh", "ride", "crash", "cymbal", "overhead")
     if any(re.search(rf"\b{re.escape(tok)}\b", norm) for tok in kit_tokens):
         return "drum_kit"
 
-    # 3. Lead/backing vocals
     if any(tok in norm for tok in ("vocal", "acapella", "voice")):
         return "vocals"
-
-    # 4. Individual instrument stems
     if "drum" in norm:
         return "drums"
     if "bass" in norm:
@@ -880,65 +651,303 @@ def classify_mvsep_stem_role(filename):
         return "guitar"
     if "piano" in norm or re.search(r"\bkeys\b", norm) or "keyboard" in norm:
         return "piano"
-
-    # 5. Everything else (strings, cello, synth, crowd ambience, "other")
     return "other"
 
 
-def _is_duplicate_stem_role(role, seen_roles):
+def _is_duplicate_stem_role(role: str, seen_roles: set[str]) -> bool:
+    """Track seen stem roles within a pass and report duplicates (except multi-file drum kits)."""
+    if role == "drum_kit":
+        return False
     duplicate = role in seen_roles
     seen_roles.add(role)
     return duplicate
 
 
-def _atomic_download_file_with_retries(url, dest_path, max_retries=3, timeout=(15, 180), log_callback=print):
+def _extract_audio_from_zip(
+    zip_path: Path,
+    extract_dir: Path,
+    log_callback: Callable[[str], None] = print,
+) -> List[str]:
+    """Safely extract non-empty audio files from a ZIP archive using atomic writes."""
+    extracted: List[str] = []
+    extract_dir.mkdir(parents=True, exist_ok=True)
+    log_callback(f"[RUN] Extracting ZIP archive: {zip_path.name}")
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for member in zf.infolist():
+            if member.is_dir():
+                continue
+            safe_member = sanitize_windows_filename(member.filename)
+            if Path(safe_member).suffix.lower() not in AUDIO_EXTENSIONS:
+                continue
+            data = zf.read(member)
+            if not data:
+                log_callback(f"[INFO] Skipping 0-byte archive member: {safe_member}")
+                continue
+            out_member = extract_dir / safe_member
+            atomic_write_bytes(out_member, data)
+            extracted.append(str(out_member))
+    return extracted
+
+
+def stage_pass_stems(
+    song_workspace_dir: os.PathLike[str] | str,
+    unused_root_dir: os.PathLike[str] | str,
+    pass_id: str,
+    downloaded_files: Sequence[str],
+    keep_keywords: Optional[Sequence[str]] = None,
+    exclude_keywords: Optional[Sequence[str]] = None,
+    log_callback: Callable[[str], None] = print,
+) -> Dict[str, Any]:
+    """Stage target stems for a pass into ``song_workspace_dir`` and archive duplicates outside it.
+
+    Args:
+        song_workspace_dir: Active ``<Song>_Stems`` folder scanned by HMS Cleaner.
+        unused_root_dir: Sibling folder for archived redundant stems and ZIPs.
+        pass_id: Pass identifier prefix.
+        downloaded_files: Paths of downloaded audio or ZIP files.
+        keep_keywords: Optional keyword allowlist on lowercase basename.
+        exclude_keywords: Optional keyword blocklist on lowercase basename.
+        log_callback: Log sink callback.
+
+    Returns:
+        Dictionary ``{"kept": list[str], "archived": list[str], "isolated_drums": str | None}``.
     """
-    Streams a remote URL to '<dest_path>.part' with exponential retry backoff,
-    verifies Content-Length & non-zero bytes, and atomically swaps into dest_path.
+    exclude_list = list(exclude_keywords or [])
+    keep_list = list(keep_keywords or [])
+    kept: List[str] = []
+    archived: List[str] = []
+    isolated_drums: Optional[str] = None
+
+    try:
+        workspace = Path(song_workspace_dir)
+        pass_unused = Path(unused_root_dir) / pass_id
+        workspace.mkdir(parents=True, exist_ok=True)
+        pass_unused.mkdir(parents=True, exist_ok=True)
+
+        expanded_files: List[str] = []
+        for item in downloaded_files:
+            if not item:
+                continue
+            item_path = Path(item)
+            if not item_path.is_file() or item_path.stat().st_size <= 0:
+                continue
+            if item_path.suffix.lower() == ".zip":
+                expanded_files.extend(
+                    _extract_audio_from_zip(item_path, pass_unused / "_zip_extract", log_callback)
+                )
+                shutil.move(str(item_path), str(pass_unused / item_path.name))
+            else:
+                expanded_files.append(str(item_path))
+
+        for src_path in expanded_files:
+            fname = os.path.basename(src_path)
+            lower_name = fname.lower()
+            matches_keep = (not keep_list) or any(k in lower_name for k in keep_list)
+            matches_exclude = any(ex in lower_name for ex in exclude_list)
+
+            if matches_keep and not matches_exclude:
+                dest_name = f"{pass_id}_{fname}" if not fname.startswith(f"{pass_id}_") else fname
+                dest_path = str(workspace / dest_name)
+                shutil.move(src_path, dest_path)
+                kept.append(dest_path)
+                log_callback(f"[SUCCESS] [{pass_id}] Kept stem -> {dest_name}")
+                if "drum" in lower_name and pass_id != "pass4_drumsep":
+                    isolated_drums = dest_path
+            else:
+                arch_path = str(pass_unused / fname)
+                shutil.move(src_path, arch_path)
+                archived.append(arch_path)
+                log_callback(f"[INFO] [{pass_id}] Archived duplicate stem -> {pass_id}/{fname}")
+
+        return {"kept": kept, "archived": archived, "isolated_drums": isolated_drums}
+    except Exception as exc:
+        logger.exception("Failed staging stems for pass %s", pass_id)
+        log_callback(f"[ERROR] Failed staging stems for {pass_id}: {exc}")
+        return {"kept": kept, "archived": archived, "isolated_drums": isolated_drums}
+
+
+def list_destination_wavs(folder_path: os.PathLike[str] | str) -> List[Dict[str, Any]]:
+    """List destination WAV files with role and byte-size metadata deterministically.
+
+    Args:
+        folder_path: Target song stems folder.
+
+    Returns:
+        Case-insensitively sorted list of ``{"name", "full_path", "size", "role"}`` dicts.
     """
-    part_path = f"{dest_path}.part"
-    last_err = None
+    folder = Path(os.fspath(folder_path)).resolve()
+    if not folder.is_dir():
+        return []
+    entries: List[Dict[str, Any]] = []
+    for entry in folder.iterdir():
+        if entry.is_file() and entry.suffix.lower() == ".wav":
+            size = entry.stat().st_size
+            entries.append({
+                "name": entry.name,
+                "full_path": str(entry),
+                "size": size,
+                "role": classify_mvsep_stem_role(entry.name),
+            })
+    return sorted(entries, key=lambda item: item["name"].casefold())
+
+
+def write_stem_metadata(
+    source_file: Optional[os.PathLike[str] | str],
+    destination_dir: os.PathLike[str] | str,
+    log_callback: Callable[[str], None] = print,
+) -> Dict[str, str]:
+    """Atomically preserve song mix settings and recipe metadata alongside extracted stems.
+
+    Args:
+        source_file: Original full-mix audio path (or None during hash recovery).
+        destination_dir: Destination ``<Song>_Stems`` directory.
+        log_callback: Log sink callback.
+
+    Returns:
+        Dictionary with paths ``{"settings_path", "recipe_path"}``.
+    """
+    destination = Path(destination_dir).resolve()
+    destination.mkdir(parents=True, exist_ok=True)
+    source_path = Path(source_file).resolve() if source_file else None
+    song_name = source_path.stem if source_path else destination.name.removesuffix("_Stems")
+    if not song_name:
+        song_name = "Recovered_Stems"
+
+    settings_name = f"{song_name}_MIX_SETTINGS.json"
+    settings_parent = source_path.parent if source_path else destination
+    settings_candidates = list(settings_parent.glob("*_MIX_SETTINGS.json"))
+    settings_source = next(
+        (path for path in settings_candidates if path.name.casefold() == settings_name.casefold()),
+        settings_candidates[0] if settings_candidates else None,
+    )
+    if settings_source and settings_source.is_file() and settings_source.stat().st_size > 0:
+        settings_bytes = settings_source.read_bytes()
+    else:
+        settings_bytes = json.dumps({
+            "song_name": song_name,
+            "mix_style": "heavy",
+            "vocal_gate_db": -33.0,
+            "bus_weights": {"Vocals": 1.08, "Rhythm": 1.04, "Music": 0.90},
+            "vst_overrides": {},
+            "stem_overrides": {},
+        }, indent=2).encode("utf-8")
+
+    settings_path = atomic_write_bytes(destination / settings_name, settings_bytes)
+
+    recipe_path = destination / f"{song_name}.hms_recipe.json"
+    source_recipe = (
+        source_path.parent / f"{song_name}.hms_recipe.json"
+        if source_path else recipe_path
+    )
+    recipe: Dict[str, Any] = {}
+    existing_recipe = recipe_path if recipe_path.is_file() else source_recipe
+    if existing_recipe.is_file() and existing_recipe.stat().st_size > 0:
+        with existing_recipe.open("r", encoding="utf-8") as recipe_file:
+            loaded = json.load(recipe_file)
+        if not isinstance(loaded, dict):
+            raise ValueError(f"Invalid stem recipe object: {existing_recipe}")
+        recipe = loaded
+
+    recipe.setdefault("recipe_name", f"{song_name} HMS Stem Recipe")
+    recipe.setdefault("mix_settings", {})
+    recipe["stem_extraction"] = {
+        "source_file": str(source_path) if source_path else "",
+        "destination_dir": str(destination),
+        "wav_files": [item["name"] for item in list_destination_wavs(destination)],
+    }
+    written_recipe = atomic_write_bytes(recipe_path, json.dumps(recipe, indent=2).encode("utf-8"))
+    log_callback(f"[SUCCESS] Saved mix settings and recipe metadata in {destination}")
+    return {"settings_path": str(settings_path), "recipe_path": str(written_recipe)}
+
+
+# ==============================================================================
+# UPLOAD PRE-COMPRESSION & ATOMIC DOWNLOAD ENGINE
+# ==============================================================================
+def _prepare_upload_audio(
+    file_path: os.PathLike[str] | str,
+    log_callback: Callable[[str], None] = print,
+) -> Tuple[str, bool, str]:
+    """Losslessly pre-compress large (>15 MB) WAV files to temp FLAC before upload."""
+    path_str = str(file_path)
+    size_mb = os.path.getsize(path_str) / (1024 * 1024)
+    ext = os.path.splitext(path_str)[1].lower()
+    if ext != ".wav" or size_mb <= 15.0:
+        mime = "audio/flac" if ext == ".flac" else "audio/wav"
+        return path_str, False, mime
+    tmp_flac = ""
+    try:
+        import soundfile as sf
+        log_callback(f"[RUN] Pre-compressing {os.path.basename(path_str)} ({size_mb:.1f} MB WAV -> lossless FLAC)...")
+        data, sr = sf.read(path_str, dtype="float32", always_2d=True)
+        fd, tmp_flac = tempfile.mkstemp(suffix=".flac", prefix="hms_mp_upload_")
+        os.close(fd)
+        sf.write(tmp_flac, data, sr, format="FLAC", subtype="PCM_16")
+        if os.path.getsize(tmp_flac) <= 0:
+            raise IOError("Pre-compressed FLAC is 0 bytes.")
+        new_mb = os.path.getsize(tmp_flac) / (1024 * 1024)
+        log_callback(f"[SUCCESS] Lossless upload ready: {size_mb:.1f} MB -> {new_mb:.1f} MB")
+        return tmp_flac, True, "audio/flac"
+    except Exception as ex:
+        if tmp_flac and os.path.isfile(tmp_flac):
+            try:
+                os.remove(tmp_flac)
+            except OSError:
+                pass
+        log_callback(f"[INFO] FLAC pre-compression skipped ({ex}); uploading original WAV.")
+        return path_str, False, "audio/wav"
+
+
+def _atomic_download_file_with_retries(
+    url: str,
+    dest_path: os.PathLike[str] | str,
+    max_retries: int = 3,
+    timeout: Tuple[int, int] = (15, 180),
+    log_callback: Callable[[str], None] = print,
+) -> str:
+    """Stream a remote URL to ``<dest_path>.part``, verify bytes & fsync, and swap atomically."""
+    dest = Path(dest_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part_path = Path(f"{dest}.part")
+    last_err: Optional[Exception] = None
 
     for attempt in range(1, max(1, int(max_retries)) + 1):
         try:
-            # Remove any stale partial file before retrying
-            if os.path.isfile(part_path):
+            if part_path.is_file():
                 try:
-                    os.remove(part_path)
+                    part_path.unlink()
                 except OSError:
                     pass
 
-            log_callback(f"[RUN] Downloading '{os.path.basename(dest_path)}' (attempt {attempt}/{max_retries})...")
+            log_callback(f"[RUN] Downloading '{dest.name}' (attempt {attempt}/{max_retries})...")
             with requests.get(url, stream=True, timeout=timeout, allow_redirects=True) as resp:
                 resp.raise_for_status()
                 expected_len = resp.headers.get("Content-Length")
                 expected_bytes = int(expected_len) if (expected_len and expected_len.isdigit()) else None
 
                 bytes_written = 0
-                with open(part_path, "wb") as out_f:
+                with part_path.open("wb") as out_f:
                     for chunk in resp.iter_content(chunk_size=65536):
                         if chunk:
                             out_f.write(chunk)
                             bytes_written += len(chunk)
+                    out_f.flush()
+                    os.fsync(out_f.fileno())
 
             if bytes_written <= 0:
                 raise IOError("Downloaded 0 bytes from server.")
             if expected_bytes is not None and bytes_written < expected_bytes:
                 raise IOError(f"Truncated download: got {bytes_written} of {expected_bytes} expected bytes.")
 
-            # Atomic rename guarantees half-written WAVs never appear in the stem workspace
-            os.replace(part_path, dest_path)
-            log_callback(
-                f"[SUCCESS] Saved '{os.path.basename(dest_path)}' ({bytes_written / (1024 * 1024):.2f} MB)"
-            )
-            return dest_path
-
+            os.replace(part_path, dest)
+            log_callback(f"[SUCCESS] Saved '{dest.name}' ({bytes_written / (1024 * 1024):.2f} MB)")
+            return str(dest)
         except Exception as ex:
             last_err = ex
-            log_callback(f"[ERROR] Download attempt {attempt}/{max_retries} failed for '{os.path.basename(dest_path)}': {ex}")
-            if os.path.isfile(part_path):
+            logger.warning("Download attempt %d/%d failed for %s: %s", attempt, max_retries, dest.name, ex)
+            log_callback(f"[ERROR] Download attempt {attempt}/{max_retries} failed for '{dest.name}': {ex}")
+            if part_path.is_file():
                 try:
-                    os.remove(part_path)
+                    part_path.unlink()
                 except OSError:
                     pass
             if attempt < max_retries:
@@ -949,58 +958,36 @@ def _atomic_download_file_with_retries(url, dest_path, max_retries=3, timeout=(1
     raise RuntimeError(f"Failed downloading '{url}' after {max_retries} attempt(s): {last_err}")
 
 
-# ==============================================================================
-# FUNCTION 3: BULLETPROOF MVSEP DOWNLOADER + INDIVIDUAL STEM FILTER
-# ==============================================================================
 def download_mvsep_job_stems(
-    job_hash,
-    song_workspace_dir,
-    unused_root_dir,
-    pass_id="manual_recover",
-    keep_stems=None,
-    temp_feed_drums_only=False,
-    api_get_url=MVSEP_API_GET_URL,
-    max_retries=3,
-    request_timeout=(15, 180),
-    log_callback=print,
-):
-    """
-    Fetches finished file links for an MVSep job hash, downloads them safely via
-    atomic .part writes with 3x retry backoff, extracts any .zip archives, and
-    stages ONLY the individual stems matching keep_stems into song_workspace_dir.
+    job_hash: str,
+    song_workspace_dir: os.PathLike[str] | str,
+    unused_root_dir: os.PathLike[str] | str,
+    pass_id: str = "manual_recover",
+    keep_stems: Optional[Sequence[str]] = None,
+    temp_feed_drums_only: bool = False,
+    api_get_url: str = MVSEP_API_GET_URL,
+    max_retries: int = 3,
+    request_timeout: Tuple[int, int] = (15, 180),
+    log_callback: Callable[[str], None] = print,
+) -> Dict[str, Any]:
+    """Fetch finished MVSep job links, download atomically with retries, and stage kept stems.
 
     Args:
-        job_hash (str): MVSep job hash returned by /api/separation/create.
-        song_workspace_dir (str): Active <Song_Name>_Stems folder for HMS Cleaner.
-        unused_root_dir (str): Sibling <Song_Name>_Stems_Unused_Passes folder.
-        pass_id (str): Prefix / subfolder label for this pass (e.g. 'pass_6stem_sw').
-        keep_stems (list[str] | None): Canonical stems to keep (e.g. ['vocals', 'guitar']).
-            If None, keeps ALL downloaded audio stems.
-        temp_feed_drums_only (bool): When True, still records isolated_drums path
-            even if 'drums' is archived into unused_root_dir (for follow-up DrumSep).
-        api_get_url (str): Overrideable MVSep /api/separation/get endpoint (for testing).
-        max_retries (int): Max HTTP retry attempts per metadata/file call.
-        request_timeout (tuple[int, int]): (connect_timeout, read_timeout) seconds.
-        log_callback (callable): Logger callback.
+        job_hash: MVSep job hash from ``/api/separation/create``.
+        song_workspace_dir: Active ``<Song>_Stems`` folder.
+        unused_root_dir: Sibling folder for unselected/duplicate stems and archives.
+        pass_id: Prefix and archive subfolder for this pass.
+        keep_stems: Canonical roles to keep; ``None`` keeps all non-duplicate stems.
+        temp_feed_drums_only: Record archived drums path for follow-up DrumSep pass.
+        api_get_url: Overrideable status endpoint (for tests).
+        max_retries: Max retry attempts for metadata & file downloads.
+        request_timeout: ``(connect, read)`` timeout seconds.
+        log_callback: Log sink callback.
 
     Returns:
-        dict: {
-            "ok": bool,
-            "status": str,            # "done", "waiting", "processing", "failed", "error"
-            "kept": list[str],        # Final staged paths inside song_workspace_dir
-            "archived": list[str],    # Unselected stem paths inside unused_root_dir
-            "isolated_drums": str | None,
-            "error": str,
-        }
+        Dictionary ``{"ok", "status", "kept", "archived", "isolated_drums", "error"}``.
     """
-    log_callback("=" * 75)
-    log_callback(
-        f"[RUN] Function 3: Fetching MVSep job '{job_hash}' "
-        f"(pass={pass_id}, keep_stems={keep_stems})"
-    )
-    log_callback("=" * 75)
-
-    result = {
+    result: Dict[str, Any] = {
         "ok": False,
         "status": "error",
         "kept": [],
@@ -1016,9 +1003,8 @@ def download_mvsep_job_stems(
             log_callback(f"[ERROR] {result['error']}")
             return result
 
-        # --- Phase 1: Fetch job metadata from MVSep with retry ---
-        meta_json = None
-        last_meta_err = None
+        meta_json: Optional[Dict[str, Any]] = None
+        last_meta_err: Optional[Exception] = None
         for attempt in range(1, max(1, int(max_retries)) + 1):
             try:
                 resp = requests.get(api_get_url, params={"hash": clean_hash}, timeout=request_timeout)
@@ -1047,8 +1033,7 @@ def download_mvsep_job_stems(
             log_callback(f"{level} {msg}")
             return result
 
-        # --- Phase 2: Collect download URLs (handles data.files, top-level files, or data.link ZIP) ---
-        download_specs = []
+        download_specs: List[Tuple[str, str]] = []
         raw_files = data_block.get("files") or meta_json.get("files") or []
         if isinstance(raw_files, list) and raw_files:
             for idx, entry in enumerate(raw_files, start=1):
@@ -1057,7 +1042,6 @@ def download_mvsep_job_stems(
                 url = entry.get("url") or entry.get("link") or entry.get("download_url")
                 if not url:
                     continue
-                # Prefer explicit filename from MVSep JSON, falling back to URL path basename
                 raw_name = (
                     entry.get("download")
                     or entry.get("name")
@@ -1078,123 +1062,750 @@ def download_mvsep_job_stems(
             log_callback(f"[ERROR] {result['error']}")
             return result
 
-        # --- Phase 3: Download atomically into a temp staging dir outside song_workspace_dir ---
-        os.makedirs(song_workspace_dir, exist_ok=True)
-        pass_unused_dir = os.path.join(unused_root_dir, pass_id)
-        tmp_dl_dir = os.path.join(pass_unused_dir, "_dl_staging")
-        os.makedirs(tmp_dl_dir, exist_ok=True)
+        workspace = Path(song_workspace_dir)
+        pass_unused = Path(unused_root_dir) / pass_id
+        tmp_dl_dir = pass_unused / "_dl_staging"
+        workspace.mkdir(parents=True, exist_ok=True)
+        tmp_dl_dir.mkdir(parents=True, exist_ok=True)
 
-        downloaded_paths = []
+        downloaded_paths: List[str] = []
         for url, safe_name in download_specs:
-            target_file = os.path.join(tmp_dl_dir, safe_name)
             saved = _atomic_download_file_with_retries(
                 url=url,
-                dest_path=target_file,
+                dest_path=tmp_dl_dir / safe_name,
                 max_retries=max_retries,
                 timeout=request_timeout,
                 log_callback=log_callback,
             )
             downloaded_paths.append(saved)
 
-        # --- Phase 4: Expand any downloaded ZIP archives safely ---
-        expanded_audio_files = []
-        for fpath in downloaded_paths:
-            if fpath.lower().endswith(".zip"):
-                extract_dir = os.path.join(pass_unused_dir, "_zip_extracted")
-                os.makedirs(extract_dir, exist_ok=True)
-                log_callback(f"[RUN] Extracting ZIP archive: {os.path.basename(fpath)}")
-                with zipfile.ZipFile(fpath, "r") as zf:
-                    for member in zf.infolist():
-                        if member.is_dir():
-                            continue
-                        safe_member = sanitize_windows_filename(member.filename)
-                        ext = os.path.splitext(safe_member)[1].lower()
-                        if ext not in AUDIO_EXTENSIONS:
-                            continue
-                        out_member = os.path.join(extract_dir, safe_member)
-                        with zf.open(member) as src_f, open(out_member, "wb") as dst_f:
-                            shutil.copyfileobj(src_f, dst_f)
-                        expanded_audio_files.append(out_member)
-                # Keep original ZIP archived outside workspace
-                shutil.move(fpath, os.path.join(pass_unused_dir, os.path.basename(fpath)))
+        expanded_audio_files: List[str] = []
+        for fpath_str in downloaded_paths:
+            fpath = Path(fpath_str)
+            if fpath.suffix.lower() == ".zip":
+                expanded_audio_files.extend(
+                    _extract_audio_from_zip(fpath, pass_unused / "_zip_extracted", log_callback)
+                )
+                shutil.move(str(fpath), str(pass_unused / fpath.name))
             else:
-                expanded_audio_files.append(fpath)
+                expanded_audio_files.append(str(fpath))
 
-        # --- Phase 5: Filter strictly by user's selected individual stems ---
-        keep_set = {str(s).strip().lower() for s in keep_stems} if keep_stems is not None else None
+        staged = _stage_classified_stems(
+            expanded_audio_files=expanded_audio_files,
+            workspace=workspace,
+            pass_unused=pass_unused,
+            pass_id=pass_id,
+            keep_stems=keep_stems,
+            temp_feed_drums_only=temp_feed_drums_only,
+            log_callback=log_callback,
+        )
+        result["kept"] = staged["kept"]
+        result["archived"] = staged["archived"]
+        result["isolated_drums"] = staged["isolated_drums"]
 
-        kept_roles = set()
-        for src_audio in expanded_audio_files:
-            fname = os.path.basename(src_audio)
-            role = classify_mvsep_stem_role(fname)
-            should_keep = (keep_set is None) or (role in keep_set)
-            duplicate_role = should_keep and _is_duplicate_stem_role(role, kept_roles)
-
-            if should_keep and not duplicate_role:
-                dest_name = f"{pass_id}_{fname}" if not fname.startswith(f"{pass_id}_") else fname
-                dest_path = os.path.join(song_workspace_dir, dest_name)
-                shutil.move(src_audio, dest_path)
-                result["kept"].append(dest_path)
-                kept_roles.add(role)
-                log_callback(f"[SUCCESS] [{role.upper():<12}] KEPT     -> {dest_name}")
-                if role == "drums" and pass_id != "pass4_drumsep":
-                    result["isolated_drums"] = dest_path
-            else:
-                arch_path = os.path.join(pass_unused_dir, fname)
-                shutil.move(src_audio, arch_path)
-                result["archived"].append(arch_path)
-                quarantine_note = " DUPLICATE" if duplicate_role else ""
-                log_callback(f"[INFO]    [{role.upper():<12}] ARCHIVED{quarantine_note} -> {pass_id}/{fname}")
-                # Preserve isolated drums path even when archived if needed as DrumSep input
-                if role == "drums" and (temp_feed_drums_only or result["isolated_drums"] is None):
-                    result["isolated_drums"] = arch_path
-
-        # Clean empty temp staging directory
         shutil.rmtree(tmp_dl_dir, ignore_errors=True)
-
         result["ok"] = True
         log_callback(
-            f"[SUCCESS] Function 3 complete: kept={len(result['kept'])} stem(s), "
-            f"archived={len(result['archived'])} stem(s) -> {song_workspace_dir}"
+            f"[SUCCESS] Staged kept={len(result['kept'])} stem(s), "
+            f"archived={len(result['archived'])} stem(s) -> {workspace}"
         )
         return result
-
     except Exception as ex:
+        logger.exception("download_mvsep_job_stems failed for job %s", job_hash)
         result["error"] = str(ex)
-        log_callback(f"[ERROR] Function 3 failed for job '{job_hash}': {ex}")
-        log_callback(traceback.format_exc())
+        log_callback(f"[ERROR] Failed downloading MVSep job '{job_hash}': {ex}")
         return result
 
 
+def _stage_classified_stems(
+    *,
+    expanded_audio_files: Sequence[str],
+    workspace: Path,
+    pass_unused: Path,
+    pass_id: str,
+    keep_stems: Optional[Sequence[str]],
+    temp_feed_drums_only: bool = False,
+    log_callback: Callable[[str], None] = print,
+) -> Dict[str, Any]:
+    """Classify, deduplicate, keep, or quarantine audio stems into ``workspace``."""
+    workspace.mkdir(parents=True, exist_ok=True)
+    pass_unused.mkdir(parents=True, exist_ok=True)
+    keep_set = {str(s).strip().lower() for s in keep_stems} if keep_stems is not None else None
+    kept_roles: set[str] = set()
+    kept: List[str] = []
+    archived: List[str] = []
+    isolated_drums: Optional[str] = None
+
+    for src_audio in expanded_audio_files:
+        src_path = Path(src_audio)
+        if not src_path.is_file() or src_path.stat().st_size <= 0:
+            continue
+        fname = sanitize_windows_filename(src_path.name)
+        role = classify_mvsep_stem_role(fname)
+        should_keep = (keep_set is None) or (role in keep_set)
+        duplicate_role = should_keep and _is_duplicate_stem_role(role, kept_roles)
+
+        if should_keep and not duplicate_role:
+            dest_name = f"{pass_id}_{fname}" if not fname.startswith(f"{pass_id}_") else fname
+            dest_path = str(workspace / dest_name)
+            shutil.move(str(src_path), dest_path)
+            kept.append(dest_path)
+            log_callback(f"[SUCCESS] [{role.upper():<12}] KEPT     -> {dest_name}")
+            if role == "drums" and pass_id != "pass4_drumsep":
+                isolated_drums = dest_path
+        else:
+            arch_path = str(pass_unused / fname)
+            shutil.move(str(src_path), arch_path)
+            archived.append(arch_path)
+            quarantine_note = " DUPLICATE" if duplicate_role else ""
+            log_callback(f"[INFO]    [{role.upper():<12}] ARCHIVED{quarantine_note} -> {pass_id}/{fname}")
+            if role == "drums" and (temp_feed_drums_only or isolated_drums is None):
+                isolated_drums = arch_path
+
+    return {"kept": kept, "archived": archived, "isolated_drums": isolated_drums}
 
 
-def _attach_individual_stem_picker_to_runner():
-    import os as _os
-    import shutil as _shutil
-    import threading as _threading
-    import traceback as _tb
-    import requests as _requests
-    import hms_stem_engine as _spe
+# ==============================================================================
+# SEPARATION PROVIDER INTERFACE (EXTENSIBLE FOR PHASE 4C OFFLINE BACKEND)
+# ==============================================================================
+class SeparationProvider:
+    """Abstract provider interface for executing a single separation pass."""
 
-    def _start_selected_stems(
+    provider_id: str = "base"
+
+    def is_available(self) -> Tuple[bool, str]:
+        """Return ``(available, detail)`` describing runtime readiness."""
+        return False, "Abstract provider."
+
+    def execute_pass(
         self,
-        api_token,
-        song_file_path,
-        selected_stems,
-        quality_mode="fast",
-        output_format=1,
-        auto_clean=True,
-        mix_style="auto",
-        target_dir=None,
-        free_tier_safe=True,
-    ):
-        if not api_token or not str(api_token).strip():
-            return {"status": "error", "message": "Missing MVSep API token. Save your token in the API Vault first."}
-        if not song_file_path or not _os.path.isfile(song_file_path):
-            return {"status": "error", "message": f"Audio file not found: {song_file_path}"}
+        *,
+        api_token: str,
+        audio_path: str,
+        pass_spec: Dict[str, Any],
+        output_format: int,
+        workspace_dir: str,
+        unused_root_dir: str,
+        cancel_event: threading.Event,
+        log_callback: Callable[[str], None] = print,
+        on_job_hash: Optional[Callable[[str, str], None]] = None,
+    ) -> Dict[str, Any]:
+        """Execute a single pass and stage resulting stems into ``workspace_dir``."""
+        raise NotImplementedError
 
-        # Build & validate 100% Free-Tier minimum pass plan for exact user-checked stems
-        plan = _spe.plan_selected_stems(
+
+class MVSepCloudProvider(SeparationProvider):
+    """Default MVSep cloud separation provider with Free-Tier safe sequential execution."""
+
+    provider_id: str = "mvsep_cloud"
+
+    def __init__(
+        self,
+        api_create_url: str = API_CREATE_URL,
+        api_get_url: str = API_GET_URL,
+        poll_interval: int = POLL_INTERVAL_SECONDS,
+        max_poll_seconds: int = MAX_POLL_SECONDS,
+    ) -> None:
+        self.api_create_url = api_create_url
+        self.api_get_url = api_get_url
+        self.poll_interval = poll_interval
+        self.max_poll_seconds = max_poll_seconds
+
+    def is_available(self) -> Tuple[bool, str]:
+        """Check whether MVSep cloud client dependencies are available."""
+        return True, "MVSep Cloud API provider ready."
+
+    def _submit_job(
+        self,
+        api_token: str,
+        audio_path: str,
+        pass_spec: Dict[str, Any],
+        output_format: int,
+        log_callback: Callable[[str], None],
+    ) -> str:
+        """Pre-compress if needed and submit a separation job to MVSep."""
+        upload_path, is_temp, mime = _prepare_upload_audio(audio_path, log_callback)
+        try:
+            form_data: Dict[str, str] = {
+                "api_token": api_token,
+                "sep_type": str(pass_spec["sep_type"]),
+                "output_format": str(output_format),
+            }
+            if pass_spec.get("add_opt1") not in (None, ""):
+                form_data["add_opt1"] = str(pass_spec["add_opt1"])
+            if pass_spec.get("add_opt2") not in (None, ""):
+                form_data["add_opt2"] = str(pass_spec["add_opt2"])
+
+            base = os.path.splitext(os.path.basename(audio_path))[0]
+            ext = os.path.splitext(upload_path)[1].lower()
+            with open(upload_path, "rb") as fh:
+                resp = requests.post(
+                    self.api_create_url,
+                    data=form_data,
+                    files={"audiofile": (f"{base}{ext}", fh, mime)},
+                    timeout=UPLOAD_SOCKET_TIMEOUT,
+                )
+            if resp.status_code != 200:
+                raise RuntimeError(f"MVSep create HTTP {resp.status_code}: {resp.text[:300]}")
+            rj = resp.json()
+            if not rj.get("success"):
+                raise RuntimeError(rj.get("data", {}).get("message", "MVSep rejected separation job."))
+            return str(rj["data"]["hash"])
+        finally:
+            if is_temp and os.path.isfile(upload_path):
+                try:
+                    os.remove(upload_path)
+                except OSError:
+                    pass
+
+    def _poll_until_done(
+        self,
+        job_hash: str,
+        cancel_event: threading.Event,
+        log_callback: Callable[[str], None],
+    ) -> bool:
+        """Poll MVSep status until ``done`` or cancelled; raises on failure/timeout."""
+        poll_started = time.monotonic()
+        while not cancel_event.is_set():
+            if time.monotonic() - poll_started > self.max_poll_seconds:
+                raise TimeoutError(f"MVSep job {job_hash} exceeded the {self.max_poll_seconds}-second polling limit.")
+            if cancel_event.wait(self.poll_interval):
+                return False
+            try:
+                poll = requests.get(self.api_get_url, params={"hash": job_hash}, timeout=REQUEST_TIMEOUT)
+                if poll.status_code != 200:
+                    log_callback(f"[INFO] Poll HTTP {poll.status_code}; retrying...")
+                    continue
+                pj = poll.json()
+            except Exception as pex:
+                log_callback(f"[INFO] Transient poll error ({pex}); retrying...")
+                continue
+
+            status = str(pj.get("status") or "unknown").lower()
+            dblock = pj.get("data") if isinstance(pj.get("data"), dict) else {}
+            if status == "waiting":
+                log_callback(
+                    f"[INFO] Queue WAITING (order={dblock.get('current_order', '?')}, "
+                    f"ahead={dblock.get('queue_count', '?')} | hash={job_hash})"
+                )
+            elif status in ("processing", "distributing", "merging"):
+                log_callback(f"[INFO] GPU Status: {status.upper()} (hash={job_hash})...")
+            elif status == "done":
+                return True
+            elif status in ("failed", "not_found"):
+                raise RuntimeError(dblock.get("message", f"MVSep job failed (status={status})"))
+        return False
+
+    def execute_pass(
+        self,
+        *,
+        api_token: str,
+        audio_path: str,
+        pass_spec: Dict[str, Any],
+        output_format: int,
+        workspace_dir: str,
+        unused_root_dir: str,
+        cancel_event: threading.Event,
+        log_callback: Callable[[str], None] = print,
+        on_job_hash: Optional[Callable[[str, str], None]] = None,
+    ) -> Dict[str, Any]:
+        """Submit, poll, and atomically download/stage a single MVSep cloud pass."""
+        pid = str(pass_spec["pass_id"])
+        job_hash = self._submit_job(api_token, audio_path, pass_spec, output_format, log_callback)
+        if on_job_hash:
+            on_job_hash(pid, job_hash)
+        log_callback(f"[SUCCESS] Job accepted! Hash={job_hash} (saveable for instant recovery). Polling every {self.poll_interval}s...")
+
+        if not self._poll_until_done(job_hash, cancel_event, log_callback):
+            return {"ok": False, "status": "cancelled", "kept": [], "archived": [], "isolated_drums": None, "job_hash": job_hash}
+
+        dl_res = download_mvsep_job_stems(
+            job_hash=job_hash,
+            song_workspace_dir=workspace_dir,
+            unused_root_dir=unused_root_dir,
+            pass_id=pid,
+            keep_stems=pass_spec.get("keep_stems"),
+            temp_feed_drums_only=bool(pass_spec.get("temp_feed_drums_only", False)),
+            api_get_url=self.api_get_url,
+            max_retries=3,
+            log_callback=log_callback,
+        )
+        dl_res["job_hash"] = job_hash
+        return dl_res
+
+
+LOCAL_AUDIO_SEPARATOR_MODELS: Dict[int, str] = {
+    40: "model_bs_roformer_ep_317_sdr_12.9755.ckpt",
+    63: "htdemucs_6s.yaml",
+    20: "htdemucs_ft.yaml",
+    37: "MDX23C-DrumSep-aufr33-jarredou.ckpt",
+    49: "mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt",
+}
+
+LOCAL_FORMAT_NAMES: Dict[int, str] = {
+    0: "MP3",
+    1: "WAV",
+    2: "FLAC",
+}
+
+
+class LocalAudioSeparatorProvider(SeparationProvider):
+    """Optional offline stem separation provider powered by ``python-audio-separator``.
+
+    Uses lazy imports so core HMS Studio Suite runs with zero hard dependency on
+    PyTorch/ONNX/audio-separator unless the user opts into local offline mode.
+    """
+
+    provider_id: str = "local_audio_separator"
+
+    def __init__(
+        self,
+        model_dir: Optional[os.PathLike[str] | str] = None,
+        model_map: Optional[Dict[int, str]] = None,
+        separator_factory: Optional[Callable[..., Any]] = None,
+    ) -> None:
+        local_appdata = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        default_cache = Path(local_appdata) / "HMS Studio Suite" / "audio_separator_models"
+        self.model_dir = Path(model_dir) if model_dir else default_cache
+        self.model_map = dict(LOCAL_AUDIO_SEPARATOR_MODELS)
+        if model_map:
+            self.model_map.update(model_map)
+        self._separator_factory = separator_factory
+
+    def is_available(self) -> Tuple[bool, str]:
+        """Return whether the optional ``audio_separator`` package (or injected factory) is ready."""
+        if self._separator_factory is not None:
+            return True, "Local audio-separator provider ready (injected factory)."
+        if importlib.util.find_spec("audio_separator") is not None:
+            return True, f"Local offline audio-separator ready (models: {self.model_dir})."
+        return (
+            False,
+            "Optional local backend 'audio-separator' is not installed. "
+            "Install with: pip install \"audio-separator[cpu]\" (or \"audio-separator[gpu]\").",
+        )
+
+    def _resolve_model_filename(self, sep_type: int) -> str:
+        return self.model_map.get(int(sep_type), self.model_map[63])
+
+    def execute_pass(
+        self,
+        *,
+        api_token: str,
+        audio_path: str,
+        pass_spec: Dict[str, Any],
+        output_format: int,
+        workspace_dir: str,
+        unused_root_dir: str,
+        cancel_event: threading.Event,
+        log_callback: Callable[[str], None] = print,
+        on_job_hash: Optional[Callable[[str, str], None]] = None,
+    ) -> Dict[str, Any]:
+        """Run one offline pass via ``audio_separator.separator.Separator`` and stage kept stems."""
+        available, detail = self.is_available()
+        if not available:
+            return {"ok": False, "status": "unavailable", "kept": [], "archived": [], "isolated_drums": None, "error": detail}
+        if cancel_event.is_set():
+            return {"ok": False, "status": "cancelled", "kept": [], "archived": [], "isolated_drums": None, "error": "Cancelled."}
+
+        pid = str(pass_spec["pass_id"])
+        sep_type = int(pass_spec.get("sep_type", 63))
+        model_name = self._resolve_model_filename(sep_type)
+        fmt_name = LOCAL_FORMAT_NAMES.get(int(output_format), "WAV")
+        workspace = Path(workspace_dir)
+        pass_unused = Path(unused_root_dir) / pid
+        local_staging = pass_unused / "_local_staging"
+        local_staging.mkdir(parents=True, exist_ok=True)
+
+        try:
+            if self._separator_factory is not None:
+                separator = self._separator_factory(
+                    output_dir=str(local_staging),
+                    output_format=fmt_name,
+                    model_file_dir=str(self.model_dir),
+                )
+            else:
+                self.model_dir.mkdir(parents=True, exist_ok=True)
+                from audio_separator.separator import Separator
+                separator = Separator(
+                    output_dir=str(local_staging),
+                    output_format=fmt_name,
+                    model_file_dir=str(self.model_dir),
+                )
+
+            log_callback(f"[RUN] [LOCAL] Loading model '{model_name}' (format={fmt_name})...")
+            separator.load_model(model_filename=model_name)
+            if cancel_event.is_set():
+                return {"ok": False, "status": "cancelled", "kept": [], "archived": [], "isolated_drums": None}
+
+            log_callback(f"[RUN] [LOCAL] Separating '{os.path.basename(audio_path)}' offline...")
+            raw_outputs = separator.separate(audio_path) or []
+
+            resolved_outputs: List[str] = []
+            for item in raw_outputs:
+                p = Path(item)
+                if not p.is_absolute():
+                    p = local_staging / p
+                if p.is_file() and p.stat().st_size > 0:
+                    resolved_outputs.append(str(p))
+
+            if not resolved_outputs:
+                raise RuntimeError(f"Local separator produced 0 non-empty audio files for model '{model_name}'.")
+
+            staged = _stage_classified_stems(
+                expanded_audio_files=resolved_outputs,
+                workspace=workspace,
+                pass_unused=pass_unused,
+                pass_id=pid,
+                keep_stems=pass_spec.get("keep_stems"),
+                temp_feed_drums_only=bool(pass_spec.get("temp_feed_drums_only", False)),
+                log_callback=log_callback,
+            )
+            shutil.rmtree(local_staging, ignore_errors=True)
+            log_callback(
+                f"[SUCCESS] [LOCAL] Staged kept={len(staged['kept'])} stem(s), "
+                f"archived={len(staged['archived'])} stem(s) -> {workspace}"
+            )
+            return {
+                "ok": True,
+                "status": "done",
+                "kept": staged["kept"],
+                "archived": staged["archived"],
+                "isolated_drums": staged["isolated_drums"],
+                "job_hash": f"local:{model_name}",
+                "provider_used": self.provider_id,
+            }
+        except Exception as exc:
+            logger.exception("LocalAudioSeparatorProvider failed on pass %s", pid)
+            shutil.rmtree(local_staging, ignore_errors=True)
+            return {
+                "ok": False,
+                "status": "error",
+                "kept": [],
+                "archived": [],
+                "isolated_drums": None,
+                "error": str(exc),
+            }
+
+
+class AutoFallbackSeparationProvider(SeparationProvider):
+    """Cloud-first provider that falls back to ``LocalAudioSeparatorProvider`` when available."""
+
+    provider_id: str = "auto_fallback"
+
+    def __init__(
+        self,
+        cloud_provider: Optional[SeparationProvider] = None,
+        local_provider: Optional[SeparationProvider] = None,
+    ) -> None:
+        self.cloud_provider: SeparationProvider = cloud_provider or MVSepCloudProvider()
+        self.local_provider: SeparationProvider = local_provider or LocalAudioSeparatorProvider()
+
+    def is_available(self) -> Tuple[bool, str]:
+        local_ok, _ = self.local_provider.is_available()
+        return True, (
+            "Auto Fallback ready (MVSep Cloud + Local offline fallback installed)."
+            if local_ok
+            else "Auto Fallback ready (MVSep Cloud active; local offline audio-separator not installed)."
+        )
+
+    def execute_pass(
+        self,
+        *,
+        api_token: str,
+        audio_path: str,
+        pass_spec: Dict[str, Any],
+        output_format: int,
+        workspace_dir: str,
+        unused_root_dir: str,
+        cancel_event: threading.Event,
+        log_callback: Callable[[str], None] = print,
+        on_job_hash: Optional[Callable[[str, str], None]] = None,
+    ) -> Dict[str, Any]:
+        local_ok, local_detail = self.local_provider.is_available()
+        if str(api_token or "").strip():
+            try:
+                cloud_res = self.cloud_provider.execute_pass(
+                    api_token=api_token,
+                    audio_path=audio_path,
+                    pass_spec=pass_spec,
+                    output_format=output_format,
+                    workspace_dir=workspace_dir,
+                    unused_root_dir=unused_root_dir,
+                    cancel_event=cancel_event,
+                    log_callback=log_callback,
+                    on_job_hash=on_job_hash,
+                )
+                if cloud_res.get("ok") or cloud_res.get("status") == "cancelled":
+                    return cloud_res
+                cloud_err = cloud_res.get("error", "MVSep Cloud pass failed.")
+            except Exception as exc:
+                cloud_err = str(exc)
+
+            if not local_ok:
+                return {
+                    "ok": False,
+                    "status": "error",
+                    "kept": [],
+                    "archived": [],
+                    "isolated_drums": None,
+                    "error": f"MVSep Cloud failed ({cloud_err}) and local fallback unavailable ({local_detail}).",
+                }
+            log_callback(f"[INFO] MVSep Cloud failed ({cloud_err}); falling back to local offline audio-separator...")
+        elif not local_ok:
+            return {
+                "ok": False,
+                "status": "error",
+                "kept": [],
+                "archived": [],
+                "isolated_drums": None,
+                "error": f"Missing MVSep API token and local fallback unavailable ({local_detail}).",
+            }
+        else:
+            log_callback("[INFO] No MVSep API token provided; routing pass directly to local offline audio-separator...")
+
+        return self.local_provider.execute_pass(
+            api_token="",
+            audio_path=audio_path,
+            pass_spec=pass_spec,
+            output_format=output_format,
+            workspace_dir=workspace_dir,
+            unused_root_dir=unused_root_dir,
+            cancel_event=cancel_event,
+            log_callback=log_callback,
+            on_job_hash=on_job_hash,
+        )
+
+
+def resolve_separation_provider(engine_mode: str = "mvsep_cloud") -> SeparationProvider:
+    """Resolve an engine mode string into its corresponding ``SeparationProvider``."""
+    mode = str(engine_mode or "mvsep_cloud").strip().lower()
+    if mode in ("local_offline", "local", "local_audio_separator", "offline"):
+        return LocalAudioSeparatorProvider()
+    if mode in ("auto_fallback", "auto"):
+        return AutoFallbackSeparationProvider()
+    return MVSepCloudProvider()
+
+
+def get_available_separation_providers() -> Dict[str, Any]:
+    """Return runtime availability metadata for cloud, local offline, and auto-fallback providers."""
+    cloud = MVSepCloudProvider()
+    local = LocalAudioSeparatorProvider()
+    auto = AutoFallbackSeparationProvider(cloud_provider=cloud, local_provider=local)
+    cloud_ok, cloud_msg = cloud.is_available()
+    local_ok, local_msg = local.is_available()
+    auto_ok, auto_msg = auto.is_available()
+    return {
+        "mvsep_cloud": {"available": cloud_ok, "detail": cloud_msg, "requires_token": True},
+        "local_offline": {"available": local_ok, "detail": local_msg, "requires_token": False},
+        "auto_fallback": {"available": auto_ok, "detail": auto_msg, "requires_token": not local_ok},
+    }
+
+
+# ==============================================================================
+# SEQUENTIAL 1-AT-A-TIME STEM QUEUE RUNNER
+# ==============================================================================
+class SequentialMVSepQueueRunner:
+    """Execute separation passes strictly sequentially (max 1 concurrent job).
+
+    Supports both legacy recipe-ID calls (``start_multipass``) and unified
+    individual-stem calls (``start_selected_stems``) through one shared atomic
+    execution pipeline.
+    """
+
+    def __init__(self, provider: Optional[SeparationProvider] = None) -> None:
+        self._injected_provider: Optional[SeparationProvider] = provider
+        self._provider: SeparationProvider = provider or MVSepCloudProvider()
+        self._job_lock = threading.Lock()
+        self._cancel_event = threading.Event()
+        self._state_lock = threading.Lock()
+        self._state: Dict[str, Any] = {
+            "running": False,
+            "provider": self._provider.provider_id,
+            "engine_mode": "mvsep_cloud",
+            "free_tier_safe": True,
+            "current_pass_index": 0,
+            "total_passes": 0,
+            "current_pass_label": "",
+            "song_workspace_dir": "",
+            "last_job_hash": "",
+            "pass_hashes": [],
+            "selected_stems": [],
+            "error": "",
+            "logs": [],
+        }
+
+    def _select_provider_for_run(self, engine_mode: str, api_token: str) -> Tuple[Optional[SeparationProvider], str]:
+        """Select and validate the provider for a single queued job."""
+        clean_mode = str(engine_mode or "mvsep_cloud").strip().lower()
+        if self._injected_provider is not None:
+            provider = self._injected_provider
+        else:
+            provider = resolve_separation_provider(clean_mode)
+
+        available, detail = provider.is_available()
+        if not available:
+            return None, detail
+
+        needs_token = provider.provider_id == "mvsep_cloud"
+        if provider.provider_id == "auto_fallback" and not str(api_token or "").strip():
+            local_ok, local_detail = LocalAudioSeparatorProvider().is_available()
+            if not local_ok:
+                return None, f"Missing MVSep API token and local offline fallback is unavailable ({local_detail})."
+        elif needs_token and not str(api_token or "").strip():
+            return None, "Missing MVSep API token. Save your token in the API Vault first (or switch to Local Offline mode)."
+
+        return provider, ""
+
+    def _log(self, msg: str) -> None:
+        print(msg)
+        with self._state_lock:
+            self._state["logs"].append(msg)
+            if len(self._state["logs"]) > 250:
+                self._state["logs"] = self._state["logs"][-250:]
+
+    def get_status(self) -> Dict[str, Any]:
+        """Return a thread-safe snapshot of the active separation queue state."""
+        with self._state_lock:
+            return {
+                **self._state,
+                "logs": list(self._state["logs"]),
+                "pass_hashes": list(self._state["pass_hashes"]),
+                "selected_stems": list(self._state["selected_stems"]),
+            }
+
+    def cancel(self) -> Dict[str, str]:
+        """Signal the active worker to stop after the in-flight HTTP call finishes."""
+        self._cancel_event.set()
+        self._log("[INFO] Cancellation requested. Stopping after active request returns.")
+        return {"status": "ok", "message": "Cancellation signal sent."}
+
+    def start_multipass(
+        self,
+        api_token: str,
+        song_file_path: str,
+        pass_ids: Optional[Sequence[str]] = None,
+        output_format: int = 1,
+        free_tier_safe: bool = True,
+        auto_clean: bool = True,
+        mix_style: str = "auto",
+        mix_settings: Optional[Dict[str, Any]] = None,
+        target_dir: Optional[str] = None,
+        engine_mode: str = "mvsep_cloud",
+    ) -> Dict[str, Any]:
+        """Validate recipe passes upfront and launch the unified sequential worker.
+
+        Args:
+            api_token: MVSep API token (optional when ``engine_mode='local_offline'``).
+            song_file_path: Source audio file path.
+            pass_ids: Ordered keys from ``HMS_FREE_MULTIPASS_RECIPE``.
+            output_format: Output encoding ID.
+            free_tier_safe: Enforce Free-Tier Safe Mode guardrails.
+            auto_clean: Automatically run HMS VST3 cleanup after passes finish.
+            mix_style: Mix style hint (``auto``, ``heavy``, ``acoustic``).
+            mix_settings: Optional mix overrides passed into ``execute_stem_cleanup``.
+            target_dir: Optional explicit stem destination directory.
+            engine_mode: ``"mvsep_cloud"``, ``"local_offline"``, or ``"auto_fallback"``.
+
+        Returns:
+            Status dict ``{"status": "ok"|"error", ...}``.
+        """
+        selected_passes = list(pass_ids or ["pass1_vocals", "pass2_music", "pass3_rhythm"])
+        provider, provider_err = self._select_provider_for_run(engine_mode, api_token)
+        if provider is None:
+            return {"status": "error", "message": provider_err}
+        ok_audio, audio_detail = validate_audio_file(song_file_path)
+        if not ok_audio:
+            return {"status": "error", "message": audio_detail}
+
+        passes: List[Dict[str, Any]] = []
+        collected_stems: List[str] = []
+        for pid in selected_passes:
+            spec = HMS_FREE_MULTIPASS_RECIPE.get(pid)
+            if not spec:
+                return {"status": "error", "message": f"Unknown recipe pass ID: {pid}"}
+            if free_tier_safe and spec.get("free_tier_safe") is not True:
+                return {
+                    "status": "error",
+                    "message": f"Model '{spec.get('label', pid)}' is not verified for Free-Tier Safe Mode.",
+                }
+            check = validate_mvsep_free_tier_request(
+                sep_type=spec["sep_type"],
+                output_format=output_format,
+                file_path=audio_detail,
+                free_tier_safe=free_tier_safe,
+            )
+            if not check["ok"]:
+                return {"status": "error", "message": check["reason"]}
+            pass_entry = dict(spec)
+            pass_entry["pass_id"] = pid
+            pass_entry["warnings"] = list(check["warnings"])
+            passes.append(pass_entry)
+            for s in pass_entry.get("keep_stems", []):
+                if s not in collected_stems:
+                    collected_stems.append(s)
+
+        plan = {
+            "ok": True,
+            "quality_mode": "pro",
+            "output_format": int(output_format),
+            "selected_stems": collected_stems,
+            "passes": passes,
+        }
+        return self._launch_plan(
+            api_token=str(api_token or "").strip(),
+            song_file_path=audio_detail,
+            plan=plan,
+            free_tier_safe=bool(free_tier_safe),
+            auto_clean=bool(auto_clean),
+            mix_style=str(mix_style or "auto"),
+            mix_settings=dict(mix_settings or {}),
+            target_dir=target_dir,
+            start_log=f"[RUN] Queued {len(passes)} sequential pass(es) via {provider.provider_id} (Free-Tier Safe={free_tier_safe}).",
+            return_plan=False,
+            provider=provider,
+            engine_mode=engine_mode,
+        )
+
+    def start_selected_stems(
+        self,
+        api_token: str,
+        song_file_path: str,
+        selected_stems: Sequence[str],
+        quality_mode: str = "fast",
+        output_format: int = 1,
+        auto_clean: bool = True,
+        mix_style: str = "auto",
+        target_dir: Optional[str] = None,
+        free_tier_safe: bool = True,
+        mix_settings: Optional[Dict[str, Any]] = None,
+        engine_mode: str = "mvsep_cloud",
+    ) -> Dict[str, Any]:
+        """Plan minimum passes for selected stems and launch the sequential worker.
+
+        Args:
+            api_token: MVSep API token (optional when ``engine_mode='local_offline'``).
+            song_file_path: Source audio file path.
+            selected_stems: Individual stem labels or canonical names.
+            quality_mode: ``"fast"`` or ``"pro"``.
+            output_format: Output encoding ID.
+            auto_clean: Run HMS VST3 auto-clean after separation completes.
+            mix_style: Mix style hint.
+            target_dir: Optional explicit destination directory.
+            free_tier_safe: Enforce Free-Tier guardrails.
+            mix_settings: Optional mix settings for auto-clean.
+            engine_mode: ``"mvsep_cloud"``, ``"local_offline"``, or ``"auto_fallback"``.
+
+        Returns:
+            Status dict including the resolved ``plan`` on success.
+        """
+        provider, provider_err = self._select_provider_for_run(engine_mode, api_token)
+        if provider is None:
+            return {"status": "error", "message": provider_err}
+        ok_audio, audio_detail = validate_audio_file(song_file_path)
+        if not ok_audio:
+            return {"status": "error", "message": audio_detail}
+
+        plan = plan_selected_stems(
             selected_stems=selected_stems,
             quality_mode=quality_mode,
             output_format=output_format,
@@ -1203,72 +1814,127 @@ def _attach_individual_stem_picker_to_runner():
         if not plan.get("ok"):
             return {"status": "error", "message": plan.get("reason", "Invalid Free-Tier stem selection.")}
 
-        # Check 100 MB Free-Tier upload cap upfront
-        size_mb = _os.path.getsize(song_file_path) / (1024 * 1024)
-        ext = _os.path.splitext(song_file_path)[1].lower()
-        if size_mb > FREE_TIER_MAX_FILE_MB and ext != ".wav":
-            return {
-                "status": "error",
-                "message": f"File is {size_mb:.1f} MB (MVSep Free Tier max is 100 MB; WAVs auto-compress to FLAC).",
-            }
+        for pspec in plan["passes"]:
+            check = validate_mvsep_free_tier_request(
+                sep_type=pspec["sep_type"],
+                output_format=output_format,
+                file_path=audio_detail,
+                free_tier_safe=free_tier_safe,
+            )
+            if not check["ok"]:
+                return {"status": "error", "message": check["reason"]}
+            pspec["warnings"] = list(check["warnings"])
 
+        return self._launch_plan(
+            api_token=str(api_token or "").strip(),
+            song_file_path=audio_detail,
+            plan=plan,
+            free_tier_safe=bool(free_tier_safe),
+            auto_clean=bool(auto_clean),
+            mix_style=str(mix_style or "auto"),
+            mix_settings=dict(mix_settings or {}),
+            target_dir=target_dir,
+            start_log=(
+                f"[RUN] Individual Stem Queue ({provider.provider_id}): stems={plan['selected_stems']} | "
+                f"mode={quality_mode} | {len(plan['passes'])} pass(es)."
+            ),
+            return_plan=True,
+            provider=provider,
+            engine_mode=engine_mode,
+        )
+
+    def _launch_plan(
+        self,
+        *,
+        api_token: str,
+        song_file_path: str,
+        plan: Dict[str, Any],
+        free_tier_safe: bool,
+        auto_clean: bool,
+        mix_style: str,
+        mix_settings: Dict[str, Any],
+        target_dir: Optional[str],
+        start_log: str,
+        return_plan: bool,
+        provider: Optional[SeparationProvider] = None,
+        engine_mode: str = "mvsep_cloud",
+    ) -> Dict[str, Any]:
         if not self._job_lock.acquire(blocking=False):
-            msg = "MVSep Free-Tier Lock: Another job is already running (max 1 concurrent job)."
+            msg = "MVSep Free-Tier Concurrency Lock: Another job is already running (max 1 concurrent job)."
             self._log(f"[ERROR] {msg}")
             return {"status": "error", "message": msg}
 
+        active_provider = provider or self._provider
         self._cancel_event.clear()
-        passes = plan["passes"]
+        passes = list(plan["passes"])
         with self._state_lock:
             self._state.update({
                 "running": True,
-                "free_tier_safe": bool(free_tier_safe),
+                "provider": active_provider.provider_id,
+                "engine_mode": str(engine_mode or "mvsep_cloud"),
+                "free_tier_safe": free_tier_safe,
                 "current_pass_index": 0,
                 "total_passes": len(passes),
-                "current_pass_label": "Initializing Free-Tier individual stem queue...",
+                "current_pass_label": "Initializing sequential queue...",
                 "song_workspace_dir": "",
                 "last_job_hash": "",
                 "pass_hashes": [],
-                "selected_stems": list(plan["selected_stems"]),
+                "selected_stems": list(plan.get("selected_stems", [])),
                 "error": "",
-                "logs": [
-                    f"[RUN] Free-Tier Individual Stem Queue: stems={plan['selected_stems']} | "
-                    f"mode={quality_mode} | {len(passes)} pass(es)."
-                ],
+                "logs": [start_log],
             })
 
-        worker = _threading.Thread(
-            target=self._run_selected_stems_worker,
-            args=(
-                api_token.strip(),
-                song_file_path,
-                plan,
-                bool(auto_clean),
-                str(mix_style or "auto"),
-                target_dir,
-            ),
+        worker = threading.Thread(
+            target=self._run_plan_worker,
+            args=(api_token, song_file_path, plan, auto_clean, mix_style, mix_settings, target_dir, active_provider),
             daemon=True,
         )
         worker.start()
-        return {
+
+        response: Dict[str, Any] = {
             "status": "ok",
+            "provider": active_provider.provider_id,
             "total_passes": len(passes),
-            "plan": plan,
-            "message": f"Queued {len(passes)} Free-Tier pass(es) for {', '.join(plan['selected_stems'])}.",
+            "message": (
+                f"Queued {len(passes)} pass(es) via {active_provider.provider_id} for {', '.join(plan['selected_stems'])}."
+                if return_plan and plan.get("selected_stems")
+                else f"Sequential multi-pass queue started ({active_provider.provider_id})."
+            ),
         }
+        if return_plan:
+            response["plan"] = plan
+        return response
 
-    def _run_selected_stems_worker(self, api_token, song_file_path, plan, auto_clean, mix_style, target_dir=None):
+    def _record_job_hash(self, pass_id: str, job_hash: str) -> None:
+        with self._state_lock:
+            self._state["last_job_hash"] = job_hash
+            self._state.setdefault("pass_hashes", []).append({"pass_id": pass_id, "hash": job_hash})
+
+    def _run_plan_worker(
+        self,
+        api_token: str,
+        song_file_path: str,
+        plan: Dict[str, Any],
+        auto_clean: bool,
+        mix_style: str,
+        mix_settings: Dict[str, Any],
+        target_dir: Optional[str] = None,
+        provider: Optional[SeparationProvider] = None,
+    ) -> None:
+        active_provider = provider or self._provider
         try:
-            parent_dir = _os.path.dirname(_os.path.abspath(song_file_path))
-            raw_base = _os.path.splitext(_os.path.basename(song_file_path))[0]
-            clean_song = "".join("_" if c in '<>:"/\\|?* ' else c for c in raw_base).strip("_") or "MVSep_Song"
+            workspace_dir = (
+                str(Path(target_dir).resolve())
+                if target_dir and str(target_dir).strip()
+                else default_destination_dir(song_file_path)
+            )
+            source_path = Path(song_file_path).resolve()
+            unused_sibling_dir = str(source_path.parent / f"{_sanitize_song_folder_stem(source_path.stem)}_Stems_Unused_Passes")
+            Path(workspace_dir).mkdir(parents=True, exist_ok=True)
 
-            workspace_dir = _os.path.abspath(target_dir) if target_dir else _os.path.join(parent_dir, f"{clean_song}_Stems")
-            unused_sibling_dir = _os.path.join(parent_dir, f"{clean_song}_Stems_Unused_Passes")
-            _os.makedirs(workspace_dir, exist_ok=True)
-            isolated_drums_path = None
+            isolated_drums_path: Optional[str] = None
             output_format = int(plan["output_format"])
-            passes = plan["passes"]
+            passes = list(plan["passes"])
 
             with self._state_lock:
                 self._state["song_workspace_dir"] = workspace_dir
@@ -1278,128 +1944,60 @@ def _attach_individual_stem_picker_to_runner():
                     self._log("[INFO] Queue cancelled by user.")
                     return
 
-                pid = pspec["pass_id"]
+                pid = str(pspec["pass_id"])
                 with self._state_lock:
                     self._state["current_pass_index"] = idx
                     self._state["current_pass_label"] = pspec["label"]
 
                 self._log("=" * 65)
-                self._log(f"[RUN] Pass {idx}/{len(passes)}: {pspec['label']} (keep={pspec['keep_stems']})")
+                self._log(f"[RUN] Pass {idx}/{len(passes)}: {pspec['label']} (keep={pspec.get('keep_stems')})")
+                for warning in pspec.get("warnings", []):
+                    self._log(f"[INFO] {warning}")
 
                 pass_input = song_file_path
                 if pspec.get("input_source") == "isolated_drums":
-                    if isolated_drums_path and _os.path.isfile(isolated_drums_path):
+                    if isolated_drums_path and os.path.isfile(isolated_drums_path):
                         pass_input = isolated_drums_path
-                        self._log(f"[INFO] Feeding isolated Drums WAV into DrumSep: {_os.path.basename(pass_input)}")
+                        self._log(f"[INFO] Feeding isolated Drums WAV into DrumSep: {os.path.basename(pass_input)}")
                     else:
                         self._log("[ERROR] Skipping DrumSep: isolated Drums stem was not found from prior pass.")
                         continue
 
-                # 1. Pre-compress WAV > 15 MB to lossless FLAC and upload to MVSep
-                upload_path, is_temp, mime = _prepare_upload_audio(pass_input, self._log)
-                job_hash = ""
-                try:
-                    form_data = {
-                        "api_token": api_token,
-                        "sep_type": str(pspec["sep_type"]),
-                        "output_format": str(output_format),
-                    }
-                    if pspec.get("add_opt1") not in (None, ""):
-                        form_data["add_opt1"] = str(pspec["add_opt1"])
-                    if pspec.get("add_opt2") not in (None, ""):
-                        form_data["add_opt2"] = str(pspec["add_opt2"])
-
-                    base = _os.path.splitext(_os.path.basename(pass_input))[0]
-                    ext = _os.path.splitext(upload_path)[1].lower()
-                    with open(upload_path, "rb") as fh:
-                        resp = _requests.post(
-                            API_CREATE_URL,
-                            data=form_data,
-                            files={"audiofile": (f"{base}{ext}", fh, mime)},
-                            timeout=UPLOAD_SOCKET_TIMEOUT,
-                        )
-                    if resp.status_code != 200:
-                        raise RuntimeError(f"MVSep create HTTP {resp.status_code}: {resp.text[:300]}")
-                    rj = resp.json()
-                    if not rj.get("success"):
-                        raise RuntimeError(rj.get("data", {}).get("message", "MVSep rejected separation job."))
-                    job_hash = str(rj["data"]["hash"])
-                finally:
-                    if is_temp and _os.path.isfile(upload_path):
-                        try:
-                            _os.remove(upload_path)
-                        except OSError:
-                            pass
-
-                with self._state_lock:
-                    self._state["last_job_hash"] = job_hash
-                    self._state.setdefault("pass_hashes", []).append({"pass_id": pid, "hash": job_hash})
-                self._log(f"[SUCCESS] Job accepted! Hash={job_hash} (saveable for instant recovery). Polling every {POLL_INTERVAL_SECONDS}s...")
-
-                # 2. Poll until status == 'done' (no artificial 20-min Free-Tier cutoff)
-                poll_started = time.monotonic()
-                while not self._cancel_event.is_set():
-                    if time.monotonic() - poll_started > MAX_POLL_SECONDS:
-                        raise TimeoutError(f"MVSep job {job_hash} exceeded the {MAX_POLL_SECONDS}-second polling limit.")
-                    if self._cancel_event.wait(POLL_INTERVAL_SECONDS):
-                        return
-                    try:
-                        poll = _requests.get(API_GET_URL, params={"hash": job_hash}, timeout=REQUEST_TIMEOUT)
-                        if poll.status_code != 200:
-                            self._log(f"[INFO] Poll HTTP {poll.status_code}; retrying...")
-                            continue
-                        pj = poll.json()
-                    except Exception as pex:
-                        self._log(f"[INFO] Transient poll error ({pex}); retrying...")
-                        continue
-
-                    status = str(pj.get("status") or "unknown").lower()
-                    dblock = pj.get("data") if isinstance(pj.get("data"), dict) else {}
-                    if status == "waiting":
-                        self._log(
-                            f"[INFO] Queue WAITING (order={dblock.get('current_order', '?')}, "
-                            f"ahead={dblock.get('queue_count', '?')} | hash={job_hash})"
-                        )
-                    elif status in ("processing", "distributing", "merging"):
-                        self._log(f"[INFO] GPU Status: {status.upper()} (hash={job_hash})...")
-                    elif status == "done":
-                        break
-                    elif status in ("failed", "not_found"):
-                        raise RuntimeError(dblock.get("message", f"MVSep job failed (status={status})"))
-
-                if self._cancel_event.is_set():
-                    return
-
-                # 3. Bulletproof atomic .part download + 3x retries + exact individual-stem filter
-                dl_res = _spe.download_mvsep_job_stems(
-                    job_hash=job_hash,
-                    song_workspace_dir=workspace_dir,
+                dl_res = active_provider.execute_pass(
+                    api_token=api_token,
+                    audio_path=pass_input,
+                    pass_spec=pspec,
+                    output_format=output_format,
+                    workspace_dir=workspace_dir,
                     unused_root_dir=unused_sibling_dir,
-                    pass_id=pid,
-                    keep_stems=pspec["keep_stems"],
-                    temp_feed_drums_only=bool(pspec.get("temp_feed_drums_only", False)),
-                    api_get_url=API_GET_URL,
-                    max_retries=3,
+                    cancel_event=self._cancel_event,
                     log_callback=self._log,
+                    on_job_hash=self._record_job_hash,
                 )
+                if self._cancel_event.is_set() or dl_res.get("status") == "cancelled":
+                    return
                 if not dl_res.get("ok"):
-                    raise RuntimeError(dl_res.get("error", f"Download failed for hash={job_hash}"))
+                    raise RuntimeError(dl_res.get("error", f"Separation pass '{pid}' failed."))
 
                 if dl_res.get("isolated_drums"):
                     isolated_drums_path = dl_res["isolated_drums"]
 
                 if (
                     pid == "pass4_drumsep"
-                    and pspec.get("archive_unsplit_drums_after")
+                    and pspec.get("archive_unsplit_drums_after", True)
                     and dl_res.get("kept")
                     and isolated_drums_path
-                    and _os.path.isfile(isolated_drums_path)
-                    and _os.path.dirname(_os.path.abspath(isolated_drums_path)) == _os.path.abspath(workspace_dir)
+                    and os.path.isfile(isolated_drums_path)
+                    and Path(isolated_drums_path).resolve().parent == Path(workspace_dir).resolve()
                 ):
-                    _shutil.move(isolated_drums_path, _os.path.join(unused_sibling_dir, _os.path.basename(isolated_drums_path)))
+                    Path(unused_sibling_dir).mkdir(parents=True, exist_ok=True)
+                    shutil.move(
+                        isolated_drums_path,
+                        str(Path(unused_sibling_dir) / os.path.basename(isolated_drums_path)),
+                    )
                     self._log("[INFO] Archived unsplit Drums WAV (replaced by DrumSep kit stems).")
 
-                if idx < len(passes) and not self._cancel_event.is_set():
+                if idx < len(passes) and not self._cancel_event.is_set() and active_provider.provider_id == "mvsep_cloud":
                     self._log(f"[INFO] Free-Tier 1-job cooldown ({INTER_PASS_COOLDOWN_SECONDS}s) before next pass...")
                     self._cancel_event.wait(INTER_PASS_COOLDOWN_SECONDS)
 
@@ -1417,33 +2015,55 @@ def _attach_individual_stem_picker_to_runner():
                         dry_run=False,
                         move_source_files=False,
                         render_master=True,
+                        vocal_gate_db=float(mix_settings.get("vocal_gate_db", -33.0)),
+                        bus_weights=mix_settings.get("bus_weights"),
+                        vst_overrides=mix_settings.get("vst_overrides"),
+                        stem_overrides=mix_settings.get("stem_overrides"),
                     )
                     self._log("[SUCCESS] HMS Auto-Clean & 24-Bit Master Mixdown complete!")
-                except Exception:
-                    self._log("[ERROR] Post-pass HMS Auto-Clean failed:")
-                    self._log(_tb.format_exc())
-
+                except Exception as clean_exc:
+                    logger.exception("Post-pass HMS Auto-Clean failed for %s", workspace_dir)
+                    self._log(f"[ERROR] Post-pass HMS Auto-Clean failed: {clean_exc}")
         except Exception as ex:
+            logger.exception("Stem separation queue halted")
             with self._state_lock:
                 self._state["error"] = str(ex)
-            self._log(f"[ERROR] Free-Tier stem queue halted: {ex}")
-            self._log(_tb.format_exc())
+            self._log(f"[ERROR] Stem separation queue halted: {ex}")
         finally:
             with self._state_lock:
                 self._state["running"] = False
             self._job_lock.release()
 
-    def _recover_job_hash(self, job_hash, target_dir="", selected_stems=None):
+    def recover_job_hash(
+        self,
+        job_hash: str,
+        target_dir: str = "",
+        selected_stems: Optional[Sequence[str]] = None,
+    ) -> Dict[str, Any]:
+        """Recover finished stems for an existing MVSep job hash into ``target_dir``.
+
+        Args:
+            job_hash: Completed MVSep job hash.
+            target_dir: Destination folder (defaults to active workspace or ``~/Downloads``).
+            selected_stems: Optional stem role allowlist.
+
+        Returns:
+            Status dict with ``song_workspace_dir``, ``kept``, and ``archived``.
+        """
         clean_hash = str(job_hash or "").strip()
         if not clean_hash:
             return {"status": "error", "message": "Enter a valid MVSep Job Hash to recover."}
         out_dir = str(target_dir or "").strip()
         if not out_dir:
-            out_dir = self._state.get("song_workspace_dir") or _os.path.join(_os.path.expanduser("~"), "Downloads", f"MVSep_{clean_hash}_Stems")
-        out_dir = _os.path.normpath(out_dir)
+            with self._state_lock:
+                out_dir = self._state.get("song_workspace_dir") or ""
+        if not out_dir:
+            out_dir = str(Path.home() / "Downloads" / f"MVSep_{clean_hash}_Stems")
+        out_dir = os.path.normpath(out_dir)
         unused_dir = f"{out_dir}_Unused_Passes"
-        keep = [str(s).strip().lower() for s in selected_stems if str(s).strip()] if selected_stems else None
-        res = _spe.download_mvsep_job_stems(
+        keep = normalize_selected_stems(selected_stems) if selected_stems else None
+
+        res = download_mvsep_job_stems(
             job_hash=clean_hash,
             song_workspace_dir=out_dir,
             unused_root_dir=unused_dir,
@@ -1465,236 +2085,309 @@ def _attach_individual_stem_picker_to_runner():
                 "archived": res["archived"],
                 "message": f"Recovered {len(res['kept'])} stem(s) into {out_dir}",
             }
-        return {"status": "error", "message": res.get("error", "Recovery failed."), "job_status": res.get("status", "error")}
-
-    SequentialMVSepQueueRunner.start_selected_stems = _start_selected_stems
-    SequentialMVSepQueueRunner._run_selected_stems_worker = _run_selected_stems_worker
-    SequentialMVSepQueueRunner.recover_job_hash = _recover_job_hash
-
-
-_attach_individual_stem_picker_to_runner()
-
-STEM_LABELS = {
-    "Vocals": "vocals",
-    "Lead/Backing Split": "lead_backing",
-    "Lead/Backing": "lead_backing",
-    "Drums": "drums",
-    "DrumSep Kit": "drum_kit",
-    "DrumSep": "drum_kit",
-    "Bass": "bass",
-    "Guitar": "guitar",
-    "Piano": "piano",
-    "Other_Synths": "other",
-}
-
-
-def normalize_selected_stems(selected_stems):
-    """Normalize console labels to the planner's canonical stem identifiers."""
-    normalized = []
-    for stem in selected_stems or []:
-        value = str(stem).strip()
-        canonical = STEM_LABELS.get(value, value.lower())
-        normalized.extend(("lead", "backing") if canonical == "lead_backing" else (canonical,))
-    return list(dict.fromkeys(normalized))
-
-
-def plan_selected_stems(selected_stems, output_format=1, quality_mode="fast", free_tier_safe=True):
-    """Build and validate a minimum-pass plan for user-selected stems."""
-    normalized = normalize_selected_stems(selected_stems)
-    has_lead_backing = "lead" in normalized or "backing" in normalized
-    base_stems = [stem for stem in normalized if stem not in {"lead", "backing"}]
-    if has_lead_backing and free_tier_safe:
         return {
-            "ok": False,
-            "reason": "Lead/Backing Split uses unverified MVSep model 49 and is blocked by Free-Tier Safe Mode.",
-            "passes": [],
+            "status": "error",
+            "message": res.get("error", "Recovery failed."),
+            "job_status": res.get("status", "error"),
         }
-    if base_stems:
-        plan = build_free_tier_stem_plan(base_stems, quality_mode=quality_mode, output_format=output_format)
-        if not plan.get("ok"):
-            return plan
-    else:
-        try:
-            format_id = int(output_format)
-        except (TypeError, ValueError):
-            return {"ok": False, "reason": f"Invalid output_format={output_format!r}.", "passes": []}
-        if format_id not in FREE_ALLOWED_OUTPUT_FORMATS:
-            return {"ok": False, "reason": f"Unsupported output_format={format_id}.", "passes": []}
-        plan = {
-            "ok": True, "reason": "Planned 1 MVSep pass.", "quality_mode": quality_mode,
-            "output_format": format_id, "selected_stems": [],
-            "passes": [],
+
+
+# Shared singleton instance used by both PyWebView and REST API (:8765)
+SHARED_MULTIPASS_RUNNER = SequentialMVSepQueueRunner()
+
+
+# ==============================================================================
+# MANDATORY MODULE SELF-TEST (--selftest / --self-test)
+# ==============================================================================
+class _MockPassProvider(SeparationProvider):
+    """Network-free provider used exclusively by ``run_selftest()``."""
+
+    provider_id: str = "mock_selftest"
+
+    def is_available(self) -> Tuple[bool, str]:
+        return True, "Mock selftest provider ready."
+
+    def execute_pass(
+        self,
+        *,
+        api_token: str,
+        audio_path: str,
+        pass_spec: Dict[str, Any],
+        output_format: int,
+        workspace_dir: str,
+        unused_root_dir: str,
+        cancel_event: threading.Event,
+        log_callback: Callable[[str], None] = print,
+        on_job_hash: Optional[Callable[[str, str], None]] = None,
+    ) -> Dict[str, Any]:
+        pid = str(pass_spec["pass_id"])
+        fake_hash = f"mock_{pid}_hash"
+        if on_job_hash:
+            on_job_hash(pid, fake_hash)
+        kept: List[str] = []
+        for stem_role in pass_spec.get("keep_stems") or ["vocals"]:
+            out_file = Path(workspace_dir) / f"{pid}_{stem_role}.wav"
+            atomic_write_bytes(out_file, b"RIFFmockwavdata")
+            kept.append(str(out_file))
+        isolated = next((p for p in kept if "drums" in os.path.basename(p).lower()), None)
+        return {
+            "ok": True,
+            "status": "done",
+            "kept": kept,
+            "archived": [],
+            "isolated_drums": isolated,
+            "job_hash": fake_hash,
         }
-    if has_lead_backing:
-        plan["passes"].append({
-            "pass_id": "pass_lead_backing",
-            "label": "Mel-Band Roformer Karaoke (Lead / Backing Split)",
-            "sep_type": 49,
-            "add_opt1": None,
-            "add_opt2": None,
-            "free_tier_safe": False,
-            "input_source": "full_song",
-            "keep_stems": ["lead", "backing"],
-            "temp_feed_drums_only": False,
-        })
-    plan["selected_stems"] = normalized
-    if free_tier_safe:
-        for spec in plan["passes"]:
-            check = validate_mvsep_free_tier_request(spec["sep_type"], output_format, free_tier_safe=True)
-            if not check.get("ok"):
-                return {"ok": False, "reason": check["reason"], "passes": []}
-    return plan
 
 
-def default_destination_dir(source_file):
-    """Return <source directory>/<song name>_Stems for an audio source."""
-    source = os.path.abspath(os.fspath(source_file))
-    parent = os.path.dirname(source)
-    raw_name = os.path.splitext(os.path.basename(source))[0]
-    safe_name = "".join("_" if c in '<>:\"/\\|?* ' else c for c in raw_name).strip("_") or "MVSep_Song"
-    return os.path.join(parent, f"{safe_name}_Stems")
+def run_selftest() -> bool:
+    """Run isolated network-free self-tests for ``hms_stem_engine``.
 
-
-def list_destination_wavs(folder_path):
-    """List destination WAV files, with role and size metadata, deterministically."""
-    folder = os.path.abspath(os.fspath(folder_path))
-    if not os.path.isdir(folder):
-        return []
-    entries = []
-    for name in os.listdir(folder):
-        full_path = os.path.join(folder, name)
-        if os.path.isfile(full_path) and os.path.splitext(name)[1].lower() == ".wav":
-            entries.append({"name": name, "full_path": full_path, "size": os.path.getsize(full_path),
-                            "role": classify_mvsep_stem_role(name)})
-    return sorted(entries, key=lambda item: item["name"].casefold())
-
-
-def write_stem_metadata(source_file, destination_dir, log_callback=print):
-    """Atomically preserve song mix settings and recipe data alongside extracted stems."""
-    destination = Path(destination_dir).resolve()
-    source_path = Path(source_file).resolve() if source_file else None
-    song_name = source_path.stem if source_path else destination.name.removesuffix("_Stems")
-    if not song_name:
-        song_name = "Recovered_Stems"
-    settings_name = f"{song_name}_MIX_SETTINGS.json"
-    settings_parent = source_path.parent if source_path else destination
-    settings_candidates = list(settings_parent.glob("*_MIX_SETTINGS.json"))
-    settings_source = next(
-        (path for path in settings_candidates if path.name.casefold() == settings_name.casefold()),
-        settings_candidates[0] if settings_candidates else None,
-    )
-    if settings_source and settings_source.is_file():
-        settings_bytes = settings_source.read_bytes()
-    else:
-        settings_bytes = json.dumps({
-            "song_name": song_name,
-            "mix_style": "heavy",
-            "vocal_gate_db": -33.0,
-            "bus_weights": {"Vocals": 1.08, "Rhythm": 1.04, "Music": 0.90},
-            "vst_overrides": {},
-            "stem_overrides": {},
-        }, indent=2).encode("utf-8")
-    atomic_write_bytes(destination / settings_name, settings_bytes)
-
-    recipe_path = destination / f"{song_name}.hms_recipe.json"
-    source_recipe = (
-        source_path.parent / f"{song_name}.hms_recipe.json"
-        if source_path else destination / f"{song_name}.hms_recipe.json"
-    )
-    recipe = {}
-    existing_recipe = recipe_path if recipe_path.is_file() else source_recipe
-    if existing_recipe.is_file():
-        with existing_recipe.open("r", encoding="utf-8") as recipe_file:
-            recipe = json.load(recipe_file)
-    if not isinstance(recipe, dict):
-        raise ValueError(f"Invalid stem recipe object: {existing_recipe}")
-    recipe.setdefault("recipe_name", f"{song_name} HMS Stem Recipe")
-    recipe.setdefault("mix_settings", {})
-    recipe["stem_extraction"] = {
-        "source_file": str(source_path) if source_path else "",
-        "destination_dir": str(destination),
-        "wav_files": [item["name"] for item in list_destination_wavs(destination)],
-    }
-    atomic_write_bytes(recipe_path, json.dumps(recipe, indent=2).encode("utf-8"))
-    log_callback(f"[SUCCESS] Saved mix settings and recipe metadata in {destination}")
-
-
-def atomic_write_bytes(target_path, contents):
-    """Atomically write bytes beside their destination file."""
-    target = Path(target_path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_name(target.name + ".tmp")
-    try:
-        with temporary.open("wb") as target_file:
-            target_file.write(contents)
-            target_file.flush()
-            os.fsync(target_file.fileno())
-        os.replace(temporary, target)
-    finally:
-        if temporary.exists():
-            temporary.unlink()
-
-
-def run_self_test():
+    Returns:
+        ``True`` if all assertions pass, ``False`` otherwise.
+    """
     print("[RUN] hms_stem_engine self-test")
-    single = plan_selected_stems(["Vocals", "Drums", "Bass", "Guitar", "Piano", "Other_Synths"])
-    assert single["ok"] and len(single["passes"]) == 1, single
-    multi = plan_selected_stems(["Drums", "DrumSep Kit"])
-    assert multi["ok"] and len(multi["passes"]) == 2, multi
-    assert not plan_selected_stems(["Lead/Backing Split"], free_tier_safe=True)["ok"]
-    lead_backing = plan_selected_stems(["Lead/Backing Split"], free_tier_safe=False)
-    assert lead_backing["ok"] and lead_backing["passes"][0]["sep_type"] == 49
-    assert "other" in single["passes"][0]["keep_stems"], "Other_Synths must remain in the six-stem split."
-    assert not validate_mvsep_free_tier_request(26, 1, free_tier_safe=True)["ok"]
-    assert not validate_mvsep_free_tier_request(999, 1, free_tier_safe=True)["ok"]
-    assert not validate_mvsep_free_tier_request(63, 5, free_tier_safe=True)["ok"]
-    assert classify_mvsep_stem_role("mix_no_vocals.wav") == "instrumental"
-    assert classify_mvsep_stem_role("drums_snare.wav") == "drum_kit"
-    assert classify_mvsep_stem_role("karaoke_lead.wav") == "lead"
-    assert classify_mvsep_stem_role("karaoke_backing.wav") == "backing"
-    seen_roles = set()
-    assert not _is_duplicate_stem_role("vocals", seen_roles)
-    assert _is_duplicate_stem_role("vocals", seen_roles)
-    with tempfile.TemporaryDirectory(prefix="hms_stem_engine_test_") as tmp:
-        source_dir = Path(tmp) / "source"
-        source_dir.mkdir()
-        source_file = source_dir / "song.wav"
-        source_file.write_bytes(b"RIFF")
-        for name in ("z_vocals.wav", "a_guitar.wav", "ignore.mp3"):
-            (Path(tmp) / name).write_bytes(b"RIFF")
-        listed = list_destination_wavs(tmp)
-        assert [item["name"] for item in listed] == ["a_guitar.wav", "z_vocals.wav"]
-        assert [item["role"] for item in listed] == ["guitar", "vocals"]
-        recipe = {"mix_settings": {"mix_style": "acoustic"}, "track_1_settings": {"enabled": True}}
-        (source_dir / "song.hms_recipe.json").write_text(json.dumps(recipe), encoding="utf-8")
-        settings = {"vst_overrides": {"master_ceiling_db": -0.8}, "stem_overrides": {"Vocals": {"solo": True}}}
-        (source_dir / "song_MIX_SETTINGS.json").write_text(json.dumps(settings), encoding="utf-8")
-        assert default_destination_dir(source_file) == os.path.join(str(source_dir), "song_Stems")
-        write_stem_metadata(source_file, tmp)
-        saved_recipe = json.loads((Path(tmp) / "song.hms_recipe.json").read_text(encoding="utf-8"))
-        saved_settings = json.loads((Path(tmp) / "song_MIX_SETTINGS.json").read_text(encoding="utf-8"))
-        assert saved_recipe["mix_settings"] == recipe["mix_settings"]
-        assert saved_recipe["track_1_settings"] == recipe["track_1_settings"]
-        assert saved_settings == settings
-    print("[SUCCESS] Single/multi-pass planning, Safe Mode, duplicate classification, Other_Synths, and WAV listing passed.")
+    try:
+        # 1. Planning & Free-Tier Safe Mode guardrails
+        single = plan_selected_stems(["Vocals", "Drums", "Bass", "Guitar", "Piano", "Other_Synths"])
+        assert single["ok"] and len(single["passes"]) == 1, single
+        assert "other" in single["passes"][0]["keep_stems"], "Other_Synths must remain in the six-stem split."
+
+        multi = plan_selected_stems(["Drums", "DrumSep Kit"])
+        assert multi["ok"] and len(multi["passes"]) == 2, multi
+        assert not plan_selected_stems(["Lead/Backing Split"], free_tier_safe=True)["ok"]
+        lead_backing = plan_selected_stems(["Lead/Backing Split"], free_tier_safe=False)
+        assert lead_backing["ok"] and lead_backing["passes"][0]["sep_type"] == 49
+        assert not plan_selected_stems([])["ok"]
+
+        assert not validate_mvsep_free_tier_request(26, 1, free_tier_safe=True)["ok"]
+        assert not validate_mvsep_free_tier_request(999, 1, free_tier_safe=True)["ok"]
+        assert not validate_mvsep_free_tier_request(63, 5, free_tier_safe=True)["ok"]
+        assert validate_mvsep_free_tier_request(63, 1, free_tier_safe=True)["ok"]
+
+        # 2. Stem role classification & duplicate quarantine
+        assert classify_mvsep_stem_role("mix_no_vocals.wav") == "instrumental"
+        assert classify_mvsep_stem_role("drums_snare.wav") == "drum_kit"
+        assert classify_mvsep_stem_role("karaoke_lead.wav") == "lead"
+        assert classify_mvsep_stem_role("karaoke_backing.wav") == "backing"
+        seen_roles: set[str] = set()
+        assert not _is_duplicate_stem_role("vocals", seen_roles)
+        assert _is_duplicate_stem_role("vocals", seen_roles)
+        assert not _is_duplicate_stem_role("drum_kit", seen_roles)
+
+        # 3. Isolated I/O, validation, atomic writes, staging, metadata, and runner execution
+        with tempfile.TemporaryDirectory(prefix="hms_stem_engine_test_") as tmp:
+            tmp_path = Path(tmp)
+            source_dir = tmp_path / "source"
+            source_dir.mkdir()
+
+            # Edge cases for validate_audio_file & atomic_write_bytes
+            assert not validate_audio_file(tmp_path / "missing.wav")[0]
+            zero_wav = source_dir / "empty.wav"
+            zero_wav.write_bytes(b"")
+            assert not validate_audio_file(zero_wav)[0]
+
+            zero_write_blocked = False
+            try:
+                atomic_write_bytes(tmp_path / "zero.json", b"")
+            except ValueError:
+                zero_write_blocked = True
+            assert zero_write_blocked, "atomic_write_bytes must reject 0-byte writes"
+
+            source_file = source_dir / "song.wav"
+            atomic_write_bytes(source_file, b"RIFF1234WAVE")
+            assert validate_audio_file(source_file)[0]
+            assert default_destination_dir(source_file) == str((source_dir / "song_Stems").resolve())
+
+            # WAV listing determinism
+            list_dir = tmp_path / "wav_list"
+            list_dir.mkdir()
+            for name in ("z_vocals.wav", "a_guitar.wav", "ignore.mp3"):
+                atomic_write_bytes(list_dir / name, b"RIFFdata")
+            listed = list_destination_wavs(list_dir)
+            assert [item["name"] for item in listed] == ["a_guitar.wav", "z_vocals.wav"]
+            assert [item["role"] for item in listed] == ["guitar", "vocals"]
+
+            # Metadata preservation
+            recipe = {"mix_settings": {"mix_style": "acoustic"}, "track_1_settings": {"enabled": True}}
+            atomic_write_bytes(source_dir / "song.hms_recipe.json", json.dumps(recipe).encode("utf-8"))
+            settings = {"vst_overrides": {"master_ceiling_db": -0.8}, "stem_overrides": {"Vocals": {"solo": True}}}
+            atomic_write_bytes(source_dir / "song_MIX_SETTINGS.json", json.dumps(settings).encode("utf-8"))
+            write_stem_metadata(source_file, list_dir, log_callback=lambda _: None)
+            saved_recipe = json.loads((list_dir / "song.hms_recipe.json").read_text(encoding="utf-8"))
+            saved_settings = json.loads((list_dir / "song_MIX_SETTINGS.json").read_text(encoding="utf-8"))
+            assert saved_recipe["mix_settings"] == recipe["mix_settings"]
+            assert saved_recipe["track_1_settings"] == recipe["track_1_settings"]
+            assert saved_settings == settings
+
+            # stage_pass_stems with ZIP + keyword filtering
+            dl_dir = tmp_path / "dl"
+            dl_dir.mkdir()
+            zpath = dl_dir / "stems.zip"
+            with zipfile.ZipFile(zpath, "w") as zf:
+                zf.writestr("track_vocals.wav", b"RIFFvox")
+                zf.writestr("track_instrumental.wav", b"RIFFinst")
+            staged = stage_pass_stems(
+                tmp_path / "staged_ws",
+                tmp_path / "staged_unused",
+                "pass1_vocals",
+                [str(zpath)],
+                keep_keywords=["vocal"],
+                exclude_keywords=["instrum"],
+                log_callback=lambda _: None,
+            )
+            assert len(staged["kept"]) == 1 and len(staged["archived"]) == 1
+
+            # Unified runner execution via mock provider (selected_stems + multipass)
+            mock_runner = SequentialMVSepQueueRunner(provider=_MockPassProvider())
+            dest_selected = tmp_path / "out_selected"
+            start_res = mock_runner.start_selected_stems(
+                api_token="test-token-123456",
+                song_file_path=str(source_file),
+                selected_stems=["Vocals", "Guitar"],
+                quality_mode="fast",
+                output_format=1,
+                auto_clean=False,
+                target_dir=str(dest_selected),
+                free_tier_safe=True,
+            )
+            assert start_res["status"] == "ok", start_res
+            deadline = time.monotonic() + 10.0
+            while mock_runner.get_status()["running"] and time.monotonic() < deadline:
+                time.sleep(0.05)
+            st = mock_runner.get_status()
+            assert not st["running"] and not st["error"], st
+            assert st["last_job_hash"] == "mock_pass_6stem_sw_hash", st
+            assert (dest_selected / "song_MIX_SETTINGS.json").is_file()
+            assert (dest_selected / "song.hms_recipe.json").is_file()
+            assert not list(dest_selected.glob("*.tmp"))
+
+            dest_mp = tmp_path / "out_multipass"
+            mp_res = mock_runner.start_multipass(
+                api_token="test-token-123456",
+                song_file_path=str(source_file),
+                pass_ids=["pass1_vocals"],
+                output_format=1,
+                free_tier_safe=True,
+                auto_clean=False,
+                target_dir=str(dest_mp),
+            )
+            assert mp_res["status"] == "ok", mp_res
+            deadline = time.monotonic() + 10.0
+            while mock_runner.get_status()["running"] and time.monotonic() < deadline:
+                time.sleep(0.05)
+            mp_st = mock_runner.get_status()
+            assert not mp_st["running"] and not mp_st["error"], mp_st
+            assert mp_st["last_job_hash"] == "mock_pass1_vocals_hash", mp_st
+            assert (dest_mp / "pass1_vocals_vocals.wav").is_file()
+
+            # Phase 4C: LocalAudioSeparatorProvider & AutoFallbackSeparationProvider verification
+            providers_meta = get_available_separation_providers()
+            assert "mvsep_cloud" in providers_meta and "local_offline" in providers_meta and "auto_fallback" in providers_meta
+
+            class _FakeLocalSeparator:
+                def __init__(self, output_dir: str, output_format: str, model_file_dir: str) -> None:
+                    self.output_dir = Path(output_dir)
+                    self.loaded_model = ""
+
+                def load_model(self, model_filename: str) -> None:
+                    self.loaded_model = model_filename
+
+                def separate(self, audio_path: str) -> List[str]:
+                    f_vox = self.output_dir / "song_(Vocals).wav"
+                    f_inst = self.output_dir / "song_(Instrumental).wav"
+                    atomic_write_bytes(f_vox, b"RIFFlocalvox")
+                    atomic_write_bytes(f_inst, b"RIFFlocalinst")
+                    return [str(f_vox), str(f_inst)]
+
+            local_provider = LocalAudioSeparatorProvider(
+                model_dir=tmp_path / "models",
+                separator_factory=lambda **kw: _FakeLocalSeparator(**kw),
+            )
+            local_runner = SequentialMVSepQueueRunner(provider=local_provider)
+            dest_local = tmp_path / "out_local"
+            loc_res = local_runner.start_selected_stems(
+                api_token="",
+                song_file_path=str(source_file),
+                selected_stems=["Vocals"],
+                quality_mode="fast",
+                output_format=1,
+                auto_clean=False,
+                target_dir=str(dest_local),
+                engine_mode="local_offline",
+            )
+            assert loc_res["status"] == "ok", loc_res
+            deadline = time.monotonic() + 10.0
+            while local_runner.get_status()["running"] and time.monotonic() < deadline:
+                time.sleep(0.05)
+            loc_st = local_runner.get_status()
+            assert not loc_st["running"] and not loc_st["error"], loc_st
+            assert loc_st["provider"] == "local_audio_separator"
+            assert len(list_destination_wavs(dest_local)) == 1
+
+            class _FailingCloudProvider(SeparationProvider):
+                provider_id = "mvsep_cloud"
+
+                def is_available(self) -> Tuple[bool, str]:
+                    return True, "Mock failing cloud"
+
+                def execute_pass(self, **kwargs: Any) -> Dict[str, Any]:
+                    raise ConnectionError("Simulated offline network")
+
+            auto_provider = AutoFallbackSeparationProvider(
+                cloud_provider=_FailingCloudProvider(),
+                local_provider=local_provider,
+            )
+            auto_runner = SequentialMVSepQueueRunner(provider=auto_provider)
+            dest_auto = tmp_path / "out_auto_fallback"
+            auto_res = auto_runner.start_selected_stems(
+                api_token="tok_simulated_cloud",
+                song_file_path=str(source_file),
+                selected_stems=["Vocals"],
+                auto_clean=False,
+                target_dir=str(dest_auto),
+                engine_mode="auto_fallback",
+            )
+            assert auto_res["status"] == "ok", auto_res
+            deadline = time.monotonic() + 10.0
+            while auto_runner.get_status()["running"] and time.monotonic() < deadline:
+                time.sleep(0.05)
+            auto_st = auto_runner.get_status()
+            assert not auto_st["running"] and not auto_st["error"], auto_st
+            assert len(list_destination_wavs(dest_auto)) == 1
+
+        print("[SUCCESS] hms_stem_engine self-test PASSED 100%.")
+        return True
+    except Exception:
+        logger.exception("hms_stem_engine self-test failed")
+        return False
+
+
+def run_self_test() -> bool:
+    """Backwards-compatible alias for ``run_selftest()``."""
+    return run_selftest()
 
 
 if __name__ == "__main__":
-    import argparse
     parser = argparse.ArgumentParser(description="Unified HMS stem separation engine")
-    parser.add_argument("--self-test", action="store_true", help="Run network-free engine checks")
+    parser.add_argument("--selftest", action="store_true", help="Run localized module self-tests")
+    parser.add_argument("--self-test", action="store_true", help="Alias for --selftest")
     parser.add_argument("--recover-hash", default="", help="Recover files for an existing MVSep job hash")
     parser.add_argument("--out", default="", help="Destination folder for hash recovery")
     parser.add_argument("--stems", default="", help="Comma-separated stems to keep")
     args = parser.parse_args()
     if args.recover_hash:
         output = os.path.abspath(args.out or os.path.join(os.getcwd(), f"Recovered_{args.recover_hash}_Stems"))
-        result = download_mvsep_job_stems(args.recover_hash, output, f"{output}_Unused_Passes",
-                                          pass_id="recovered", keep_stems=normalize_selected_stems(args.stems.split(",") if args.stems else None))
+        result = download_mvsep_job_stems(
+            args.recover_hash,
+            output,
+            f"{output}_Unused_Passes",
+            pass_id="recovered",
+            keep_stems=normalize_selected_stems(args.stems.split(",") if args.stems else None),
+        )
         if result.get("ok"):
             write_stem_metadata(None, output)
         sys.exit(0 if result["ok"] else 1)
-    if args.self_test:
-        run_self_test()
-    else:
-        parser.print_help()
+    if args.selftest or args.self_test:
+        sys.exit(0 if run_selftest() else 1)
+    parser.print_help()
