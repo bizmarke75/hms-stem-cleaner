@@ -24,9 +24,12 @@ import requests
 import hms_ai_api_bridge as api_bridge
 import hms_batch_master as batch_master
 import hms_mvsep_multipass as multipass_shim
+import hms_runtime_paths as runtime_paths
 import hms_stem_engine as stem_engine
 import hms_stem_picker_engine as picker_shim
+import hms_wav_telemetry as wav_telemetry
 import hms_web_daw_launcher as launcher
+from unittest import mock
 
 
 class _MockMVSepHTTPHandler(http.server.BaseHTTPRequestHandler):
@@ -503,6 +506,126 @@ class CanonicalServerAndPackagingTests(unittest.TestCase):
         for text in (rebuild_text, installer_text):
             self.assertIn("HMS_UNIFIED_STEM_CONSOLE_V1_START", text)
             self.assertIn("HMS_EP_BATCH_PANEL_V1_START", text)
+
+
+class TelemetryRuntimeHtmlPathRegressionTests(unittest.TestCase):
+    """Regression tests for BUG-v160-001 (Program Files read-only telemetry HTML write)."""
+
+    def test_telemetry_wrapper_writes_to_writable_runtime_ui_never_readonly_install_dir(self) -> None:
+        canonical_html = Path(__file__).resolve().parent / "337_west_hms_unified_studio_web_daw_v1.4.html"
+        self.assertTrue(canonical_html.is_file(), f"Missing canonical HTML: {canonical_html}")
+
+        with tempfile.TemporaryDirectory(prefix="hms_bug_v160_001_") as tmp:
+            root = Path(tmp)
+            readonly_install_dir = root / "ProgramFiles_Internal"
+            readonly_install_dir.mkdir(parents=True, exist_ok=True)
+            installed_html = readonly_install_dir / canonical_html.name
+            shutil.copy2(canonical_html, installed_html)
+
+            writable_appdata = root / "LocalAppData"
+            writable_appdata.mkdir(parents=True, exist_ok=True)
+
+            class _MockBridge:
+                pass
+
+            mock_ns: Dict[str, Any] = {
+                "HMSWebDawBridge": _MockBridge,
+                "HMS_REPO_DIR": str(readonly_install_dir),
+                "resolve_v1_4_ui_html": lambda override_path=None: str(installed_html),
+            }
+            self.assertTrue(wav_telemetry.attach_telemetry_to_launcher(mock_ns))
+
+            readonly_prefix = str(readonly_install_dir.resolve()).lower()
+            real_open = open
+            real_path_open = Path.open
+
+            def _is_under_readonly(path_obj: Any) -> bool:
+                try:
+                    resolved = str(Path(os.fspath(path_obj)).resolve()).lower()
+                    return resolved == readonly_prefix or resolved.startswith(readonly_prefix + os.sep)
+                except Exception:
+                    return False
+
+            def _guarded_open(file: Any, mode: str = "r", *args: Any, **kwargs: Any):
+                if any(flag in str(mode) for flag in ("w", "a", "x", "+")) and _is_under_readonly(file):
+                    raise PermissionError(13, "Permission denied", str(file))
+                return real_open(file, mode, *args, **kwargs)
+
+            def _guarded_path_open(self_path: Path, mode: str = "r", *args: Any, **kwargs: Any):
+                if any(flag in str(mode) for flag in ("w", "a", "x", "+")) and _is_under_readonly(self_path):
+                    raise PermissionError(13, "Permission denied", str(self_path))
+                return real_path_open(self_path, mode, *args, **kwargs)
+
+            with (
+                mock.patch.dict(os.environ, {"LOCALAPPDATA": str(writable_appdata)}, clear=False),
+                mock.patch("builtins.open", side_effect=_guarded_open),
+                mock.patch.object(Path, "open", new=_guarded_path_open),
+            ):
+                resolved_path = Path(mock_ns["resolve_v1_4_ui_html"]())
+
+            expected_runtime_dir = (writable_appdata / "HMS Studio Suite" / "runtime_ui").resolve()
+            self.assertEqual(resolved_path.parent.resolve(), expected_runtime_dir)
+            self.assertEqual(resolved_path.name, wav_telemetry.TELEMETRY_RUNTIME_HTML_NAME)
+            self.assertNotEqual(resolved_path.resolve(), installed_html.resolve())
+            self.assertTrue(resolved_path.is_file())
+            self.assertGreater(resolved_path.stat().st_size, 0)
+            self.assertFalse((readonly_install_dir / wav_telemetry.TELEMETRY_RUNTIME_HTML_NAME).exists())
+            self.assertEqual(list(expected_runtime_dir.glob("*.tmp")), [])
+
+            rendered = resolved_path.read_text(encoding="utf-8")
+            self.assertIn("HMS_MODULAR_TELEMETRY_TAB_V1_4", rendered)
+            for guard in (
+                "HMS_DOM_ORDER_GUARD_V1_4_2",
+                "HMS_EXCLUDE_TELEMETRY_CANVAS_GUARD",
+                "HMS_CLEAN_TELEMETRY_GRAPH_RENDERER_V1_4_1",
+                "HMS_NATIVE_JSON_PICKER_PATCH",
+            ):
+                self.assertIn(guard, rendered, f"Missing protected HTML guard: {guard}")
+
+    def test_telemetry_wrapper_falls_back_to_tempdir_when_localappdata_unwritable(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="hms_bug_v160_001_fallback_") as tmp:
+            root = Path(tmp)
+            source_dir = root / "readonly_install"
+            source_dir.mkdir(parents=True, exist_ok=True)
+            source_html = source_dir / "337_west_hms_unified_studio_web_daw_v1.4.html"
+            source_html.write_text("<html><body><div>HMS UI</div></body></html>", encoding="utf-8")
+
+            # A regular file as LOCALAPPDATA forces mkdir() to fail and trigger tempdir fallback
+            unwritable_localappdata = root / "blocked_localappdata_file"
+            unwritable_localappdata.write_text("not-a-directory", encoding="utf-8")
+
+            class _MockBridge:
+                pass
+
+            mock_ns: Dict[str, Any] = {
+                "HMSWebDawBridge": _MockBridge,
+                "HMS_REPO_DIR": str(source_dir),
+                "resolve_v1_4_ui_html": lambda override_path=None: str(source_html),
+            }
+            self.assertTrue(wav_telemetry.attach_telemetry_to_launcher(mock_ns))
+
+            with mock.patch.dict(os.environ, {"LOCALAPPDATA": str(unwritable_localappdata)}, clear=False):
+                resolved_path = Path(mock_ns["resolve_v1_4_ui_html"]())
+
+            expected_temp_dir = (Path(tempfile.gettempdir()) / "HMS Studio Suite" / "runtime_ui").resolve()
+            self.assertEqual(resolved_path.parent.resolve(), expected_temp_dir)
+            self.assertEqual(resolved_path.name, wav_telemetry.TELEMETRY_RUNTIME_HTML_NAME)
+            self.assertTrue(resolved_path.is_file() and resolved_path.stat().st_size > 0)
+            self.assertIn("HMS_MODULAR_TELEMETRY_TAB_V1_4", resolved_path.read_text(encoding="utf-8"))
+            self.assertFalse((source_dir / wav_telemetry.TELEMETRY_RUNTIME_HTML_NAME).exists())
+
+    def test_runtime_paths_exposes_writable_runtime_ui_dir(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="hms_runtime_ui_dir_") as tmp:
+            paths = runtime_paths.resolve_hms_runtime_paths(
+                app_name="HMS Studio Suite Test",
+                local_appdata_override=tmp,
+            )
+            self.assertIsNotNone(paths)
+            assert paths is not None
+            self.assertIn("runtime_ui_dir", paths)
+            self.assertTrue(os.path.isdir(paths["runtime_ui_dir"]))
+            expected = Path(tmp) / "HMS Studio Suite Test" / "runtime_ui"
+            self.assertEqual(Path(paths["runtime_ui_dir"]).resolve(), expected.resolve())
 
 
 def run_selftest() -> bool:

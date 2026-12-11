@@ -46,7 +46,7 @@ HMS_REPO_DIR = _HMS_PATHS.get("bundle_dir") or (
 if os.path.isdir(HMS_REPO_DIR) and HMS_REPO_DIR not in sys.path:
     sys.path.insert(0, HMS_REPO_DIR)
 
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.6.1"
 V14_HTML_NAME = "337_west_hms_unified_studio_web_daw_v1.4.html"
 LEGACY_HTML_NAME = "hms_web_daw.html"
 ACTIVE_SONG_DIR = ""
@@ -109,6 +109,34 @@ def get_shared_bridge(repo_dir: str = HMS_REPO_DIR) -> "HMSWebDawBridge":
         return _SHARED_BRIDGE_INSTANCE
 
 
+def _atomic_copy_file(src_path: os.PathLike[str] | str, dst_path: os.PathLike[str] | str) -> Path:
+    """Atomically copy a non-empty file via sibling temp file, flush, fsync, and os.replace."""
+    src = Path(src_path)
+    dst = Path(dst_path)
+    if not src.is_file() or src.stat().st_size <= 0:
+        raise FileNotFoundError(f"Source file missing or empty: {src}")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = dst.with_name(f"{dst.name}.{os.getpid()}.{time.time_ns()}.tmp")
+    try:
+        data = src.read_bytes()
+        with tmp_path.open("wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if not tmp_path.is_file() or tmp_path.stat().st_size <= 0:
+            raise IOError(f"Atomic copy produced 0 bytes: {tmp_path}")
+        os.replace(tmp_path, dst)
+        return dst.resolve()
+    except Exception:
+        logger.exception("Atomic copy failed from %s to %s", src, dst)
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+        raise
+
+
 # ==============================================================================
 # COMPONENT 1: FROZEN-SAFE HTML UI ASSET RESOLVER
 # ==============================================================================
@@ -131,14 +159,30 @@ def resolve_v1_4_ui_html(override_path=None):
                 print(f"[SUCCESS] Resolved Web-DAW UI file: {cand}")
                 return cand
 
-    # Auto-recover from Downloads when running unfrozen
+    # Auto-recover from Downloads without ever writing into a frozen/read-only install directory
     for fname in (V14_HTML_NAME, LEGACY_HTML_NAME):
         dl = Path.home() / "Downloads" / fname
         if dl.is_file():
-            dst = os.path.join(HMS_REPO_DIR, fname)
-            shutil.copy2(str(dl), dst)
-            print(f"[SUCCESS] Copied {fname} from Downloads -> {dst}")
-            return dst
+            if not getattr(sys, "frozen", False):
+                try:
+                    dst = _atomic_copy_file(dl, os.path.join(HMS_REPO_DIR, fname))
+                    print(f"[SUCCESS] Copied {fname} from Downloads -> {dst}")
+                    return str(dst)
+                except OSError as copy_err:
+                    logger.warning(
+                        "Unable to copy %s into HMS_REPO_DIR (%s); falling back to writable runtime_ui dir",
+                        fname,
+                        copy_err,
+                    )
+            try:
+                from hms_runtime_paths import resolve_writable_runtime_ui_dir
+                writable_dir = resolve_writable_runtime_ui_dir()
+                dst = _atomic_copy_file(dl, writable_dir / fname)
+                print(f"[SUCCESS] Copied {fname} from Downloads -> {dst}")
+                return str(dst)
+            except Exception:
+                logger.exception("Downloads auto-recovery fallback failed for %s", fname)
+                return str(dl)
 
     return os.path.join(HMS_REPO_DIR, V14_HTML_NAME)
 
@@ -148,7 +192,7 @@ def resolve_v1_4_ui_html(override_path=None):
 # ==============================================================================
 class HMSWebDawBridge:
     """
-    Self-contained v1.6.0 bridge connecting the Web-DAW UI to HMS Stem Cleaner,
+    Self-contained v1.6.1 bridge connecting the Web-DAW UI to HMS Stem Cleaner,
     JSON Mix Presets, Gemini Tuner, and Free-Tier Safe MVSep Multi-Pass Queue.
     """
 

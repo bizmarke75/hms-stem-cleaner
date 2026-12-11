@@ -1,7 +1,7 @@
 {
   "project": "HMS Stem Cleaner & HMS Unified Studio Suite",
   "owner": "Charles Pinkerton Sr. / 337 West Productions",
-  "version": "v1.6.0",
+  "version": "v1.6.1",
   "entries": [
     {
       "id": "FIX-141-01",
@@ -289,6 +289,24 @@
         "source": "OK",
         "exe": "Stale",
         "git": "Synced"
+      }
+    },
+    {
+      "id": "BUG-v160-001",
+      "category": "REPAIR",
+      "modules": [
+        "hms_wav_telemetry.py",
+        "hms_runtime_paths.py",
+        "hms_web_daw_launcher.py",
+        "test_track4_stem_consolidation.py"
+      ],
+      "description": "BUG-v160-001 (v1.6.1): Route _hms_web_daw_telemetry_runtime.html and frozen Downloads recovery to atomic writes inside %LOCALAPPDATA%\\HMS Studio Suite\\runtime_ui with %TEMP% fallback, eliminating Program Files read-only PermissionError",
+      "status": "VERIFIED",
+      "updated_at": "2026-12-11 12:30",
+      "live_sync": {
+        "source": "OK",
+        "exe": "Pending v1.6.1",
+        "git": "Branch"
       }
     }
   ]
