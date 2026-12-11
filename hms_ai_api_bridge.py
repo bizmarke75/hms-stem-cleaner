@@ -410,6 +410,9 @@ class _HMSRequestHandler(BaseHTTPRequestHandler):
             folder = (query.get("folder") or [""])[0]
             self._send_json(200, b.list_destination_wavs(folder))
             return
+        if clean_path == "/api/batch/status":
+            self._send_json(200, b.get_ep_batch_status())
+            return
         if clean_path == "/api/mvsep/status":
             self._send_json(200, b.get_mvsep_job_status())
             return
@@ -499,6 +502,20 @@ class _HMSRequestHandler(BaseHTTPRequestHandler):
             return
         if clean_path == "/api/stem/list-song-stems":
             self._send_json(200, b.list_song_stems(req.get("folder_path") or req.get("song_dir") or ""))
+            return
+
+        # Phase 4B: Multi-Song EP Batch Mastering routes
+        if clean_path == "/api/batch/scan":
+            self._send_json(200, b.scan_batch_folder(req))
+            return
+        if clean_path == "/api/batch/browse-files":
+            self._send_json(200, b.browse_batch_files(req.get("title", "Select Audio Tracks for EP Batch")))
+            return
+        if clean_path == "/api/batch/start":
+            self._send_json(200, b.start_ep_batch(req))
+            return
+        if clean_path == "/api/batch/cancel":
+            self._send_json(200, b.cancel_ep_batch())
             return
 
         # Multi-pass & legacy MVSep routes
@@ -602,6 +619,12 @@ def run_selftest() -> bool:
 
             r_read = requests.post(f"{base}/api/stem/read-audio", json={"file_path": str(wav_file)}, timeout=5)
             assert r_read.status_code == 200 and r_read.json().get("status") == "ok" and r_read.json().get("data")
+
+            r_batch_st = requests.get(f"{base}/api/batch/status", timeout=5)
+            assert r_batch_st.status_code == 200 and r_batch_st.json().get("status") == "ok"
+
+            r_batch_scan = requests.post(f"{base}/api/batch/scan", json={"folder_path": str(stem_dir)}, timeout=5)
+            assert r_batch_scan.status_code == 200 and len(r_batch_scan.json().get("tracks", [])) == 1
 
             r_404 = requests.get(f"{base}/api/does-not-exist", timeout=5)
             assert r_404.status_code == 404

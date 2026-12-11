@@ -160,6 +160,7 @@ class HMSWebDawBridge:
         self.gemini_tuner = None
         self.ai_bridge = None
         self.mp_mod = None
+        self.batch_mod = None
         self.active_song_dir = ACTIVE_SONG_DIR
         self._load_backend_modules()
 
@@ -177,6 +178,7 @@ class HMSWebDawBridge:
             ("gemini_tuner", "hms_gemini_tuner", False),
             ("ai_bridge", "hms_ai_api_bridge", False),
             ("mp_mod", "hms_stem_engine", False),
+            ("batch_mod", "hms_batch_master", False),
         ):
             try:
                 setattr(self, attr, __import__(mod_name))
@@ -212,6 +214,7 @@ class HMSWebDawBridge:
                 "engine_loaded": self.hms_app is not None,
                 "multipass_loaded": self.mp_mod is not None,
                 "stem_engine_loaded": self.mp_mod is not None,
+                "batch_engine_loaded": self.batch_mod is not None,
                 "active_song_dir": self.active_song_dir,
                 "vst3_status": {k: bool(v) for k, v in vst3_map.items()},
                 "has_mvsep_token": bool(mv_tok),
@@ -460,6 +463,112 @@ class HMSWebDawBridge:
                 subprocess.Popen([sys.executable, p], cwd=os.path.dirname(p))
                 return {"status": "ok", "launched": p}
         return {"status": "error", "message": "mvsep_gui.py not found."}
+
+    # ---- Phase 4B: Multi-Song EP Batch Master & Multi-Format Export ----
+    def browse_batch_files(self, title: str = "Select Audio Tracks for EP Batch") -> Dict[str, Any]:
+        """Open a thread-safe multi-select native audio picker for EP batch tracks."""
+        selected_files: list[str] = []
+        try:
+            win = getattr(self, "_window", None)
+            if win is not None and hasattr(win, "create_file_dialog"):
+                try:
+                    import webview as _wv
+                    dlg_type = getattr(getattr(_wv, "FileDialog", _wv), "OPEN", getattr(_wv, "OPEN_DIALOG", 10))
+                    picked = win.create_file_dialog(
+                        dlg_type,
+                        allow_multiple=True,
+                        file_types=("Audio Files (*.wav;*.flac;*.mp3;*.m4a;*.ogg)", "All files (*.*)"),
+                    )
+                    if picked:
+                        selected_files = [os.path.normpath(str(p)) for p in (picked if isinstance(picked, (list, tuple)) else [picked]) if str(p).strip()]
+                except Exception as _wv_err:
+                    logger.info("pywebview multi-file dialog fallback triggered: %s", _wv_err)
+
+            if not selected_files:
+                safe_title = str(title or "Select Audio Tracks").replace("'", "''")
+                ps_cmd = (
+                    "Add-Type -AssemblyName System.Windows.Forms; "
+                    "$f = New-Object System.Windows.Forms.Form; $f.TopMost = $true; $f.StartPosition = 'CenterScreen'; "
+                    "$d = New-Object System.Windows.Forms.OpenFileDialog; "
+                    "$d.Multiselect = $true; "
+                    f"$d.Title = '{safe_title}'; "
+                    "$d.Filter = 'Audio Files (*.wav;*.flac;*.mp3;*.m4a;*.ogg)|*.wav;*.flac;*.mp3;*.m4a;*.ogg|All Files (*.*)|*.*'; "
+                    "if ($d.ShowDialog($f) -eq [System.Windows.Forms.DialogResult]::OK) { "
+                    "[Console]::Out.Write(($d.FileNames -join \"`n\")) }; "
+                    "$f.Dispose()"
+                )
+                proc = subprocess.run(
+                    ["powershell.exe", "-NoProfile", "-STA", "-Command", ps_cmd],
+                    capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                raw_lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
+                selected_files = [os.path.normpath(ln) for ln in raw_lines]
+
+            if not selected_files:
+                return {"status": "cancelled", "files": []}
+            return {"status": "ok", "files": selected_files}
+        except Exception:
+            logger.exception("browse_batch_files failed")
+            return {"status": "error", "files": [], "message": traceback.format_exc()}
+
+    def scan_batch_folder(self, folder_path: Any = "") -> Dict[str, Any]:
+        """Discover song folders or master audio files inside an album root directory."""
+        if not self.batch_mod:
+            return {"status": "error", "message": "hms_batch_master.py is not loaded.", "tracks": []}
+        try:
+            if isinstance(folder_path, dict):
+                folder_path = folder_path.get("folder_path") or folder_path.get("path") or ""
+            target = str(folder_path or "").strip()
+            if not target:
+                picked = self.browse_folder("Select Album / EP Root Folder")
+                if picked.get("status") != "ok":
+                    return {"status": "cancelled", "folder_path": "", "tracks": []}
+                target = picked.get("path", "")
+            norm = os.path.normpath(target)
+            if not os.path.isdir(norm):
+                return {"status": "error", "message": f"Folder does not exist: {norm}", "tracks": []}
+            tracks = self.batch_mod.discover_album_tracks(norm)
+            return {"status": "ok", "folder_path": norm, "tracks": tracks}
+        except Exception:
+            logger.exception("scan_batch_folder failed")
+            return {"status": "error", "message": traceback.format_exc(), "tracks": []}
+
+    def start_ep_batch(self, payload: Any = None) -> Dict[str, Any]:
+        """Start the sequential EP batch mastering & multi-format export queue."""
+        if not self.batch_mod:
+            return {"status": "error", "message": "hms_batch_master.py is not loaded."}
+        try:
+            if isinstance(payload, str):
+                payload = json.loads(payload)
+            req = dict(payload or {})
+            return self.batch_mod.SHARED_BATCH_QUEUE.start_batch(
+                items=req.get("items") or [],
+                output_root=str(req.get("output_root") or "").strip(),
+                target_lufs=float(req.get("target_lufs", -14.0)),
+                ceiling_dbtp=float(req.get("ceiling_dbtp", -1.0)),
+                export_formats=req.get("export_formats") or ["wav", "flac", "mp3"],
+                mode=str(req.get("mode") or "master_match").strip().lower(),
+                mix_settings=req.get("mix_settings"),
+                bit_depth=int(req.get("bit_depth", 24)),
+                mp3_quality=int(req.get("mp3_quality", 320)),
+            )
+        except Exception:
+            logger.exception("start_ep_batch failed")
+            return {"status": "error", "message": traceback.format_exc()}
+
+    def get_ep_batch_status(self) -> Dict[str, Any]:
+        """Return the current EP batch queue progress, logs, and track results."""
+        if not self.batch_mod:
+            return {"status": "error", "running": False, "message": "hms_batch_master.py is not loaded."}
+        state = self.batch_mod.SHARED_BATCH_QUEUE.get_status()
+        state["status"] = "ok"
+        return state
+
+    def cancel_ep_batch(self) -> Dict[str, Any]:
+        """Request cancellation of the active EP batch queue."""
+        if not self.batch_mod:
+            return {"status": "error", "message": "hms_batch_master.py is not loaded."}
+        return self.batch_mod.SHARED_BATCH_QUEUE.cancel()
 
 
 # ==============================================================================
@@ -1735,6 +1844,8 @@ def run_selftest() -> bool:
         st = b.get_status()
         assert st.get("status") == "ok" and st.get("engine_loaded") is True
         assert st.get("stem_engine_loaded") is True
+        assert st.get("batch_engine_loaded") is True
+        assert b.get_ep_batch_status().get("status") == "ok"
 
         with _tempfile.TemporaryDirectory(prefix="hms_stem_bridge_") as stem_dir:
             stem_path = Path(stem_dir)
