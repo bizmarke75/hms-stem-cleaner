@@ -1,7 +1,7 @@
 {
   "project": "HMS Stem Cleaner & HMS Unified Studio Suite",
   "owner": "Charles Pinkerton Sr. / 337 West Productions",
-  "version": "v1.5.0",
+  "version": "v1.6.0",
   "entries": [
     {
       "id": "FIX-141-01",
@@ -14,8 +14,8 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.1",
-        "git": "Synced"
+        "exe": "v1.6.0",
+        "git": "Unpushed"
       }
     },
     {
@@ -29,8 +29,8 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.1",
-        "git": "Synced"
+        "exe": "v1.6.0",
+        "git": "Uncommitted"
       }
     },
     {
@@ -44,7 +44,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.1",
+        "exe": "v1.6.0",
         "git": "Synced"
       }
     },
@@ -60,8 +60,8 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.1",
-        "git": "Synced"
+        "exe": "v1.6.0",
+        "git": "Uncommitted, Synced"
       }
     },
     {
@@ -77,8 +77,8 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.1",
-        "git": "Synced"
+        "exe": "v1.6.0",
+        "git": "Uncommitted, Synced"
       }
     },
     {
@@ -94,8 +94,8 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.1",
-        "git": "Synced"
+        "exe": "v1.6.0",
+        "git": "Unpushed, Synced"
       }
     },
     {
@@ -110,7 +110,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.1",
+        "exe": "v1.6.0",
         "git": "Synced"
       }
     },
@@ -127,8 +127,8 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.1",
-        "git": "Synced"
+        "exe": "v1.6.0",
+        "git": "Synced, Uncommitted"
       }
     },
     {
@@ -144,8 +144,8 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.1",
-        "git": "Synced"
+        "exe": "v1.6.0",
+        "git": "Synced, Uncommitted"
       }
     },
     {
@@ -160,8 +160,8 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.1",
-        "git": "Synced"
+        "exe": "v1.6.0",
+        "git": "Uncommitted, Synced"
       }
     },
     {
@@ -176,7 +176,7 @@
       "updated_at": "2026-12-03 02:44",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.1",
+        "exe": "v1.6.0",
         "git": "Synced"
       }
     },
@@ -192,8 +192,8 @@
       "updated_at": "2026-12-03 02:44",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.1",
-        "git": "Synced"
+        "exe": "v1.6.0",
+        "git": "Synced, Uncommitted"
       }
     },
     {
@@ -210,8 +210,8 @@
       "updated_at": "2026-12-03 02:44",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.1",
-        "git": "Synced"
+        "exe": "v1.6.0",
+        "git": "Synced, Uncommitted"
       }
     },
     {
@@ -229,8 +229,8 @@
       "updated_at": "2026-12-08 22:05",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.1",
-        "git": "Synced"
+        "exe": "v1.6.0",
+        "git": "Synced, Uncommitted, Unpushed"
       }
     },
     {
@@ -245,8 +245,8 @@
       "updated_at": "2026-12-08 22:05",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.1",
-        "git": "Synced"
+        "exe": "v1.6.0",
+        "git": "Uncommitted, Synced"
       }
     },
     {
@@ -263,8 +263,32 @@
       "updated_at": "2026-12-08 22:05",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.5.1",
-        "git": "Synced"
+        "exe": "v1.6.0",
+        "git": "Uncommitted"
+      }
+    },
+    {
+      "id": "UPG-160-01",
+      "category": "UPGRADE",
+      "modules": [
+        "hms_stem_engine.py",
+        "hms_batch_master.py",
+        "hms_web_daw_launcher.py",
+        "hms_ai_api_bridge.py",
+        "launch_chrome_web_daw.py",
+        "337_west_hms_unified_studio_web_daw_v1.4.html",
+        "build_v1_4_windows_installer.py",
+        "fix_v1_4_html_and_rebuild.py",
+        "CHANGELOG.md",
+        "README.md"
+      ],
+      "description": "Track 4 (Phases 4A-4D) v1.6.0: Unified Stem Engine, EP Batch Mastering & WAV/FLAC/MP3 Export, Optional Offline audio-separator Fallback, and Canonical :8765 Server Consolidation",
+      "status": "BUILT",
+      "updated_at": "2026-12-10 20:05",
+      "live_sync": {
+        "source": "OK",
+        "exe": "v1.6.0",
+        "git": "Unpushed, Uncommitted"
       }
     }
   ]

@@ -1,5 +1,21 @@
 # Changelog — HMS Unified Studio Suite
 
+## [1.6.0] - 2026-12-10
+### Added
+- **Track 4A — Unified Stem Engine & Console:** Consolidated multi-pass and individual-stem separation pipelines inside `hms_stem_engine.py` behind a pluggable `SeparationProvider` interface with atomic `.part`/fsync writes, shared singleton `HMSWebDawBridge` across PyWebView and `:8765`, thread-safe native WAV/folder/JSON pickers, bidirectional `active_song_dir` sync across Tab 1 ↔ Tab 2 ↔ Track 3, `:8765` REST fallback, Free-Tier output format selector, and live pass-plan preview.
+- **Track 4B — EP Batch Mastering & Multi-Format Export:** Added `hms_batch_master.py`, `/api/batch/*` REST routes, and the Web-DAW EP Batch Exporter panel (`#hms-ep-batch-panel`) supporting multi-song queues, iterative ITU-R BS.1770-4 target LUFS matching under a 4x True-Peak ceiling, atomic 24-bit WAV / 24-bit FLAC / 320 kbps MP3 export via Pedalboard, and `EP_BATCH_MANIFEST.json`.
+- **Track 4C — Optional Offline `audio-separator` Fallback:** Added `LocalAudioSeparatorProvider` and `AutoFallbackSeparationProvider` in `hms_stem_engine.py` with lazy optional import, `%LOCALAPPDATA%\HMS Studio Suite\audio_separator_models` cache path, `/api/stem/providers`, and Engine Mode selector in the Stem Separation Console.
+- **Track 4D — Single Canonical UI & `:8765` Consolidation:** Consolidated canonical HTML serving (`GET /`), `/api/list_song_wavs`, and HTTP 200/206 byte-range `/api/stream_wav` into `hms_ai_api_bridge.py`; converted `launch_chrome_web_daw.py` into a thin canonical launcher; made `.bat` launchers portable (`%~dp0`); and added `--selftest` drivers across all modified modules.
+
+### Packaging & Verification
+- Updated `fix_v1_4_html_and_rebuild.py` and `build_v1_4_windows_installer.py` to bundle `hms_batch_master.py` and `hms_wav_telemetry`, validate Track 4 UI markers, and build `HMS_Studio_Suite_v1.6.0_Setup.exe`.
+- Verified with 12 Track 4 consolidation tests (`test_track4_stem_consolidation.py`), 12 Track 3 tests (`test_track3_micro_console.py`), all module `--selftest` gates, Track 1/2 DSP checks, `node --check`, and zero-byte verification.
+
+## [1.5.1] - 2026-12-08
+### Fixed
+- `BUG-v150-001` (PR #12): Restored Track 3 `stem_overrides` in `glue_only` by resumming individual CLEAN stems and forwarding REST/PyWebView payloads.
+- `BUG-v150-002` (PR #13): Routed native JSON picker through Track 3 hydration and prevented `MIX STYLE` changes from clobbering imported faders and CHOWTape drive aliases.
+
 ## [1.5.0] - 2026-12-03
 ### Added
 - Track 1 master processing: voice-activated music ducking, Sub-Bass Mono/Weight, and a 4x oversampled true-peak limiter.
