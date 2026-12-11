@@ -14,8 +14,8 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.6.0",
-        "git": "Unpushed"
+        "exe": "Stale",
+        "git": "Synced"
       }
     },
     {
@@ -29,8 +29,8 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.6.0",
-        "git": "Uncommitted"
+        "exe": "Stale",
+        "git": "Synced"
       }
     },
     {
@@ -60,8 +60,8 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.6.0",
-        "git": "Uncommitted, Synced"
+        "exe": "Stale, v1.6.0",
+        "git": "Synced"
       }
     },
     {
@@ -77,8 +77,8 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.6.0",
-        "git": "Uncommitted, Synced"
+        "exe": "Stale, v1.6.0",
+        "git": "Synced"
       }
     },
     {
@@ -94,8 +94,8 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.6.0",
-        "git": "Unpushed, Synced"
+        "exe": "Stale, v1.6.0",
+        "git": "Synced"
       }
     },
     {
@@ -127,8 +127,8 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.6.0",
-        "git": "Synced, Uncommitted"
+        "exe": "v1.6.0, Stale",
+        "git": "Synced"
       }
     },
     {
@@ -144,8 +144,8 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.6.0",
-        "git": "Synced, Uncommitted"
+        "exe": "v1.6.0, Stale",
+        "git": "Synced"
       }
     },
     {
@@ -160,8 +160,8 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.6.0",
-        "git": "Uncommitted, Synced"
+        "exe": "Stale, v1.6.0",
+        "git": "Synced"
       }
     },
     {
@@ -192,8 +192,8 @@
       "updated_at": "2026-12-03 02:44",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.6.0",
-        "git": "Synced, Uncommitted"
+        "exe": "v1.6.0, Stale",
+        "git": "Synced"
       }
     },
     {
@@ -210,8 +210,8 @@
       "updated_at": "2026-12-03 02:44",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.6.0",
-        "git": "Synced, Uncommitted"
+        "exe": "v1.6.0, Stale",
+        "git": "Synced"
       }
     },
     {
@@ -229,8 +229,8 @@
       "updated_at": "2026-12-08 22:05",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.6.0",
-        "git": "Synced, Uncommitted, Unpushed"
+        "exe": "v1.6.0, Stale",
+        "git": "Synced"
       }
     },
     {
@@ -245,8 +245,8 @@
       "updated_at": "2026-12-08 22:05",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.6.0",
-        "git": "Uncommitted, Synced"
+        "exe": "Stale, v1.6.0",
+        "git": "Synced"
       }
     },
     {
@@ -263,8 +263,8 @@
       "updated_at": "2026-12-08 22:05",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.6.0",
-        "git": "Uncommitted"
+        "exe": "Stale",
+        "git": "Synced"
       }
     },
     {
@@ -283,12 +283,12 @@
         "README.md"
       ],
       "description": "Track 4 (Phases 4A-4D) v1.6.0: Unified Stem Engine, EP Batch Mastering & WAV/FLAC/MP3 Export, Optional Offline audio-separator Fallback, and Canonical :8765 Server Consolidation",
-      "status": "BUILT",
-      "updated_at": "2026-12-10 20:05",
+      "status": "PUSHED",
+      "updated_at": "2026-12-10 20:11",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.6.0",
-        "git": "Unpushed, Uncommitted"
+        "exe": "Stale",
+        "git": "Synced"
       }
     }
   ]
