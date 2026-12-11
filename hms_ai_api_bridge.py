@@ -18,8 +18,8 @@ import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, Tuple
-from urllib.parse import parse_qs, urlparse
+from typing import Any, Callable, Dict, List, Optional, Tuple
+from urllib.parse import parse_qs, unquote, urlparse
 
 import requests
 
@@ -328,6 +328,70 @@ def _get_shared_web_daw_bridge():
     return _SHARED_WEB_DAW_BRIDGE
 
 
+def _scan_song_audio_files(song_dir: str, dest_root: str = "") -> List[Dict[str, Any]]:
+    """Scan song and optional destination folders for categorized audio files."""
+    results: List[Dict[str, Any]] = []
+    seen_paths: set[str] = set()
+    if not song_dir:
+        return results
+
+    norm_song = os.path.normpath(song_dir.strip())
+    song_name = os.path.basename(norm_song)
+    base_song_name = song_name[:-6] if song_name.endswith("_Stems") else song_name
+
+    search_dirs: List[str] = []
+    if dest_root and os.path.isdir(dest_root.strip()):
+        for candidate_name in (song_name, base_song_name):
+            cand_dir = os.path.join(os.path.normpath(dest_root.strip()), candidate_name)
+            if os.path.isdir(cand_dir) and cand_dir not in search_dirs:
+                search_dirs.append(cand_dir)
+    if os.path.isdir(norm_song) and norm_song not in search_dirs:
+        search_dirs.append(norm_song)
+
+    for s_dir in search_dirs:
+        for root_dir, _, files in os.walk(s_dir):
+            if "_HMS_Rollback_Vault" in root_dir:
+                continue
+            for fn in sorted(files):
+                if not fn.lower().endswith((".wav", ".flac", ".mp3")):
+                    continue
+                full_p = os.path.normpath(os.path.join(root_dir, fn))
+                if full_p in seen_paths or not os.path.isfile(full_p):
+                    continue
+                size_bytes = os.path.getsize(full_p)
+                if size_bytes <= 0:
+                    continue
+                seen_paths.add(full_p)
+
+                upper_fn = fn.upper()
+                if "MASTER_MIX" in upper_fn or "EP_MASTER" in upper_fn:
+                    category, badge = "1_MASTER", "★ MASTER MIX"
+                elif "GLUED" in upper_fn:
+                    category, badge = "2_GLUED", "● GLUED BUS"
+                elif "CLEAN" in upper_fn:
+                    category, badge = "3_CLEAN", "✓ CLEAN STEM"
+                else:
+                    category, badge = "4_RAW", "○ RAW STEM"
+
+                results.append({
+                    "name": fn,
+                    "path": full_p,
+                    "category": category,
+                    "badge": badge,
+                    "size_mb": round(size_bytes / (1024 * 1024), 2),
+                })
+
+    results.sort(key=lambda x: (x["category"], x["name"].casefold()))
+    return results
+
+
+def _resolve_canonical_ui_html() -> Optional[Path]:
+    """Resolve the single canonical Web-DAW HTML asset."""
+    import hms_web_daw_launcher as launcher
+    candidate = Path(launcher.resolve_v1_4_ui_html())
+    return candidate if candidate.is_file() else None
+
+
 class _HMSRequestHandler(BaseHTTPRequestHandler):
     """Unified local REST API handler for HMS Studio Suite (:8765)."""
 
@@ -368,15 +432,104 @@ class _HMSRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.end_headers()
 
+    def _send_html_file(self, html_path: Path) -> None:
+        body = html_path.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _stream_audio_file(self, raw_path: str) -> None:
+        norm_p = os.path.normpath(raw_path.strip()) if raw_path else ""
+        ext = os.path.splitext(norm_p)[1].lower()
+        if not norm_p or ext not in (".wav", ".flac", ".mp3") or not os.path.isfile(norm_p):
+            self._send_json(404, {"status": "error", "message": f"Audio file not found: {norm_p}"})
+            return
+
+        file_size = os.path.getsize(norm_p)
+        if file_size <= 0:
+            self._send_json(400, {"status": "error", "message": f"Audio file is empty: {norm_p}"})
+            return
+
+        mime = "audio/flac" if ext == ".flac" else "audio/mpeg" if ext == ".mp3" else "audio/wav"
+        try:
+            range_header = self.headers.get("Range")
+            if range_header and range_header.startswith("bytes="):
+                byte_range = range_header.split("=", 1)[1].split("-", 1)
+                start_b = int(byte_range[0]) if byte_range[0] else 0
+                end_b = int(byte_range[1]) if (len(byte_range) > 1 and byte_range[1]) else file_size - 1
+                start_b = max(0, min(start_b, file_size - 1))
+                end_b = max(start_b, min(end_b, file_size - 1))
+                chunk_len = end_b - start_b + 1
+
+                self.send_response(206)
+                self.send_header("Content-Type", mime)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Range", f"bytes {start_b}-{end_b}/{file_size}")
+                self.send_header("Content-Length", str(chunk_len))
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+
+                with open(norm_p, "rb") as af:
+                    af.seek(start_b)
+                    remaining = chunk_len
+                    while remaining > 0:
+                        buf = af.read(min(65536, remaining))
+                        if not buf:
+                            break
+                        self.wfile.write(buf)
+                        remaining -= len(buf)
+            else:
+                self.send_response(200)
+                self.send_header("Content-Type", mime)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(file_size))
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                with open(norm_p, "rb") as af:
+                    while True:
+                        buf = af.read(65536)
+                        if not buf:
+                            break
+                        self.wfile.write(buf)
+        except (ConnectionAbortedError, BrokenPipeError):
+            pass
+
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         clean_path = parsed.path
         query = parse_qs(parsed.query)
 
+        if clean_path in ("/", "/index.html", "/337_west_hms_unified_studio_web_daw_v1.4.html", "/hms_web_daw.html"):
+            html_file = _resolve_canonical_ui_html()
+            if html_file is None:
+                self._send_json(404, {"status": "error", "error": "Canonical Web-DAW UI HTML not found."})
+                return
+            self._send_html_file(html_file)
+            return
+
+        if clean_path == "/api/list_song_wavs":
+            song_dir = (query.get("song_dir") or [""])[0].strip()
+            dest_root = (query.get("dest_root") or [""])[0].strip()
+            tracks = _scan_song_audio_files(song_dir, dest_root)
+            self._send_json(200, {"status": "ok", "count": len(tracks), "tracks": tracks})
+            return
+
+        if clean_path == "/api/stream_wav":
+            raw_path = unquote((query.get("path") or [""])[0] or "")
+            self._stream_audio_file(raw_path)
+            return
+
         if clean_path == "/health":
             self._send_json(200, {
                 "status": "online",
                 "service": "HMS Stem Cleaner API",
+                "canonical_ui": True,
                 "dsp_busy": _DSP_RENDER_LOCK.locked(),
             })
             return
@@ -631,6 +784,24 @@ def run_selftest() -> bool:
 
             r_prov = requests.get(f"{base}/api/stem/providers", timeout=5)
             assert r_prov.status_code == 200 and "local_offline" in r_prov.json().get("providers", {})
+
+            r_ui = requests.get(f"{base}/", timeout=5)
+            assert r_ui.status_code == 200 and "HMS_UNIFIED_STEM_CONSOLE_V1_START" in r_ui.text
+            assert "HMS_EP_BATCH_PANEL_V1_START" in r_ui.text
+
+            r_list = requests.get(f"{base}/api/list_song_wavs", params={"song_dir": str(stem_dir)}, timeout=5)
+            assert r_list.status_code == 200 and r_list.json().get("count") == 1
+
+            r_stream_full = requests.get(f"{base}/api/stream_wav", params={"path": str(wav_file)}, timeout=5)
+            assert r_stream_full.status_code == 200 and r_stream_full.content == b"RIFFmockwav"
+
+            r_stream_range = requests.get(
+                f"{base}/api/stream_wav",
+                params={"path": str(wav_file)},
+                headers={"Range": "bytes=0-3"},
+                timeout=5,
+            )
+            assert r_stream_range.status_code == 206 and r_stream_range.content == b"RIFF"
 
             r_404 = requests.get(f"{base}/api/does-not-exist", timeout=5)
             assert r_404.status_code == 404
