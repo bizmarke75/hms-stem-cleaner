@@ -133,6 +133,9 @@ class StemEngineConsolidationTests(unittest.TestCase):
         class BlockingProvider(stem_engine.SeparationProvider):
             provider_id = "blocking_test"
 
+            def is_available(self):
+                return True, "Blocking test provider ready."
+
             def execute_pass(self, **kwargs: Any) -> Dict[str, Any]:
                 gate.wait(timeout=5.0)
                 return {"ok": True, "status": "done", "kept": [], "archived": [], "isolated_drums": None}
@@ -222,6 +225,8 @@ class WebDawUnifiedStemConsoleTests(unittest.TestCase):
             "HMS_EP_BATCH_PANEL_V1_START",
             "hms-ep-batch-panel",
             "hmsAddEpBatchPaths",
+            "hms-stem-engine-mode",
+            "hms-stem-provider-badge",
         ):
             self.assertIn(marker, self.html)
         self.assertNotIn("host.prepend(card);", self.html)
@@ -387,6 +392,67 @@ class EpBatchMasteringTests(unittest.TestCase):
         finally:
             srv.shutdown()
             srv.server_close()
+
+
+class OfflineFallbackProviderTests(unittest.TestCase):
+    def test_local_offline_provider_and_auto_fallback_via_rest_status(self) -> None:
+        srv, _ = api_bridge.start_local_hms_api_server(host="127.0.0.1", port=0, log_callback=lambda _: None)
+        self.assertIsNotNone(srv)
+        assert srv is not None
+        try:
+            port = srv.server_address[1]
+            prov_res = requests.get(f"http://127.0.0.1:{port}/api/stem/providers", timeout=5)
+            self.assertEqual(prov_res.status_code, 200)
+            providers = prov_res.json()["providers"]
+            self.assertIn("mvsep_cloud", providers)
+            self.assertIn("local_offline", providers)
+            self.assertIn("auto_fallback", providers)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+        class _MockLocalSep:
+            def __init__(self, output_dir: str, output_format: str, model_file_dir: str) -> None:
+                self.output_dir = Path(output_dir)
+
+            def load_model(self, model_filename: str) -> None:
+                self.model = model_filename
+
+            def separate(self, audio_path: str):
+                p1 = self.output_dir / "track_(Vocals).wav"
+                p2 = self.output_dir / "track_(Drums).wav"
+                stem_engine.atomic_write_bytes(p1, b"RIFFvox")
+                stem_engine.atomic_write_bytes(p2, b"RIFFdrums")
+                return [str(p1), str(p2)]
+
+        with tempfile.TemporaryDirectory(prefix="hms_t4c_local_") as tmp:
+            root = Path(tmp)
+            src = root / "mix.wav"
+            stem_engine.atomic_write_bytes(src, b"RIFFmix")
+
+            local = stem_engine.LocalAudioSeparatorProvider(
+                model_dir=root / "models",
+                separator_factory=lambda **kw: _MockLocalSep(**kw),
+            )
+            runner = stem_engine.SequentialMVSepQueueRunner(provider=local)
+            out_dir = root / "mix_Stems"
+            start = runner.start_selected_stems(
+                api_token="",
+                song_file_path=str(src),
+                selected_stems=["Vocals"],
+                auto_clean=False,
+                target_dir=str(out_dir),
+                engine_mode="local_offline",
+            )
+            self.assertEqual(start["status"], "ok")
+            deadline = time.monotonic() + 10.0
+            while runner.get_status()["running"] and time.monotonic() < deadline:
+                time.sleep(0.05)
+            st = runner.get_status()
+            self.assertFalse(st["running"])
+            self.assertEqual(st["error"], "")
+            wavs = stem_engine.list_destination_wavs(out_dir)
+            self.assertEqual([w["role"] for w in wavs], ["vocals"])
 
 
 def run_selftest() -> bool:

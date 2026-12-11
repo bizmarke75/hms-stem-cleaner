@@ -8574,6 +8574,7 @@
       open_destination_dir: (folder_path) => restRequest('POST', '/api/stem/open-destination', { folder_path }),
       list_destination_wavs: (folder) => restRequest('GET', '/api/stem/wavs?folder=' + encodeURIComponent(folder || '')),
       plan_free_tier_stems: (payload) => restRequest('POST', '/api/stem/plan', payload),
+      get_stem_providers: () => restRequest('GET', '/api/stem/providers'),
       run_unified_stem_split: (payload) => restRequest('POST', '/api/stem/split', payload),
       get_unified_stem_status: () => restRequest('GET', '/api/stem/status'),
       cancel_stem_split: () => restRequest('POST', '/api/stem/cancel', {}),
@@ -8667,6 +8668,12 @@
         <select id="hms-stem-quality" class="bg-[#11151f] border border-slate-700 rounded px-2 py-1 text-xs text-slate-200">
           <option value="fast">Fast</option><option value="pro">Studio</option>
         </select>
+        <select id="hms-stem-engine-mode" class="bg-[#11151f] border border-slate-700 rounded px-2 py-1 text-xs text-slate-200" title="Separation Backend">
+          <option value="mvsep_cloud" selected>MVSep Cloud (Free-Tier)</option>
+          <option value="local_offline">Local Offline (audio-separator)</option>
+          <option value="auto_fallback">Auto (Cloud -> Local Fallback)</option>
+        </select>
+        <span id="hms-stem-provider-badge" class="text-[10px] font-mono text-slate-400"></span>
         <span id="hms-stem-plan-preview" class="text-[11px] font-mono text-slate-400"></span>
       </div>
       <div class="flex flex-wrap items-center gap-2 border-t border-slate-800 pt-3">
@@ -8703,6 +8710,8 @@
     const safeCheckbox = panel.querySelector('#hms-stem-safe');
     const formatSelect = panel.querySelector('#hms-stem-format');
     const qualitySelect = panel.querySelector('#hms-stem-quality');
+    const engineModeSelect = panel.querySelector('#hms-stem-engine-mode');
+    const providerBadge = panel.querySelector('#hms-stem-provider-badge');
     let pollTimer = null;
     let logCursor = 0;
 
@@ -8844,6 +8853,7 @@
           free_tier_safe: safeCheckbox.checked,
           output_format: Number(formatSelect.value),
           quality_mode: qualitySelect.value,
+          engine_mode: engineModeSelect ? engineModeSelect.value : 'mvsep_cloud',
           post_action: panel.querySelector('#hms-stem-post-action').value
         });
         if (!result || result.status !== 'ok') throw new Error((result && result.message) || 'Separation could not start.');
@@ -8911,6 +8921,20 @@
       } catch (_err) {}
     }
     updatePlanPreview();
+    if (providerBadge) {
+      try {
+        Promise.resolve(bridge().get_stem_providers()).then(res => {
+          const local = res && res.providers && res.providers.local_offline;
+          if (local && local.available) {
+            providerBadge.textContent = 'Local Offline: Ready';
+            providerBadge.className = 'text-[10px] font-mono text-emerald-300';
+          } else {
+            providerBadge.textContent = 'Local Offline: Optional (not installed)';
+            providerBadge.className = 'text-[10px] font-mono text-slate-400';
+          }
+        }).catch(() => {});
+      } catch (_err) {}
+    }
   }
 
   window.addEventListener('DOMContentLoaded', () => setTimeout(mount, 700));
