@@ -14,7 +14,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "Stale",
+        "exe": "v1.6.1",
         "git": "Synced"
       }
     },
@@ -29,7 +29,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "Stale",
+        "exe": "v1.6.1",
         "git": "Synced"
       }
     },
@@ -44,7 +44,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.6.0",
+        "exe": "v1.6.1",
         "git": "Synced"
       }
     },
@@ -60,7 +60,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "Stale, v1.6.0",
+        "exe": "v1.6.1",
         "git": "Synced"
       }
     },
@@ -76,9 +76,9 @@
       "status": "PUSHED",
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
-        "source": "OK",
-        "exe": "Stale, v1.6.0",
-        "git": "Synced"
+        "source": "OK, patch_web_daw_free_tier_ui.py:MISSING/0B, graft_telemetry_tab_v14.py:MISSING/0B",
+        "exe": "v1.6.1, N/A",
+        "git": "Synced, MISSING"
       }
     },
     {
@@ -94,7 +94,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "Stale, v1.6.0",
+        "exe": "v1.6.1",
         "git": "Synced"
       }
     },
@@ -109,9 +109,9 @@
       "status": "PUSHED",
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
-        "source": "OK",
-        "exe": "v1.6.0",
-        "git": "Synced"
+        "source": "fix_mvsep_wait_timeout.py:MISSING/0B, audit_v1_4_ui_wiring.py:MISSING/0B",
+        "exe": "N/A",
+        "git": "MISSING"
       }
     },
     {
@@ -127,7 +127,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.6.0, Stale",
+        "exe": "v1.6.1",
         "git": "Synced"
       }
     },
@@ -144,7 +144,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.6.0, Stale",
+        "exe": "v1.6.1",
         "git": "Synced"
       }
     },
@@ -160,7 +160,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "Stale, v1.6.0",
+        "exe": "v1.6.1",
         "git": "Synced"
       }
     },
@@ -176,7 +176,7 @@
       "updated_at": "2026-12-03 02:44",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.6.0",
+        "exe": "v1.6.1",
         "git": "Synced"
       }
     },
@@ -192,7 +192,7 @@
       "updated_at": "2026-12-03 02:44",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.6.0, Stale",
+        "exe": "v1.6.1",
         "git": "Synced"
       }
     },
@@ -210,7 +210,7 @@
       "updated_at": "2026-12-03 02:44",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.6.0, Stale",
+        "exe": "v1.6.1",
         "git": "Synced"
       }
     },
@@ -229,7 +229,7 @@
       "updated_at": "2026-12-08 22:05",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.6.0, Stale",
+        "exe": "v1.6.1",
         "git": "Synced"
       }
     },
@@ -245,7 +245,7 @@
       "updated_at": "2026-12-08 22:05",
       "live_sync": {
         "source": "OK",
-        "exe": "Stale, v1.6.0",
+        "exe": "v1.6.1",
         "git": "Synced"
       }
     },
@@ -263,7 +263,7 @@
       "updated_at": "2026-12-08 22:05",
       "live_sync": {
         "source": "OK",
-        "exe": "Stale",
+        "exe": "v1.6.1",
         "git": "Synced"
       }
     },
@@ -287,7 +287,7 @@
       "updated_at": "2026-12-10 20:11",
       "live_sync": {
         "source": "OK",
-        "exe": "Stale",
+        "exe": "v1.6.1",
         "git": "Synced"
       }
     },
@@ -301,12 +301,12 @@
         "test_track4_stem_consolidation.py"
       ],
       "description": "BUG-v160-001 (v1.6.1): Route _hms_web_daw_telemetry_runtime.html and frozen Downloads recovery to atomic writes inside %LOCALAPPDATA%\\HMS Studio Suite\\runtime_ui with %TEMP% fallback, eliminating Program Files read-only PermissionError",
-      "status": "VERIFIED",
-      "updated_at": "2026-12-11 12:30",
+      "status": "PUSHED",
+      "updated_at": "2026-12-11 12:42",
       "live_sync": {
         "source": "OK",
-        "exe": "Pending v1.6.1",
-        "git": "Branch"
+        "exe": "v1.6.1",
+        "git": "Synced"
       }
     }
   ]
