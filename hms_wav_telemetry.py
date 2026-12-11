@@ -4,13 +4,113 @@
 
 import argparse
 import json
+import logging
 import math
 import os
 import py_compile
 import shutil
 import struct
 import subprocess
+import sys
+import tempfile
+import time
 import traceback
+from pathlib import Path
+from typing import Optional
+
+logger = logging.getLogger(__name__)
+
+TELEMETRY_RUNTIME_HTML_NAME = "_hms_web_daw_telemetry_runtime.html"
+
+
+def _resolve_telemetry_runtime_ui_dir(
+    local_appdata_override: Optional[str] = None,
+) -> Path:
+    """Resolve a verified writable directory for generated telemetry runtime HTML.
+
+    Delegates to ``hms_runtime_paths.resolve_writable_runtime_ui_dir`` so runtime
+    HTML is stored under ``%LOCALAPPDATA%\\HMS Studio Suite\\runtime_ui`` (with a
+    ``tempfile.gettempdir()`` fallback) and never next to a read-only install HTML.
+
+    Args:
+        local_appdata_override: Optional root directory override for isolated tests.
+
+    Returns:
+        Verified writable ``Path`` to the ``runtime_ui`` directory.
+    """
+    try:
+        from hms_runtime_paths import resolve_writable_runtime_ui_dir
+        return resolve_writable_runtime_ui_dir(local_appdata_override=local_appdata_override)
+    except Exception as exc:
+        logger.warning("Falling back to direct runtime_ui resolution: %s", exc)
+
+    local_appdata = (
+        local_appdata_override
+        or os.environ.get("LOCALAPPDATA")
+        or os.path.join(os.path.expanduser("~"), "AppData", "Local")
+    )
+    candidates = [
+        Path(os.path.normpath(os.path.join(local_appdata, "HMS Studio Suite", "runtime_ui"))),
+        Path(os.path.normpath(os.path.join(tempfile.gettempdir(), "HMS Studio Suite", "runtime_ui"))),
+    ]
+    for candidate in candidates:
+        probe = candidate / f".write_probe_{os.getpid()}_{time.time_ns()}.tmp"
+        try:
+            candidate.mkdir(parents=True, exist_ok=True)
+            with probe.open("wb") as fh:
+                fh.write(b"ok")
+                fh.flush()
+                os.fsync(fh.fileno())
+            probe.unlink()
+            return candidate.resolve()
+        except OSError:
+            if probe.exists():
+                try:
+                    probe.unlink()
+                except OSError:
+                    pass
+    raise PermissionError(
+        f"No writable telemetry runtime_ui directory available (tried: {[str(c) for c in candidates]})"
+    )
+
+
+def _atomic_write_text(target_path: Path, content: str) -> Path:
+    """Atomically write non-empty UTF-8 text via sibling temp file, fsync, and os.replace.
+
+    Args:
+        target_path: Destination file path inside a writable directory.
+        content: Non-empty UTF-8 text payload.
+
+    Returns:
+        Resolved ``Path`` of the committed target file.
+
+    Raises:
+        ValueError: If ``content`` is empty.
+        IOError: If the temporary file has zero bytes after flushing.
+    """
+    encoded = content.encode("utf-8")
+    if not encoded:
+        raise ValueError(f"Refusing to write 0 bytes to {target_path}")
+
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target_path.with_name(f"{target_path.name}.{os.getpid()}.{time.time_ns()}.tmp")
+    try:
+        with tmp_path.open("wb") as fh:
+            fh.write(encoded)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if not tmp_path.is_file() or tmp_path.stat().st_size <= 0:
+            raise IOError(f"Atomic text write produced 0 bytes: {tmp_path}")
+        os.replace(tmp_path, target_path)
+        return target_path.resolve()
+    except Exception:
+        logger.exception("Atomic text write failed for %s", target_path)
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+        raise
 
 try:
     import numpy as _np
@@ -1671,8 +1771,8 @@ def attach_telemetry_to_launcher(launcher_globals):
         bridge_cls.analyze_wav_telemetry = analyze_wav_telemetry
 
         # Wrap resolve_v1_4_ui_html so the runtime Web DAW HTML always carries the TELEMETRY tab
+        # and is written atomically into a writable %LOCALAPPDATA% runtime_ui directory (never install_dir).
         orig_resolve = launcher_globals.get("resolve_v1_4_ui_html")
-        repo_dir = launcher_globals.get("HMS_REPO_DIR") or os.path.dirname(os.path.abspath(__file__))
         if callable(orig_resolve) and not getattr(orig_resolve, "_hms_telemetry_wrapped", False):
             def _wrapped_resolve(override_path=None):
                 html_path = orig_resolve(override_path)
@@ -1680,14 +1780,23 @@ def attach_telemetry_to_launcher(launcher_globals):
                     if html_path and os.path.isfile(html_path):
                         with open(html_path, "r", encoding="utf-8") as fh:
                             src = fh.read()
+                        if not src:
+                            raise ValueError(f"Resolved Web-DAW HTML is empty: {html_path}")
                         if "HMS_MODULAR_TELEMETRY_TAB_V1_4" not in src and "</body>" in src:
                             patched = src.replace("</body>", TELEMETRY_UI_BLOCK + "\n</body>", 1)
-                            runtime_html = os.path.join(repo_dir, "_hms_web_daw_telemetry_runtime.html")
-                            with open(runtime_html, "w", encoding="utf-8") as out:
-                                out.write(patched)
+                            runtime_dir = _resolve_telemetry_runtime_ui_dir()
+                            runtime_html = _atomic_write_text(
+                                runtime_dir / TELEMETRY_RUNTIME_HTML_NAME,
+                                patched,
+                            )
+                            logger.info(
+                                "Prepared runtime Web DAW HTML with TELEMETRY tab -> %s",
+                                runtime_html,
+                            )
                             print(f"[SUCCESS] Prepared runtime Web DAW HTML with TELEMETRY tab -> {runtime_html}")
-                            return runtime_html
+                            return str(runtime_html)
                 except Exception:
+                    logger.exception("Telemetry HTML wrapper fallback for %s", html_path)
                     print(f"[ERROR] Telemetry HTML wrapper fallback:\n{traceback.format_exc()}")
                 return html_path
 
@@ -1746,10 +1855,7 @@ def wire_into_launcher(launcher_path):
         print(f"[INFO] Backup created -> {backup_path}")
 
         updated = src.replace(anchor, LAUNCHER_HOOK_BLOCK + anchor, 1)
-        tmp_path = launcher_path + ".tmp"
-        with open(tmp_path, "w", encoding="utf-8") as fh:
-            fh.write(updated)
-        os.replace(tmp_path, launcher_path)
+        _atomic_write_text(Path(launcher_path), updated)
 
         # Verify zero syntax errors after patching
         py_compile.compile(launcher_path, doraise=True)
@@ -1837,8 +1943,67 @@ def run_self_tests():
             os.remove(tmp_wav)
 
 
+def run_selftest() -> bool:
+    """Run localized module self-tests including writable runtime_ui HTML generation."""
+    try:
+        run_self_tests()
+
+        # Verify _atomic_write_text rejects empty payloads and writes non-zero files cleanly
+        with tempfile.TemporaryDirectory(prefix="hms_telemetry_ui_selftest_") as tmp:
+            root = Path(tmp)
+            source_dir = root / "readonly_install"
+            source_dir.mkdir(parents=True, exist_ok=True)
+            source_html = source_dir / "337_west_hms_unified_studio_web_daw_v1.4.html"
+            source_html.write_text("<html><body><div>HMS UI</div></body></html>", encoding="utf-8")
+
+            writable_appdata = root / "local_appdata"
+            writable_appdata.mkdir(parents=True, exist_ok=True)
+
+            try:
+                _atomic_write_text(writable_appdata / "empty.html", "")
+                raise AssertionError("_atomic_write_text should reject empty content")
+            except ValueError:
+                pass
+
+            class _MockBridge:
+                pass
+
+            mock_ns = {
+                "HMSWebDawBridge": _MockBridge,
+                "HMS_REPO_DIR": str(source_dir),
+                "resolve_v1_4_ui_html": lambda override_path=None: str(source_html),
+            }
+            assert attach_telemetry_to_launcher(mock_ns) is True
+
+            prev_localappdata = os.environ.get("LOCALAPPDATA")
+            os.environ["LOCALAPPDATA"] = str(writable_appdata)
+            try:
+                resolved_out = Path(mock_ns["resolve_v1_4_ui_html"]())
+            finally:
+                if prev_localappdata is None:
+                    os.environ.pop("LOCALAPPDATA", None)
+                else:
+                    os.environ["LOCALAPPDATA"] = prev_localappdata
+
+            expected_dir = (writable_appdata / "HMS Studio Suite" / "runtime_ui").resolve()
+            assert resolved_out.parent.resolve() == expected_dir, f"Unexpected parent: {resolved_out}"
+            assert resolved_out.name == TELEMETRY_RUNTIME_HTML_NAME
+            assert resolved_out.is_file() and resolved_out.stat().st_size > 0
+            assert "HMS_MODULAR_TELEMETRY_TAB_V1_4" in resolved_out.read_text(encoding="utf-8")
+            assert not (source_dir / TELEMETRY_RUNTIME_HTML_NAME).exists()
+            assert not list(expected_dir.glob("*.tmp"))
+
+        print("[SUCCESS] hms_wav_telemetry --selftest PASSED 100%!")
+        return True
+    except Exception:
+        logger.exception("hms_wav_telemetry self-test failed")
+        print(f"[ERROR] hms_wav_telemetry self-test failed:\n{traceback.format_exc()}")
+        return False
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="HMS Web DAW Modular WAV Telemetry Engine")
+    parser.add_argument("--selftest", action="store_true", help="Run localized module self-tests")
     parser.add_argument("--test", action="store_true", help="Run isolated end-to-end self-tests")
     parser.add_argument(
         "--wire-launcher",
@@ -1853,8 +2018,8 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
 
-    if args.test:
-        run_self_tests()
+    if args.selftest or args.test:
+        sys.exit(0 if run_selftest() else 1)
     elif args.wire_launcher:
         ok = wire_into_launcher(args.launcher)
         raise SystemExit(0 if ok else 1)
