@@ -1569,6 +1569,7 @@ def _attach_individual_stem_picker_to_bridge():
                 auto_clean=bool(payload.get("auto_clean", False)),
                 mix_style=str(payload.get("mix_style") or "auto"),
                 free_tier_safe=bool(payload.get("free_tier_safe", True)),
+                engine_mode=str(payload.get("engine_mode") or "mvsep_cloud"),
             )
         except Exception:
             return {"status": "error", "message": _tb.format_exc()}
@@ -1673,6 +1674,11 @@ def _attach_unified_stem_console_to_bridge():
         except Exception:
             return {"status": "error", "message": _traceback.format_exc(), "files": []}
 
+    def get_stem_providers(self):
+        if not self.mp_mod or not hasattr(self.mp_mod, "get_available_separation_providers"):
+            return {"status": "error", "providers": {}, "message": "hms_stem_engine.py is not loaded."}
+        return {"status": "ok", "providers": self.mp_mod.get_available_separation_providers()}
+
     def get_unified_stem_status(self):
         if not self.mp_mod:
             return {"status": "error", "running": False, "message": "hms_stem_engine.py is not loaded."}
@@ -1682,6 +1688,8 @@ def _attach_unified_stem_console_to_bridge():
         state["active_song_dir"] = ACTIVE_SONG_DIR
         state["post_action_running"] = bool(getattr(self, "_stem_post_action_running", False))
         state["post_action_error"] = str(getattr(self, "_stem_post_action_error", ""))
+        if hasattr(self.mp_mod, "get_available_separation_providers"):
+            state["providers"] = self.mp_mod.get_available_separation_providers()
         return state
 
     def run_unified_stem_split(self, payload=None):
@@ -1712,6 +1720,7 @@ def _attach_unified_stem_console_to_bridge():
             self.active_song_dir = _set_active_song_dir(destination)
             self._stem_post_action_error = ""
             self._stem_post_action_running = action != "split_only"
+            engine_mode = str(payload.get("engine_mode") or "mvsep_cloud").strip().lower()
             result = self.mp_mod.SHARED_MULTIPASS_RUNNER.start_selected_stems(
                 api_token=api_token,
                 song_file_path=source,
@@ -1722,6 +1731,7 @@ def _attach_unified_stem_console_to_bridge():
                 mix_style=str(payload.get("mix_style") or "auto"),
                 target_dir=destination,
                 free_tier_safe=safe_mode,
+                engine_mode=engine_mode,
             )
             if result.get("status") != "ok":
                 self._stem_post_action_running = False
@@ -1816,6 +1826,7 @@ def _attach_unified_stem_console_to_bridge():
     HMSWebDawBridge.browse_destination_dir = browse_destination_dir
     HMSWebDawBridge.open_destination_dir = open_destination_dir
     HMSWebDawBridge.list_destination_wavs = list_destination_wavs
+    HMSWebDawBridge.get_stem_providers = get_stem_providers
     HMSWebDawBridge.get_unified_stem_status = get_unified_stem_status
     HMSWebDawBridge.run_unified_stem_split = run_unified_stem_split
     HMSWebDawBridge.recover_stem_hash = recover_stem_hash
@@ -1846,6 +1857,8 @@ def run_selftest() -> bool:
         assert st.get("stem_engine_loaded") is True
         assert st.get("batch_engine_loaded") is True
         assert b.get_ep_batch_status().get("status") == "ok"
+        prov = b.get_stem_providers()
+        assert prov.get("status") == "ok" and "local_offline" in prov.get("providers", {})
 
         with _tempfile.TemporaryDirectory(prefix="hms_stem_bridge_") as stem_dir:
             stem_path = Path(stem_dir)

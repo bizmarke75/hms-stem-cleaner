@@ -406,6 +406,9 @@ class _HMSRequestHandler(BaseHTTPRequestHandler):
         if clean_path == "/api/stem/status":
             self._send_json(200, b.get_unified_stem_status())
             return
+        if clean_path == "/api/stem/providers":
+            self._send_json(200, b.get_stem_providers())
+            return
         if clean_path == "/api/stem/wavs":
             folder = (query.get("folder") or [""])[0]
             self._send_json(200, b.list_destination_wavs(folder))
@@ -625,6 +628,9 @@ def run_selftest() -> bool:
 
             r_batch_scan = requests.post(f"{base}/api/batch/scan", json={"folder_path": str(stem_dir)}, timeout=5)
             assert r_batch_scan.status_code == 200 and len(r_batch_scan.json().get("tracks", [])) == 1
+
+            r_prov = requests.get(f"{base}/api/stem/providers", timeout=5)
+            assert r_prov.status_code == 200 and "local_offline" in r_prov.json().get("providers", {})
 
             r_404 = requests.get(f"{base}/api/does-not-exist", timeout=5)
             assert r_404.status_code == 404
