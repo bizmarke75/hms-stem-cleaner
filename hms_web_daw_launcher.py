@@ -458,7 +458,11 @@ class HMSWebDawBridge:
         return self.cancel_mvsep_multipass()
 
     def launch_classic_mvsep_gui(self):
-        for p in (os.path.join(self.repo_dir, "mvsep_gui.py"), r"C:\github\projects\mvsep-api-gui\mvsep_gui.py"):
+        for p in (
+            os.path.join(self.repo_dir, "mvsep_gui.py"),
+            os.path.join(self.repo_dir, "legacy_archive", "mvsep_gui.py"),
+            r"C:\github\projects\mvsep-api-gui\mvsep_gui.py",
+        ):
             if os.path.isfile(p):
                 subprocess.Popen([sys.executable, p], cwd=os.path.dirname(p))
                 return {"status": "ok", "launched": p}
