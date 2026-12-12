@@ -46,7 +46,7 @@ HMS_REPO_DIR = _HMS_PATHS.get("bundle_dir") or (
 if os.path.isdir(HMS_REPO_DIR) and HMS_REPO_DIR not in sys.path:
     sys.path.insert(0, HMS_REPO_DIR)
 
-APP_VERSION = "1.6.1"
+APP_VERSION = "1.7.0"
 V14_HTML_NAME = "337_west_hms_unified_studio_web_daw_v1.4.html"
 LEGACY_HTML_NAME = "hms_web_daw.html"
 ACTIVE_SONG_DIR = ""
@@ -192,7 +192,7 @@ def resolve_v1_4_ui_html(override_path=None):
 # ==============================================================================
 class HMSWebDawBridge:
     """
-    Self-contained v1.6.1 bridge connecting the Web-DAW UI to HMS Stem Cleaner,
+    Self-contained v1.7.0 bridge connecting the Web-DAW UI to HMS Stem Cleaner,
     JSON Mix Presets, Gemini Tuner, and Free-Tier Safe MVSep Multi-Pass Queue.
     """
 
@@ -1142,6 +1142,8 @@ def _hms_attach_v1_4_bridge_methods():
                     "v15_sub_weight_db": 1.1,
                     "v15_deesser_max_reduction_db": 4.0,
                     "v15_vocal_rider_range_db": 4.0,
+                    "v15_auto_lufs_enable": False,
+                    "v15_target_lufs": -16.0,
                 },
             }
             raw_settings = mix_settings if isinstance(mix_settings, dict) else {}
@@ -1201,8 +1203,13 @@ def _hms_attach_v1_4_bridge_methods():
                 "v15_sub_weight_db": (-3.0, 3.0),
                 "v15_deesser_max_reduction_db": (0.0, 12.0),
                 "v15_vocal_rider_range_db": (0.0, 9.0),
+                "v15_target_lufs": (-20.0, -10.0),
             }
             for key, default in mix_defaults["vst_overrides"].items():
+                if key == "v15_auto_lufs_enable" or isinstance(default, bool):
+                    raw_bool = raw_overrides.get(key, default) if isinstance(raw_overrides, dict) else default
+                    normalized_mix_settings["vst_overrides"][key] = bool(raw_bool)
+                    continue
                 minimum, maximum = override_ranges[key]
                 normalized_mix_settings["vst_overrides"][key] = _bounded_number(
                     raw_overrides.get(key, default) if isinstance(raw_overrides, dict) else default,
@@ -1748,6 +1755,9 @@ def _attach_unified_stem_console_to_bridge():
             source = os.path.abspath(str(payload.get("source_file") or "").strip())
             if not os.path.isfile(source):
                 return {"status": "error", "message": f"Audio source file not found: {source}"}
+            engine_mode = str(payload.get("engine_mode") or "mvsep_cloud").strip().lower()
+            if engine_mode == "colab_drive_bridge":
+                return self.run_colab_drive_split(payload)
             selected = _engine.normalize_selected_stems(payload.get("selected_stems"))
             output_format = int(payload.get("output_format", 1))
             safe_mode = bool(payload.get("free_tier_safe", True))
@@ -1768,7 +1778,6 @@ def _attach_unified_stem_console_to_bridge():
             self.active_song_dir = _set_active_song_dir(destination)
             self._stem_post_action_error = ""
             self._stem_post_action_running = action != "split_only"
-            engine_mode = str(payload.get("engine_mode") or "mvsep_cloud").strip().lower()
             result = self.mp_mod.SHARED_MULTIPASS_RUNNER.start_selected_stems(
                 api_token=api_token,
                 song_file_path=source,
@@ -1870,6 +1879,177 @@ def _attach_unified_stem_console_to_bridge():
         except Exception:
             return {"status": "error", "message": _traceback.format_exc()}
 
+    def get_colab_bridge_config(self, config_path=None):
+        """Return saved Google Drive Colab Bridge path, notebook URL, and split defaults."""
+        try:
+            cfg = _engine.load_colab_bridge_config(config_path=config_path)
+            return {"status": "ok", **cfg}
+        except Exception:
+            err = _traceback.format_exc()
+            self._push_ui_log(f"[ERROR] get_colab_bridge_config failed:\n{err}")
+            return {"status": "error", "message": err}
+
+    def save_colab_bridge_config(self, payload=None):
+        """Persist Colab Drive Bridge path, notebook URL, split mode, and sample rate."""
+        try:
+            if isinstance(payload, str):
+                payload = _json.loads(payload)
+            payload = dict(payload or {})
+            result = _engine.save_colab_bridge_config(
+                bridge_root=payload.get("bridge_root"),
+                notebook_url=payload.get("notebook_url"),
+                split_mode=payload.get("split_mode"),
+                sample_rate=payload.get("sample_rate"),
+                open_notebook_on_split=payload.get("open_notebook_on_split"),
+                config_path=payload.get("config_path"),
+                log_callback=self._push_ui_log,
+            )
+            return result
+        except Exception:
+            err = _traceback.format_exc()
+            self._push_ui_log(f"[ERROR] save_colab_bridge_config failed:\n{err}")
+            return {"status": "error", "message": err}
+
+    def browse_colab_bridge_dir(self, initial_dir=None):
+        """Open native Windows folder picker for the Google Drive HMS_Audio bridge root."""
+        return self.browse_folder("Select Google Drive HMS_Audio Bridge Folder", initial_dir=initial_dir)
+
+    def open_colab_notebook(self, notebook_url=None):
+        """Open the configured Colab notebook URL in the user's default browser."""
+        try:
+            cfg = _engine.load_colab_bridge_config()
+            url = str(notebook_url or cfg.get("notebook_url") or _engine.COLAB_NOTEBOOK_DEFAULT_URL).strip()
+            if not (url.startswith("https://") or url.startswith("http://")):
+                return {"status": "error", "message": f"Invalid Colab notebook URL: {url!r}"}
+            webbrowser.open(url)
+            self._push_ui_log(f"[INFO] Opened Colab notebook in default browser -> {url}")
+            return {"status": "ok", "notebook_url": url}
+        except Exception:
+            err = _traceback.format_exc()
+            self._push_ui_log(f"[ERROR] open_colab_notebook failed:\n{err}")
+            return {"status": "error", "message": err}
+
+    def run_colab_drive_split(self, payload=None):
+        """Stage a track to Google Drive Inbox, poll Colab manifest, and hand off to local C:\\ workspace."""
+        try:
+            if isinstance(payload, str):
+                payload = _json.loads(payload)
+            payload = dict(payload or {})
+            source = os.path.abspath(str(payload.get("source_file") or "").strip())
+            if not os.path.isfile(source):
+                return {"status": "error", "message": f"Audio source file not found: {source}"}
+
+            cfg_override = payload.get("config_path")
+            saved_cfg = _engine.load_colab_bridge_config(config_path=cfg_override)
+            bridge_root = str(payload.get("bridge_root") or saved_cfg["bridge_root"]).strip()
+            notebook_url = str(payload.get("notebook_url") or saved_cfg["notebook_url"]).strip()
+            split_mode = str(payload.get("split_mode") or saved_cfg["split_mode"]).strip()
+            sample_rate = int(payload.get("sample_rate") or saved_cfg["sample_rate"])
+            open_notebook = bool(
+                payload["open_notebook"]
+                if "open_notebook" in payload
+                else saved_cfg.get("open_notebook_on_split", True)
+            )
+
+            if payload.get("save_config", True):
+                save_res = _engine.save_colab_bridge_config(
+                    bridge_root=bridge_root,
+                    notebook_url=notebook_url,
+                    split_mode=split_mode,
+                    sample_rate=sample_rate,
+                    open_notebook_on_split=open_notebook,
+                    config_path=cfg_override,
+                    log_callback=self._push_ui_log,
+                )
+                if save_res.get("status") != "ok":
+                    self._push_ui_log(f"[INFO] Colab config persistence skipped: {save_res.get('message', '')}")
+
+            destination = os.path.abspath(
+                str(payload.get("dest_dir") or _engine.default_destination_dir(source)).strip()
+            )
+            action = str(payload.get("post_action") or "split_only").strip().lower()
+            if action not in {"split_only", "autotune", "live", "glue_only", "live_glue"}:
+                return {"status": "error", "message": f"Unsupported post-split action: {action}"}
+
+            self._stem_post_action_error = ""
+            self._stem_post_action_running = action != "split_only"
+            runner = self.mp_mod.SHARED_MULTIPASS_RUNNER
+            result = runner.start_colab_bridge_split(
+                song_file_path=source,
+                bridge_root=bridge_root,
+                local_dest_dir=destination,
+                split_mode=split_mode,
+                sample_rate=sample_rate,
+                notebook_url=notebook_url,
+                open_notebook=open_notebook,
+                poll_interval_seconds=float(payload.get("poll_interval_seconds", _engine.COLAB_POLL_INTERVAL_SECONDS)),
+                timeout_seconds=float(payload.get("timeout_seconds", _engine.COLAB_MAX_POLL_SECONDS)),
+            )
+            if result.get("status") != "ok":
+                self._stem_post_action_running = False
+                return result
+
+            self.active_song_dir = _set_active_song_dir(result.get("local_dest_dir") or destination)
+            self._stem_post_action = action
+            self._stem_post_action_payload = dict(payload)
+
+            def _finish_colab_action():
+                seen_logs = 0
+                while True:
+                    state = runner.get_status()
+                    logs = state.get("logs") or []
+                    for entry in logs[seen_logs:]:
+                        self._push_ui_log(entry)
+                    seen_logs = len(logs)
+                    if not state.get("running"):
+                        break
+                    _time.sleep(0.5)
+
+                final_state = runner.get_status()
+                if final_state.get("error") or runner._cancel_event.is_set():
+                    self._stem_post_action_running = False
+                    return
+                local_dir = final_state.get("song_workspace_dir") or destination
+                self.active_song_dir = _set_active_song_dir(local_dir)
+                try:
+                    if action != "split_only":
+                        settings = payload.get("mix_settings") or {}
+                        if not settings and self.json_mgr and hasattr(self.json_mgr, "load_song_mix_json"):
+                            settings = self.json_mgr.load_song_mix_json(self.active_song_dir) or {}
+                        clean_result = self.run_clean({
+                            "mode": "live" if action == "live_glue" else action,
+                            "song_dir": self.active_song_dir,
+                            "dest_root": payload.get("clean_dest_dir"),
+                            "mix_style": settings.get("mix_style", "heavy"),
+                            "vocal_gate_db": settings.get("vocal_gate_db", -33.0),
+                            "bus_weights": settings.get("bus_weights"),
+                            "vst_overrides": settings.get("vst_overrides"),
+                            "stem_overrides": settings.get("stem_overrides"),
+                        })
+                        if action == "live_glue" and clean_result.get("status") == "ok":
+                            self.run_clean({
+                                "mode": "glue_only",
+                                "song_dir": self.active_song_dir,
+                                "mix_style": settings.get("mix_style", "heavy"),
+                                "vocal_gate_db": settings.get("vocal_gate_db", -33.0),
+                                "bus_weights": settings.get("bus_weights"),
+                                "vst_overrides": settings.get("vst_overrides"),
+                                "stem_overrides": settings.get("stem_overrides"),
+                            })
+                except Exception:
+                    self._stem_post_action_error = _traceback.format_exc()
+                    self._push_ui_log(f"[ERROR] Colab Bridge post-action failed:\n{self._stem_post_action_error}")
+                finally:
+                    self._stem_post_action_running = False
+
+            _threading.Thread(target=_finish_colab_action, daemon=True).start()
+            result["dest_dir"] = result.get("local_dest_dir") or destination
+            return result
+        except Exception:
+            err = _traceback.format_exc()
+            self._push_ui_log(f"[ERROR] run_colab_drive_split failed:\n{err}")
+            return {"status": "error", "message": err}
+
     HMSWebDawBridge.browse_audio_file = browse_audio_file
     HMSWebDawBridge.browse_destination_dir = browse_destination_dir
     HMSWebDawBridge.open_destination_dir = open_destination_dir
@@ -1880,6 +2060,11 @@ def _attach_unified_stem_console_to_bridge():
     HMSWebDawBridge.recover_stem_hash = recover_stem_hash
     HMSWebDawBridge.cancel_stem_split = cancel_stem_split
     HMSWebDawBridge.read_audio_file_data = read_audio_file_data
+    HMSWebDawBridge.get_colab_bridge_config = get_colab_bridge_config
+    HMSWebDawBridge.save_colab_bridge_config = save_colab_bridge_config
+    HMSWebDawBridge.browse_colab_bridge_dir = browse_colab_bridge_dir
+    HMSWebDawBridge.open_colab_notebook = open_colab_notebook
+    HMSWebDawBridge.run_colab_drive_split = run_colab_drive_split
 
 
 _attach_unified_stem_console_to_bridge()

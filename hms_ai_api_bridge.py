@@ -562,6 +562,9 @@ class _HMSRequestHandler(BaseHTTPRequestHandler):
         if clean_path == "/api/stem/providers":
             self._send_json(200, b.get_stem_providers())
             return
+        if clean_path == "/api/stem/colab/config":
+            self._send_json(200, b.get_colab_bridge_config())
+            return
         if clean_path == "/api/stem/wavs":
             folder = (query.get("folder") or [""])[0]
             self._send_json(200, b.list_destination_wavs(folder))
@@ -658,6 +661,19 @@ class _HMSRequestHandler(BaseHTTPRequestHandler):
             return
         if clean_path == "/api/stem/list-song-stems":
             self._send_json(200, b.list_song_stems(req.get("folder_path") or req.get("song_dir") or ""))
+            return
+        # Track 5A: HMS_Audio Colab Drive Bridge routes
+        if clean_path == "/api/stem/colab/config":
+            self._send_json(200, b.save_colab_bridge_config(req))
+            return
+        if clean_path == "/api/stem/colab/browse-root":
+            self._send_json(200, b.browse_colab_bridge_dir(req.get("initial_dir")))
+            return
+        if clean_path == "/api/stem/colab/open-notebook":
+            self._send_json(200, b.open_colab_notebook(req.get("notebook_url")))
+            return
+        if clean_path == "/api/stem/colab/split":
+            self._send_json(200, b.run_colab_drive_split(req))
             return
 
         # Phase 4B: Multi-Song EP Batch Mastering routes

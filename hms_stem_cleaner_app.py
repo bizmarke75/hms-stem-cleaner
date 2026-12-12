@@ -1396,11 +1396,21 @@ def render_master_mixdown(
         _ceiling_dbtp = min(-0.1, float(_v15_ovr.get("master_ceiling_db", -0.5)))
         _sub_xover_hz = float(_v15_ovr.get("v15_sub_xover_hz", 145.0))
         _sub_weight_db = float(_v15_ovr.get("v15_sub_weight_db", 0.6))
+        _auto_lufs_enable = bool(_v15_ovr.get("v15_auto_lufs_enable", False))
+        try:
+            _raw_target_lufs = float(_v15_ovr.get("v15_target_lufs", -16.0))
+        except (TypeError, ValueError):
+            _raw_target_lufs = -16.0
+        _target_lufs = max(-20.0, min(-10.0, _raw_target_lufs))
         _v15_track1_active = False
 
         # [v1.5.0 Track 1] Function 2: Pre-Glue Sub-145 Hz Bass Mono & Low-End Weight Recovery
         try:
-            from hms_dsp_v15_core import apply_sub_bass_mono_and_weight, apply_true_peak_limiter
+            from hms_dsp_v15_core import (
+                apply_auto_target_lufs,
+                apply_sub_bass_mono_and_weight,
+                apply_true_peak_limiter,
+            )
             _master_nx2, _mono_stats = apply_sub_bass_mono_and_weight(
                 stereo_audio=np.ascontiguousarray(master_raw[:2, :].T, dtype=np.float32),
                 sample_rate=int(target_sr),
@@ -1438,6 +1448,21 @@ def render_master_mixdown(
 
         print("[RUN] Rendering Master Stereo Buffer through Master Bus Chain...")
         master_finished = np.ascontiguousarray(master_chain(master_raw, target_sr), dtype=np.float32)
+
+        # [v1.7.0 Track 5B] Optional In-Memory Auto-Target LUFS directly before 4x True-Peak Limiter
+        if _v15_track1_active and _auto_lufs_enable:
+            try:
+                _lufs_nx2, _lufs_stats = apply_auto_target_lufs(
+                    stereo_audio=np.ascontiguousarray(master_finished[:2, :].T, dtype=np.float32),
+                    sample_rate=int(target_sr),
+                    target_lufs=_target_lufs,
+                    enabled=True,
+                )
+                master_finished = np.ascontiguousarray(_lufs_nx2.T, dtype=np.float32)
+                result["v15_auto_lufs_stats"] = _lufs_stats
+            except Exception:
+                print("[ERROR] [Track 5B] In-memory Auto-Target LUFS failed — continuing to limiter:")
+                print(traceback.format_exc())
 
         # [v1.5.0 Track 1] Function 3: 4x Oversampled True-Peak Lookahead Limiter
         if _v15_track1_active:

@@ -162,7 +162,7 @@
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
-  <title>337 WEST // HMS UNIFIED STUDIO SUITE (v1.6.1 Web-DAW)</title>
+  <title>337 WEST // HMS UNIFIED STUDIO SUITE (v1.7.0 Web-DAW)</title>
 
   <!-- Tailwind CSS -->
 
@@ -522,7 +522,7 @@
 
             <span class="px-2 py-0.5 text-[10px] font-mono font-semibold rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
 
-              v1.6.1 LIVE WEB-DAW
+              v1.7.0 LIVE WEB-DAW
 
             </span>
 
@@ -1269,6 +1269,37 @@
             </div>
           </div>
         </div>
+
+        <div class="mt-3 bg-gradient-to-br from-emerald-950/30 to-[#0a0d14] p-3.5 rounded-lg border border-emerald-500/30 hover:border-emerald-400/50 transition-colors">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <label class="flex items-center gap-2 font-mono font-bold text-[11px] text-emerald-200 cursor-pointer">
+              <input id="chk-v15_auto_lufs_enable" name="v15_auto_lufs_enable" type="checkbox"
+                class="accent-emerald-400 rounded"
+                onchange="updateParam('v15_auto_lufs_enable', this.checked)" />
+              <span>AUTO-TARGET LUFS (IN-MEMORY PRE-LIMITER)</span>
+            </label>
+            <div class="flex items-center gap-2">
+              <button type="button" id="btn-match-slot-a-lufs" onclick="matchTargetLufsToSlotA()"
+                class="studio-btn px-2.5 py-1 rounded bg-sky-500/20 hover:bg-sky-500/35 text-sky-200 border border-sky-500/40 font-mono text-[10px] font-semibold"
+                title="Copy the last scanned Slot A baseline LUFS directly into the Target LUFS slider">
+                Match Slot A LUFS
+              </button>
+              <output id="val-v15_target_lufs" for="slider-v15_target_lufs"
+                class="font-mono font-bold text-xs text-emerald-200 bg-[#090b10] px-2 py-0.5 rounded border border-emerald-500/30">-16.0 LUFS</output>
+            </div>
+          </div>
+          <input id="slider-v15_target_lufs" name="v15_target_lufs" type="range" min="-20" max="-10" step="0.1" value="-16.0"
+            aria-label="Master Auto-Target integrated loudness in LUFS"
+            class="fader-input"
+            style="--thumb-glow: rgba(16,185,129,0.8);"
+            oninput="updateParam('v15_target_lufs', this.value)"
+            ondblclick="updateParam('v15_target_lufs', -16.0)" />
+          <div class="flex justify-between text-[10px] font-mono text-slate-500 mt-1">
+            <span>-20.0 LUFS</span>
+            <span class="text-emerald-300/70">Default: -16.0 LUFS · Makeup ±12 dB before 4x True-Peak Limiter</span>
+            <span>-10.0 LUFS</span>
+          </div>
+        </div>
       </section>
       <!-- HMS_V15_SUB_BASS_UI_MARKER_CONTROLS_END -->
 
@@ -1889,7 +1920,11 @@
 
       v15_deesser_max_reduction_db: 4.0,
 
-      v15_vocal_rider_range_db: 4.0
+      v15_vocal_rider_range_db: 4.0,
+
+      v15_auto_lufs_enable: false,
+
+      v15_target_lufs: -16.0
 
     };
 
@@ -2581,7 +2616,8 @@
         v15_sub_xover_hz: [60, 250],
         v15_sub_weight_db: [-3, 3],
         v15_deesser_max_reduction_db: [0, 12],
-        v15_vocal_rider_range_db: [0, 9]
+        v15_vocal_rider_range_db: [0, 9],
+        v15_target_lufs: [-20, -10]
       };
       const applyNumber = (key, value) => {
         const range = ranges[key];
@@ -2602,7 +2638,12 @@
       if (settings.vst_overrides && typeof settings.vst_overrides === 'object') {
         const vstOverrides = settings.vst_overrides;
         Object.entries(vstOverrides).forEach(([key, value]) => {
-          if (key !== 'chow_rhythm_drive' && key !== 'rhythm_tape_drive') {
+          if (key === 'v15_auto_lufs_enable') {
+            if (typeof value === 'boolean') {
+              updateParam('v15_auto_lufs_enable', value);
+              applied = true;
+            }
+          } else if (key !== 'chow_rhythm_drive' && key !== 'rhythm_tape_drive') {
             applyNumber(key, value);
           }
         });
@@ -3306,12 +3347,21 @@
 
     function updateParam(key, rawValue) {
 
+      if (key === 'v15_auto_lufs_enable') {
+        const enabled = Boolean(rawValue);
+        studioState.v15_auto_lufs_enable = enabled;
+        const chk = document.getElementById('chk-v15_auto_lufs_enable');
+        if (chk && chk.checked !== enabled) chk.checked = enabled;
+        return;
+      }
+
       let val = parseFloat(rawValue);
 
       if (Number.isNaN(val)) return;
 
       if (key === 'v15_sub_xover_hz') val = Math.max(60, Math.min(250, val));
       if (key === 'v15_sub_weight_db') val = Math.max(-3, Math.min(3, val));
+      if (key === 'v15_target_lufs') val = Math.max(-20, Math.min(-10, val));
 
       studioState[key] = val;
 
@@ -3335,6 +3385,8 @@
           badge.textContent = `${val.toFixed(0)} Hz`;
         } else if (key === 'v15_sub_weight_db') {
           badge.textContent = `${val >= 0 ? '+' : ''}${val.toFixed(1)} dB`;
+        } else if (key === 'v15_target_lufs') {
+          badge.textContent = `${val.toFixed(1)} LUFS`;
         } else {
           badge.textContent = val.toFixed(2);
         }
@@ -3360,6 +3412,35 @@
     }
 
 
+
+    function matchTargetLufsToSlotA() {
+      let slotALufs = null;
+      if (window.__HMS_TELEMETRY_BASELINE__ && typeof window.__HMS_TELEMETRY_BASELINE__.lufs === 'number' && Number.isFinite(window.__HMS_TELEMETRY_BASELINE__.lufs)) {
+        slotALufs = window.__HMS_TELEMETRY_BASELINE__.lufs;
+      }
+      if (slotALufs === null) {
+        const baseCell = document.getElementById('tel-base-lufs');
+        if (baseCell && baseCell.textContent) {
+          const match = String(baseCell.textContent).match(/-?\d+(?:\.\d+)?/);
+          if (match) {
+            const parsed = parseFloat(match[0]);
+            if (Number.isFinite(parsed) && parsed < 0 && parsed > -60) slotALufs = parsed;
+          }
+        }
+      }
+      if (slotALufs === null && typeof window.__HMS_LAST_TELEMETRY_LUFS__ === 'number' && Number.isFinite(window.__HMS_LAST_TELEMETRY_LUFS__) && window.__HMS_LAST_TELEMETRY_LUFS__ > -60) {
+        slotALufs = window.__HMS_LAST_TELEMETRY_LUFS__;
+      }
+      if (slotALufs === null) {
+        logConsole('[INFO] Match Slot A LUFS: Load a reference WAV in Slot A and click "Use A as Baseline" in the Telemetry tab first.');
+        return false;
+      }
+      const clamped = Number(Math.max(-20.0, Math.min(-10.0, slotALufs)).toFixed(1));
+      updateParam('v15_auto_lufs_enable', true);
+      updateParam('v15_target_lufs', clamped);
+      logConsole(`[SUCCESS] Auto-Target LUFS matched to Slot A baseline (${slotALufs.toFixed(2)} -> ${clamped.toFixed(1)} LUFS).`);
+      return true;
+    }
 
     function resetAllMixerControls() {
 
@@ -3441,7 +3522,13 @@
           v15_sub_weight_db: subBassOverrides.v15_sub_weight_db,
 
           v15_deesser_max_reduction_db: studioState.v15_deesser_max_reduction_db,
-          v15_vocal_rider_range_db: studioState.v15_vocal_rider_range_db
+          v15_vocal_rider_range_db: studioState.v15_vocal_rider_range_db,
+          v15_auto_lufs_enable: Boolean(
+            document.getElementById('chk-v15_auto_lufs_enable')
+              ? document.getElementById('chk-v15_auto_lufs_enable').checked
+              : studioState.v15_auto_lufs_enable
+          ),
+          v15_target_lufs: Number(studioState.v15_target_lufs)
 
         },
 
@@ -4754,7 +4841,7 @@
 
       logConsole('========================================================================');
 
-      logConsole('[SUCCESS] 337 West Productions — HMS Unified Studio Suite (v1.6.1 LIVE Web-DAW) Initialized.');
+      logConsole('[SUCCESS] 337 West Productions — HMS Unified Studio Suite (v1.7.0 LIVE Web-DAW) Initialized.');
 
       logConsole('[INFO] 11 Mixer Controls + Sub-Bass Sliders + Real API Vault + FLAC-Streamed MVSEP + Multi-Pass Recipe Chainer Ready.');
 
@@ -7973,6 +8060,9 @@
     }
 
     function renderTelemetryCards(r) {
+      if (r && typeof r.integrated_lufs === 'number' && Number.isFinite(r.integrated_lufs)) {
+        window.__HMS_LAST_TELEMETRY_LUFS__ = r.integrated_lufs;
+      }
       const metric = (value, suffix = '') => value === null || value === undefined ? 'N/A' : `${value}${suffix}`;
       const items = [
         ['RMS loudness estimate / Peak', `${r.integrated_lufs} / ${r.peak_dbfs} dB`, 'No A baseline set'],
@@ -8118,7 +8208,7 @@
       });
 
       logConsole('========================================================================');
-      logConsole('[SUCCESS] 337 West Productions — HMS Unified Studio Suite (v1.6.1 LIVE Web-DAW) Initialized.');
+      logConsole('[SUCCESS] 337 West Productions — HMS Unified Studio Suite (v1.7.0 LIVE Web-DAW) Initialized.');
       logConsole('[INFO] 11 Mixer Controls + Sub-Bass Sliders + Real API Vault + FLAC-Streamed MVSEP + Multi-Pass Recipe Chainer + Telemetry Tab Ready.');
 
       initBridgeOnce();
@@ -8510,15 +8600,18 @@
     if (el) el.value = clamped.toFixed(1);
   }
 
-  // Reads the live Sub-Bass sliders for mix payloads and presets
+  // Reads the live Sub-Bass & Auto-Target LUFS controls for mix payloads and presets
   window.hmsGetV15SubBassOverrides = function() {
+    var autoChk = document.getElementById("chk-v15_auto_lufs_enable");
     return {
       v15_sub_xover_hz: hmsReadNum("slider-v15_sub_xover_hz", 145.0, 60.0, 250.0),
-      v15_sub_weight_db: hmsReadNum("slider-v15_sub_weight_db", 1.1, -3.0, 3.0)
+      v15_sub_weight_db: hmsReadNum("slider-v15_sub_weight_db", 1.1, -3.0, 3.0),
+      v15_auto_lufs_enable: Boolean(autoChk && autoChk.checked),
+      v15_target_lufs: hmsReadNum("slider-v15_target_lufs", -16.0, -20.0, -10.0)
     };
   };
 
-  // Merges v15_sub_xover_hz and v15_sub_weight_db into any target vst_overrides object
+  // Merges v15_sub_xover_hz, v15_sub_weight_db, and Auto-Target LUFS keys into any target vst_overrides object
   window.hmsAttachV15SubBassOverrides = function(overridesObj) {
     var target = (overridesObj && typeof overridesObj === "object") ? overridesObj : {};
     var subCfg = window.hmsGetV15SubBassOverrides();
@@ -8528,16 +8621,26 @@
     if (typeof target.v15_sub_weight_db !== "number") {
       target.v15_sub_weight_db = subCfg.v15_sub_weight_db;
     }
+    if (typeof target.v15_auto_lufs_enable !== "boolean") {
+      target.v15_auto_lufs_enable = subCfg.v15_auto_lufs_enable;
+    }
+    if (typeof target.v15_target_lufs !== "number") {
+      target.v15_target_lufs = subCfg.v15_target_lufs;
+    }
     return target;
   };
 
-  // Hydrates Sub Crossover & Sub Weight inputs when presets/settings load into the UI
+  // Hydrates Sub Crossover, Sub Weight, and Auto-Target LUFS inputs when presets/settings load into the UI
   window.hmsApplyV15SubBassPreset = function(presetOrOverrides) {
     var src = (presetOrOverrides && typeof presetOrOverrides === "object")
       ? (presetOrOverrides.vst_overrides || presetOrOverrides)
       : {};
     hmsWriteNum("v15_sub_xover_hz", src.v15_sub_xover_hz, 145.0, 60.0, 250.0);
     hmsWriteNum("v15_sub_weight_db", src.v15_sub_weight_db, 1.1, -3.0, 3.0);
+    if (typeof src.v15_auto_lufs_enable === "boolean" && typeof updateParam === "function") {
+      updateParam("v15_auto_lufs_enable", src.v15_auto_lufs_enable);
+    }
+    hmsWriteNum("v15_target_lufs", src.v15_target_lufs, -16.0, -20.0, -10.0);
   };
 })();
 /* HMS_V15_SUB_BASS_UI_MARKER_JS_END */
@@ -8670,6 +8773,7 @@
         </select>
         <select id="hms-stem-engine-mode" class="bg-[#11151f] border border-slate-700 rounded px-2 py-1 text-xs text-slate-200" title="Separation Backend">
           <option value="mvsep_cloud" selected>MVSep Cloud (Free-Tier)</option>
+          <option value="colab_drive_bridge">Colab Drive Bridge (T4 GPU)</option>
           <option value="local_offline">Local Offline (audio-separator)</option>
           <option value="auto_fallback">Auto (Cloud -> Local Fallback)</option>
         </select>
@@ -8714,6 +8818,36 @@
     const providerBadge = panel.querySelector('#hms-stem-provider-badge');
     let pollTimer = null;
     let logCursor = 0;
+
+    function startStatusPolling() {
+      logCursor = 0;
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(async () => {
+        try {
+          const state = await bridge().get_unified_stem_status();
+          const logs = state.logs || [];
+          logs.slice(logCursor).forEach(log);
+          logCursor = logs.length;
+          if (state.last_job_hash) panel.querySelector('#hms-stem-hash').value = state.last_job_hash;
+          const percent = state.total_passes ? Math.round((state.current_pass_index || 0) * 100 / state.total_passes) : 0;
+          panel.querySelector('#hms-stem-progress').value = state.running ? percent : (state.error ? percent : 100);
+          if (state.running) status.textContent = `Pass ${state.current_pass_index}/${state.total_passes}: ${state.current_pass_label}`;
+          else if (state.post_action_running) status.textContent = 'Running selected post-action…';
+          else {
+            clearInterval(pollTimer);
+            pollTimer = null;
+            if (state.error || state.post_action_error) status.textContent = `Error: ${state.error || state.post_action_error}`;
+            else if (state.song_workspace_dir) {
+              destination.value = state.song_workspace_dir;
+              setActiveSongDir(state.song_workspace_dir);
+              status.textContent = 'Complete · shared folder is active';
+              await refreshWavs(false, false);
+            }
+          }
+        } catch (error) { log(`[ERROR] Status polling failed: ${error.message}`); }
+      }, 1500);
+    }
+    window.hmsStartStemStatusPolling = startStatusPolling;
 
     function selectedStems() {
       return Array.from(matrix.querySelectorAll('input:checked')).map(input => input.value);
@@ -8841,6 +8975,10 @@
     qualitySelect.addEventListener('change', updatePlanPreview);
 
     panel.querySelector('#hms-stem-start').addEventListener('click', async () => {
+      if (engineModeSelect && engineModeSelect.value === 'colab_drive_bridge' && typeof window.hmsTriggerColabBridgeSplit === 'function') {
+        await window.hmsTriggerColabBridgeSplit();
+        return;
+      }
       const selected = selectedStems();
       try {
         if (!source.value.trim() || !selected.length) throw new Error('Select a source audio file and at least one stem.');
@@ -8858,32 +8996,7 @@
         });
         if (!result || result.status !== 'ok') throw new Error((result && result.message) || 'Separation could not start.');
         status.textContent = result.message || 'Queued';
-        logCursor = 0;
-        if (pollTimer) clearInterval(pollTimer);
-        pollTimer = setInterval(async () => {
-          try {
-            const state = await bridge().get_unified_stem_status();
-            const logs = state.logs || [];
-            logs.slice(logCursor).forEach(log);
-            logCursor = logs.length;
-            if (state.last_job_hash) panel.querySelector('#hms-stem-hash').value = state.last_job_hash;
-            const percent = state.total_passes ? Math.round((state.current_pass_index || 0) * 100 / state.total_passes) : 0;
-            panel.querySelector('#hms-stem-progress').value = state.running ? percent : (state.error ? percent : 100);
-            if (state.running) status.textContent = `Pass ${state.current_pass_index}/${state.total_passes}: ${state.current_pass_label}`;
-            else if (state.post_action_running) status.textContent = 'Running selected post-action…';
-            else {
-              clearInterval(pollTimer);
-              pollTimer = null;
-              if (state.error || state.post_action_error) status.textContent = `Error: ${state.error || state.post_action_error}`;
-              else if (state.song_workspace_dir) {
-                destination.value = state.song_workspace_dir;
-                setActiveSongDir(state.song_workspace_dir);
-                status.textContent = 'Complete · shared folder is active';
-                await refreshWavs(false, false);
-              }
-            }
-          } catch (error) { log(`[ERROR] Status polling failed: ${error.message}`); }
-        }, 1500);
+        startStatusPolling();
       } catch (error) { status.textContent = error.message; log(`[ERROR] ${error.message}`); }
     });
     panel.querySelector('#hms-stem-cancel').addEventListener('click', async () => {
@@ -8942,6 +9055,198 @@
 })();
 </script>
 <!-- HMS_UNIFIED_STEM_CONSOLE_V1_END -->
+
+<!-- HMS_COLAB_DRIVE_BRIDGE_UI_V1_START -->
+<script id="hms-colab-drive-bridge-ui-js">
+(function initColabDriveBridgeUi() {
+  const restBase = (typeof window !== 'undefined' && window.location && String(window.location.origin || '').startsWith('http'))
+    ? window.location.origin
+    : 'http://127.0.0.1:8765';
+
+  async function restRequest(method, path, payload) {
+    const opts = { method, headers: { 'Content-Type': 'application/json' } };
+    if (method === 'POST') opts.body = JSON.stringify(payload || {});
+    const resp = await fetch(restBase + path, opts);
+    if (!resp.ok) throw new Error(`REST ${method} ${path} failed (HTTP ${resp.status})`);
+    return await resp.json();
+  }
+
+  function colabBridge() {
+    if (window.pywebview && window.pywebview.api) return window.pywebview.api;
+    return {
+      get_colab_bridge_config: () => restRequest('GET', '/api/stem/colab/config'),
+      save_colab_bridge_config: (payload) => restRequest('POST', '/api/stem/colab/config', payload),
+      browse_colab_bridge_dir: (initial_dir) => restRequest('POST', '/api/stem/colab/browse-root', { initial_dir }),
+      open_colab_notebook: (notebook_url) => restRequest('POST', '/api/stem/colab/open-notebook', { notebook_url }),
+      run_colab_drive_split: (payload) => restRequest('POST', '/api/stem/colab/split', payload)
+    };
+  }
+
+  function log(message) {
+    if (typeof window.appendLog === 'function') window.appendLog(message);
+    else if (typeof window.logConsole === 'function') window.logConsole(message);
+    else console.log(message);
+  }
+
+  function defaultLocalDest(sourcePath) {
+    const src = String(sourcePath || '');
+    const slash = Math.max(src.lastIndexOf('\\'), src.lastIndexOf('/'));
+    const dot = src.lastIndexOf('.');
+    const base = dot > slash ? src.slice(0, dot) : src;
+    return `${base}_Stems`;
+  }
+
+  function mountColabPanel() {
+    const consolePanel = document.getElementById('hms-unified-stem-console');
+    if (!consolePanel || document.getElementById('hms-colab-bridge-panel')) return;
+
+    const card = document.createElement('div');
+    card.id = 'hms-colab-bridge-panel';
+    card.className = 'hidden rounded-lg border border-indigo-500/40 bg-[#0b1020] p-3 mb-3';
+    card.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <span class="font-mono font-bold text-xs text-indigo-300">COLAB DRIVE BRIDGE (T4 GPU) · HMS_Audio Watch Folder</span>
+        <span id="hms-colab-bridge-status" class="text-[10px] font-mono text-slate-400">Stages to Drive Inbox -&gt; Polls Manifest -&gt; Atomic Copy to Local C:\\</span>
+      </div>
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-2 mb-2">
+        <div class="flex gap-2">
+          <input id="hms-colab-bridge-root" class="w-full bg-[#11151f] px-3 py-1.5 rounded border border-slate-700 text-slate-200 font-mono text-xs" value="G:\\My Drive\\HMS_Audio" placeholder="G:\\My Drive\\HMS_Audio" />
+          <button id="hms-colab-browse-root" type="button" class="studio-btn px-3 rounded bg-indigo-500/20 text-indigo-200 border border-indigo-500/40 text-xs whitespace-nowrap">Browse Drive</button>
+        </div>
+        <div class="flex gap-2">
+          <select id="hms-colab-split-mode" class="w-full bg-[#11151f] border border-slate-700 rounded px-2 py-1.5 text-xs text-slate-200" title="Colab v2 Split Mode">
+            <option value="Single-Pass BS-Roformer-SW (6 Stems - Recommended)" selected>Single-Pass BS-Roformer-SW (6 Stems - Recommended)</option>
+            <option value="2-Pass Pro (BS-Roformer Vocals + htdemucs_ft 4-Stem + Residual Fold-Back)">2-Pass Pro (BS-Roformer Vocals + htdemucs_ft 4-Stem + Residual Fold-Back)</option>
+            <option value="2-Pass Pro (BS-Roformer Vocals + htdemucs_6s 6-Stem + Residual Fold-Back)">2-Pass Pro (BS-Roformer Vocals + htdemucs_6s 6-Stem + Residual Fold-Back)</option>
+          </select>
+          <select id="hms-colab-sample-rate" class="bg-[#11151f] border border-slate-700 rounded px-2 py-1.5 text-xs text-slate-200" title="Output Sample Rate">
+            <option value="44100" selected>44.1 kHz</option>
+            <option value="48000">48.0 kHz</option>
+          </select>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <input id="hms-colab-notebook-url" class="flex-1 min-w-[240px] bg-[#11151f] px-3 py-1.5 rounded border border-slate-700 text-slate-300 font-mono text-[11px]" value="https://colab.research.google.com/drive/1_JZe6hABZHjHydE7vcZgCQeSCxN6UUWO" placeholder="Colab Notebook URL" />
+        <label class="flex items-center gap-1.5 text-xs text-indigo-200 whitespace-nowrap"><input id="hms-colab-open-on-split" type="checkbox" checked /> Open Colab Notebook</label>
+        <button id="hms-colab-open-notebook-btn" type="button" class="studio-btn px-3 py-1.5 rounded bg-slate-800 border border-slate-600 text-xs text-slate-200 whitespace-nowrap">Open Notebook</button>
+        <button id="hms-colab-save-config" type="button" class="studio-btn px-3 py-1.5 rounded bg-slate-800 border border-slate-600 text-xs text-slate-200 whitespace-nowrap">Save Bridge</button>
+        <button id="hms-colab-split-btn" type="button" class="studio-btn px-4 py-1.5 rounded bg-indigo-600/40 border border-indigo-400 text-xs font-bold text-indigo-100 whitespace-nowrap">Split via Colab Bridge</button>
+      </div>`;
+
+    const startBtn = document.getElementById('hms-stem-start');
+    const actionBar = startBtn ? startBtn.parentElement : null;
+    if (actionBar && actionBar.parentElement === consolePanel) {
+      consolePanel.insertBefore(card, actionBar);
+    } else {
+      consolePanel.appendChild(card);
+    }
+
+    const engineModeSelect = document.getElementById('hms-stem-engine-mode');
+    const bridgeRootInput = document.getElementById('hms-colab-bridge-root');
+    const splitModeSelect = document.getElementById('hms-colab-split-mode');
+    const sampleRateSelect = document.getElementById('hms-colab-sample-rate');
+    const notebookUrlInput = document.getElementById('hms-colab-notebook-url');
+    const openOnSplitCheck = document.getElementById('hms-colab-open-on-split');
+    const statusBadge = document.getElementById('hms-colab-bridge-status');
+
+    function syncVisibility() {
+      const isColab = Boolean(engineModeSelect && engineModeSelect.value === 'colab_drive_bridge');
+      card.classList.toggle('hidden', !isColab);
+    }
+
+    async function saveConfig() {
+      const res = await colabBridge().save_colab_bridge_config({
+        bridge_root: bridgeRootInput ? bridgeRootInput.value.trim() : '',
+        notebook_url: notebookUrlInput ? notebookUrlInput.value.trim() : '',
+        split_mode: splitModeSelect ? splitModeSelect.value : '',
+        sample_rate: Number((sampleRateSelect && sampleRateSelect.value) || 44100),
+        open_notebook_on_split: Boolean(openOnSplitCheck && openOnSplitCheck.checked)
+      });
+      if (!res || res.status !== 'ok') throw new Error((res && res.message) || 'Could not save Colab Bridge config.');
+      if (statusBadge) statusBadge.textContent = `Saved (${res.bridge_root_exists ? 'Drive Ready' : 'Mount Drive'}): ${res.bridge_root}`;
+      return res;
+    }
+
+    async function triggerColabSplit() {
+      const source = document.getElementById('hms-stem-source');
+      const destination = document.getElementById('hms-stem-destination');
+      const status = document.getElementById('hms-stem-status');
+      const postAction = document.getElementById('hms-stem-post-action');
+      try {
+        if (!source || !source.value.trim()) throw new Error('Select a source audio file first.');
+        if (destination && !destination.value.trim()) destination.value = defaultLocalDest(source.value.trim());
+        const localDest = destination ? destination.value.trim() : defaultLocalDest(source.value.trim());
+        if (typeof window.hmsSyncActiveSongDirFromConsole === 'function') {
+          window.hmsSyncActiveSongDirFromConsole(localDest);
+        }
+        const res = await colabBridge().run_colab_drive_split({
+          source_file: source.value.trim(),
+          dest_dir: localDest,
+          bridge_root: (bridgeRootInput && bridgeRootInput.value.trim()) || 'G:\\My Drive\\HMS_Audio',
+          notebook_url: (notebookUrlInput && notebookUrlInput.value.trim()) || '',
+          split_mode: (splitModeSelect && splitModeSelect.value) || 'Single-Pass BS-Roformer-SW (6 Stems - Recommended)',
+          sample_rate: Number((sampleRateSelect && sampleRateSelect.value) || 44100),
+          open_notebook: Boolean(openOnSplitCheck && openOnSplitCheck.checked),
+          post_action: (postAction && postAction.value) || 'split_only'
+        });
+        if (!res || res.status !== 'ok') throw new Error((res && res.message) || 'Colab Drive Bridge split could not start.');
+        if (status) status.textContent = res.message || 'Staged to Colab Drive Bridge';
+        log(`[RUN] ${res.message}`);
+        if (typeof window.hmsStartStemStatusPolling === 'function') window.hmsStartStemStatusPolling();
+      } catch (error) {
+        if (status) status.textContent = error.message;
+        log(`[ERROR] ${error.message}`);
+      }
+    }
+
+    window.hmsTriggerColabBridgeSplit = triggerColabSplit;
+    if (engineModeSelect) engineModeSelect.addEventListener('change', syncVisibility);
+    document.getElementById('hms-colab-browse-root').addEventListener('click', async () => {
+      try {
+        const res = await colabBridge().browse_colab_bridge_dir(bridgeRootInput ? bridgeRootInput.value.trim() : '');
+        if (res && res.path && bridgeRootInput) {
+          bridgeRootInput.value = res.path;
+          await saveConfig();
+          log(`[SUCCESS] Updated Colab Drive Bridge folder -> ${res.path}`);
+        }
+      } catch (error) { log(`[ERROR] Browse Colab Drive folder failed: ${error.message}`); }
+    });
+    document.getElementById('hms-colab-save-config').addEventListener('click', async () => {
+      try {
+        const res = await saveConfig();
+        log(`[SUCCESS] Saved Colab Drive Bridge config -> ${res.bridge_root}`);
+      } catch (error) { log(`[ERROR] Save Colab Bridge config failed: ${error.message}`); }
+    });
+    document.getElementById('hms-colab-open-notebook-btn').addEventListener('click', async () => {
+      try {
+        const res = await colabBridge().open_colab_notebook(notebookUrlInput ? notebookUrlInput.value.trim() : '');
+        if (!res || res.status !== 'ok') throw new Error((res && res.message) || 'Could not open Colab notebook.');
+        log(`[INFO] Opened Colab notebook -> ${res.notebook_url}`);
+      } catch (error) { log(`[ERROR] ${error.message}`); }
+    });
+    document.getElementById('hms-colab-split-btn').addEventListener('click', triggerColabSplit);
+
+    syncVisibility();
+    Promise.resolve(colabBridge().get_colab_bridge_config()).then(cfg => {
+      if (!cfg || cfg.status !== 'ok') return;
+      if (bridgeRootInput && cfg.bridge_root) bridgeRootInput.value = cfg.bridge_root;
+      if (notebookUrlInput && cfg.notebook_url) notebookUrlInput.value = cfg.notebook_url;
+      if (splitModeSelect && cfg.split_mode) splitModeSelect.value = cfg.split_mode;
+      if (sampleRateSelect && cfg.sample_rate) sampleRateSelect.value = String(cfg.sample_rate);
+      if (openOnSplitCheck && typeof cfg.open_notebook_on_split === 'boolean') openOnSplitCheck.checked = cfg.open_notebook_on_split;
+      if (statusBadge) {
+        statusBadge.textContent = cfg.bridge_root_exists
+          ? `Drive Ready: ${cfg.bridge_root}`
+          : `Configure Drive path: ${cfg.bridge_root}`;
+      }
+    }).catch(() => {});
+  }
+
+  window.addEventListener('DOMContentLoaded', () => setTimeout(mountColabPanel, 850));
+  window.addEventListener('pywebviewready', () => setTimeout(mountColabPanel, 850));
+})();
+</script>
+<!-- HMS_COLAB_DRIVE_BRIDGE_UI_V1_END -->
 
 <!-- HMS_EP_BATCH_PANEL_V1_START -->
 <script>

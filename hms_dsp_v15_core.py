@@ -548,6 +548,109 @@ def apply_true_peak_limiter(
 
 
 # ==============================================================================
+# FUNCTION 4: IN-MEMORY AUTO-TARGET LUFS STAGE (PRE-LIMITER BS.1770-4 MAKEUP)
+# ==============================================================================
+AUTO_LUFS_MIN_TARGET: float = -20.0
+AUTO_LUFS_MAX_TARGET: float = -10.0
+AUTO_LUFS_DEFAULT_TARGET: float = -16.0
+AUTO_LUFS_MAX_MAKEUP_DB: float = 12.0
+AUTO_LUFS_SILENCE_FLOOR_LUFS: float = -60.0
+
+
+def apply_auto_target_lufs(
+    stereo_audio: np.ndarray,
+    sample_rate: int,
+    target_lufs: float = AUTO_LUFS_DEFAULT_TARGET,
+    enabled: bool = True,
+    max_makeup_db: float = AUTO_LUFS_MAX_MAKEUP_DB,
+    silence_floor_lufs: float = AUTO_LUFS_SILENCE_FLOOR_LUFS,
+) -> Tuple[np.ndarray, Dict[str, object]]:
+    """Measure pre-limiter BS.1770-4 stereo loudness and apply clamped in-memory makeup gain.
+
+    Designed to sit directly before ``apply_true_peak_limiter()`` in both
+    ``2. Full Live Clean`` and ``3. Glue Master Only`` so rendered masters hit
+    ``target_lufs`` without extra disk reglues while strictly respecting the
+    subsequent 4x true-peak ceiling.
+
+    Args:
+        stereo_audio: Stereo float32 buffer of shape ``(N, 2)``.
+        sample_rate: Audio sample rate in Hz.
+        target_lufs: Desired integrated stereo loudness in LUFS (clamped ``-20.0`` to ``-10.0``).
+        enabled: When ``False``, returns an unchanged float32 copy (legacy passthrough).
+        max_makeup_db: Symmetric makeup clamp in dB (default ``12.0`` -> ``[-12.0, +12.0]``).
+        silence_floor_lufs: Buffers below this threshold skip makeup gain safely (default ``-60.0``).
+
+    Returns:
+        Tuple ``(adjusted_stereo_nx2, stats_dict)``.
+    """
+    try:
+        audio = np.asarray(stereo_audio, dtype=np.float32)
+        if audio.ndim != 2 or audio.shape[1] != 2 or audio.shape[0] == 0:
+            raise ValueError(f"stereo_audio must have non-empty shape (N, 2), got {audio.shape}")
+        sr_int = int(sample_rate)
+        if sr_int <= 0:
+            raise ValueError(f"sample_rate must be positive, got {sample_rate}")
+
+        safe_target = max(AUTO_LUFS_MIN_TARGET, min(AUTO_LUFS_MAX_TARGET, float(target_lufs)))
+        safe_clamp = abs(float(max_makeup_db))
+
+        if not bool(enabled):
+            stats: Dict[str, object] = {
+                "enabled": False,
+                "applied": False,
+                "skipped_reason": "disabled",
+                "pre_limiter_lufs": None,
+                "target_lufs": round(safe_target, 2),
+                "makeup_db": 0.0,
+                "gain_linear": 1.0,
+            }
+            return audio.copy(), stats
+
+        from hms_wav_telemetry import compute_k_weighted_lufs_stereo
+
+        pre_lufs = float(compute_k_weighted_lufs_stereo(audio[:, 0], audio[:, 1], sr_int))
+        if not math.isfinite(pre_lufs) or pre_lufs < float(silence_floor_lufs):
+            print(
+                f"[INFO] Auto-Target LUFS: buffer is near-silent (pre={pre_lufs:.2f} LUFS < "
+                f"{float(silence_floor_lufs):.1f} LUFS) — skipping makeup gain."
+            )
+            stats = {
+                "enabled": True,
+                "applied": False,
+                "skipped_reason": "near_silent",
+                "pre_limiter_lufs": round(pre_lufs, 2) if math.isfinite(pre_lufs) else -70.0,
+                "target_lufs": round(safe_target, 2),
+                "makeup_db": 0.0,
+                "gain_linear": 1.0,
+            }
+            return audio.copy(), stats
+
+        raw_makeup = safe_target - pre_lufs
+        makeup_db = max(-safe_clamp, min(safe_clamp, raw_makeup))
+        gain_lin = float(10.0 ** (makeup_db / 20.0))
+        adjusted = np.ascontiguousarray(audio * gain_lin, dtype=np.float32)
+
+        print(
+            f"[INFO] Auto-Target LUFS: pre={pre_lufs:.2f} -> target={safe_target:.2f} "
+            f"(makeup {makeup_db:+.2f} dB)"
+        )
+        stats = {
+            "enabled": True,
+            "applied": True,
+            "skipped_reason": "",
+            "pre_limiter_lufs": round(pre_lufs, 2),
+            "target_lufs": round(safe_target, 2),
+            "makeup_db": round(makeup_db, 2),
+            "gain_linear": round(gain_lin, 6),
+        }
+        return adjusted, stats
+    except Exception:
+        print("[ERROR] Function 4 (apply_auto_target_lufs) failed:")
+        print(traceback.format_exc())
+        raise
+
+
+# ==============================================================================
 # ISOLATED SELF-TEST DRIVERS (FUNCTIONS 1, 2 & 3)
 # ==============================================================================
 def _band_rms_db(sig_1d: np.ndarray, sr: int, target_hz: float, bw_hz: float = 25.0) -> float:
@@ -694,8 +797,66 @@ def run_function_3_self_test() -> bool:
         return False
 
 
+def run_function_4_self_test() -> bool:
+    """Verify in-memory Auto-Target LUFS accuracy, true-peak ceiling, silence guard, and bypass."""
+    print("\n[RUN] Self-Test 4: apply_auto_target_lufs")
+    try:
+        from hms_wav_telemetry import compute_k_weighted_lufs_stereo
+
+        sr, dur = 44100, 4.0
+        t = np.linspace(0.0, dur, int(sr * dur), endpoint=False, dtype=np.float64)
+        base_tone = (
+            0.5 * np.sin(2.0 * np.pi * 220.0 * t)
+            + 0.35 * np.sin(2.0 * np.pi * 660.0 * t)
+            + 0.15 * np.sin(2.0 * np.pi * 1760.0 * t)
+        )
+        base_stereo = np.column_stack((base_tone, base_tone)).astype(np.float32)
+        base_lufs = float(compute_k_weighted_lufs_stereo(base_stereo[:, 0], base_stereo[:, 1], sr))
+        scale_to_m22 = float(10.0 ** ((-22.0 - base_lufs) / 20.0))
+        quiet_master = np.ascontiguousarray(base_stereo * scale_to_m22, dtype=np.float32)
+
+        # 1. Enabled: -22.0 LUFS -> -16.0 LUFS + 4x True-Peak ceiling -0.5 dBTP
+        driven, lufs_stats = apply_auto_target_lufs(quiet_master, sr, target_lufs=-16.0, enabled=True)
+        limited, lim_stats = apply_true_peak_limiter(driven, sr, ceiling_dbtp=-0.5, oversample=4)
+        final_lufs = float(compute_k_weighted_lufs_stereo(limited[:, 0], limited[:, 1], sr))
+        assert lufs_stats["applied"] is True, lufs_stats
+        assert abs(final_lufs - (-16.0)) <= 0.5, f"Final LUFS drifted: {final_lufs:.2f}"
+        assert float(lim_stats["output_true_peak_dbtp"]) <= -0.45, lim_stats
+
+        # 2. Near-silent buffer skips makeup gain safely
+        silent = np.full_like(quiet_master, 1e-5, dtype=np.float32)
+        silent_out, silent_stats = apply_auto_target_lufs(silent, sr, target_lufs=-16.0, enabled=True)
+        assert silent_stats["applied"] is False and silent_stats["skipped_reason"] == "near_silent", silent_stats
+        assert float(np.max(np.abs(silent_out - silent))) == 0.0
+
+        # 3. Disabled preserves exact legacy audio
+        bypass_out, bypass_stats = apply_auto_target_lufs(quiet_master, sr, target_lufs=-16.0, enabled=False)
+        assert bypass_stats["applied"] is False and bypass_stats["skipped_reason"] == "disabled", bypass_stats
+        assert float(np.max(np.abs(bypass_out - quiet_master))) == 0.0
+
+        print(
+            f"[SUCCESS] Self-Test 4 PASSED 100% -> In={lufs_stats['pre_limiter_lufs']} LUFS "
+            f"-> Out={final_lufs:.2f} LUFS | TP={lim_stats['output_true_peak_dbtp']:+.2f} dBTP"
+        )
+        return True
+    except Exception:
+        print("[ERROR] Self-Test 4 FAILED:")
+        print(traceback.format_exc())
+        return False
+
+
+def run_selftest() -> bool:
+    """Run all localized hms_dsp_v15_core self-tests (Functions 1–4)."""
+    return all([
+        run_function_1_self_test(),
+        run_function_2_self_test(),
+        run_function_3_self_test(),
+        run_function_4_self_test(),
+    ])
+
+
 if __name__ == "__main__":
-    if "--self-test" in sys.argv:
+    if "--self-test" in sys.argv or "--selftest" in sys.argv:
         target = None
         if "--func" in sys.argv:
             f_idx = sys.argv.index("--func")
@@ -709,6 +870,8 @@ if __name__ == "__main__":
             results.append(run_function_2_self_test())
         if target in (None, "3"):
             results.append(run_function_3_self_test())
+        if target in (None, "4"):
+            results.append(run_function_4_self_test())
 
         all_ok = bool(results) and all(results)
         print("\n" + "=" * 75)

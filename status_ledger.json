@@ -1,7 +1,7 @@
 {
   "project": "HMS Stem Cleaner & HMS Unified Studio Suite",
   "owner": "Charles Pinkerton Sr. / 337 West Productions",
-  "version": "v1.6.1",
+  "version": "v1.7.0",
   "entries": [
     {
       "id": "FIX-141-01",
@@ -307,6 +307,29 @@
         "source": "OK",
         "exe": "v1.6.1",
         "git": "Synced"
+      }
+    },
+    {
+      "id": "UPG-170-01",
+      "category": "UPGRADE",
+      "modules": [
+        "hms_stem_engine.py",
+        "hms_dsp_v15_core.py",
+        "hms_stem_cleaner_app.py",
+        "hms_mix_json_manager.py",
+        "hms_wav_telemetry.py",
+        "hms_web_daw_launcher.py",
+        "hms_ai_api_bridge.py",
+        "337_west_hms_unified_studio_web_daw_v1.4.html",
+        "test_track5_colab_and_lufs.py"
+      ],
+      "description": "Track 5 (Phases 5A-5B) v1.7.0: HMS_Audio Colab Drive Bridge (T4 GPU watch folder + atomic local C:\\ handoff) and In-Memory Auto-Target LUFS with Match Slot A LUFS",
+      "status": "VERIFIED",
+      "updated_at": "2026-12-11 19:05",
+      "live_sync": {
+        "source": "OK",
+        "exe": "Pending v1.7.0",
+        "git": "Branch"
       }
     }
   ]

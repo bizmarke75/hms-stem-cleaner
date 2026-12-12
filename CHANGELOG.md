@@ -1,5 +1,11 @@
 # Changelog — HMS Unified Studio Suite
 
+## [1.7.0] - 2026-12-11
+### Added
+- **Track 5A — HMS_Audio Colab Drive Bridge (T4 GPU):** Added modular Google Drive for Desktop watch-folder integration in `hms_stem_engine.py`, `hms_web_daw_launcher.py`, `hms_ai_api_bridge.py`, and the Web-DAW Stem Separation Console (`HMS_COLAB_DRIVE_BRIDGE_UI_V1`). Atomically stages audio + `<song_name>_job_request.json` into `<bridge_root>\Inbox\`, optionally opens the Colab notebook URL, polls `<bridge_root>\Stems\<song_name>_Stems\<song_name>_COLAB_SPLIT_MANIFEST.json` (`hms_colab_split_manifest_v1`) rejecting missing or zero-byte WAVs, and atomically copies verified stems to a local `C:\` workspace (never running DSP inside Google Drive) with shared `active_song_dir` syncing.
+- **Track 5B — In-Memory Auto-Target LUFS:** Added `apply_auto_target_lufs()` in `hms_dsp_v15_core.py` and wired `v15_auto_lufs_enable` + `v15_target_lufs` (`-20.0` to `-10.0 LUFS`, default `-16.0`) directly before the 4x oversampled true-peak limiter in `hms_stem_cleaner_app.py` (`2. Full Live Clean` and `3. Glue Master Only`), with near-silent protection (`< -60.0 LUFS`), `schema_version: "1.5.0"` JSON persistence in `hms_mix_json_manager.py`, and Master DSP UI controls including **"Match Slot A LUFS"**.
+- Added `test_track5_colab_and_lufs.py` (8 tests) verifying Phase 5A and Phase 5B end-to-end alongside all Track 3/4 tests and module `--selftest` gates.
+
 ## [1.6.1] - 2026-12-11
 ### Fixed
 - `BUG-v160-001` (Program Files Read-Only Crash): Updated `hms_wav_telemetry.py` (`_wrapped_resolve`) to write `_hms_web_daw_telemetry_runtime.html` atomically into `%LOCALAPPDATA%\HMS Studio Suite\runtime_ui` (with automatic `%TEMP%` fallback) via `hms_runtime_paths.resolve_writable_runtime_ui_dir()` instead of next to the read-only installed HTML under `C:\Program Files\HMS Studio Suite\_internal\`.
