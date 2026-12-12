@@ -12,6 +12,23 @@ from pathlib import Path
 HMS_REPO_DIR = str(Path(__file__).resolve().parent)
 CURRENT_UI_HTML_NAME = "337_west_hms_unified_studio_web_daw_v1.4.html"
 
+# Exclude heavy optional ML/plotting runtimes (optional from-source only) so frozen
+# builds stay lean (~45-60 MB) and never ship unused 500+ MB PyTorch/CUDA DLLs.
+PYINSTALLER_EXCLUDED_MODULES = (
+    "torch",
+    "torchaudio",
+    "torchvision",
+    "onnxruntime",
+    "audio_separator",
+    "librosa",
+    "numba",
+    "llvmlite",
+    "matplotlib",
+    "PIL",
+    "sympy",
+    "pytest",
+)
+
 
 # ==============================================================================
 # FUNCTION 1: VERIFY CURRENT v1.5 WEB-DAW HTML
@@ -46,7 +63,9 @@ def resolve_and_stage_v1_5_html(repo_dir=HMS_REPO_DIR):
             "v15_deesser_max_reduction_db",
             "HMS_DOM_ORDER_GUARD_V1_4_2",
             "HMS_UNIFIED_STEM_CONSOLE_V1_START",
+            "HMS_COLAB_DRIVE_BRIDGE_UI_V1_START",
             "HMS_EP_BATCH_PANEL_V1_START",
+            "chk-v15_auto_lufs_enable",
         )
         missing_markers = [marker for marker in required_ui_markers if marker not in html_text]
         if missing_markers:
@@ -175,6 +194,11 @@ def rebuild_v1_5_onedir_bundle(
             cmd.extend(["--add-data", f"{source_path};."])
             print(f"[INFO] Bundling runtime module: {module_file}")
 
+        # Exclude optional heavy ML/plotting packages from frozen PyInstaller bundles
+        for excluded_mod in PYINSTALLER_EXCLUDED_MODULES:
+            cmd.extend(["--exclude-module", excluded_mod])
+        print(f"[INFO] Excluding optional ML/plotting modules: {', '.join(PYINSTALLER_EXCLUDED_MODULES)}")
+
         for pkg in ("webview", "pedalboard", "numpy"):
             cmd.extend(["--collect-all", pkg])
 
@@ -190,14 +214,22 @@ def rebuild_v1_5_onedir_bundle(
         print("[INFO] Compiling clean --onedir bundle (~45-75 seconds)...")
         subprocess.run(cmd, cwd=norm_repo, check=True)
 
-        # Verify the executable and current Web-DAW HTML exist inside the bundle.
+        # Verify the executable, current Web-DAW HTML, and lean bundle (no PyTorch bloat)
         bundled_ui = os.path.join(internal_dir, CURRENT_UI_HTML_NAME)
         if not os.path.isfile(exe_path) or not os.path.isfile(bundled_ui):
             print(f"[ERROR] Post-build verification failed! exe={os.path.isfile(exe_path)}, current_ui={os.path.isfile(bundled_ui)}")
             return None
 
+        unexpected_ml_dirs = [
+            name for name in ("torch", "onnxruntime", "llvmlite", "numba", "audio_separator")
+            if os.path.exists(os.path.join(internal_dir, name))
+        ]
+        if unexpected_ml_dirs:
+            print(f"[ERROR] Post-build lean-bundle check failed! Unexpected ML dirs in _internal: {unexpected_ml_dirs}")
+            return None
+
         print("=" * 75)
-        print("[SUCCESS] CLEAN v1.5.0 --onedir BUNDLE VERIFIED!")
+        print("[SUCCESS] CLEAN LEAN --onedir BUNDLE VERIFIED (torch-free)!")
         print(f"          Executable : {exe_path}")
         print(f"          UI HTML    : {bundled_ui}")
         print("=" * 75)
@@ -210,7 +242,7 @@ def rebuild_v1_5_onedir_bundle(
 
 
 def run_selftest() -> bool:
-    """Validate canonical HTML staging and required Track 4 packaging markers without building."""
+    """Validate canonical HTML staging, Track 4/5 packaging markers, and torch exclusion."""
     print("[RUN] fix_v1_4_html_and_rebuild self-test")
     try:
         staged = resolve_and_stage_v1_5_html(HMS_REPO_DIR)
@@ -218,6 +250,8 @@ def run_selftest() -> bool:
         for req_file in ("hms_stem_engine.py", "hms_batch_master.py", "repair_telemetry_isolation_and_graphs_v141.py"):
             full = os.path.join(HMS_REPO_DIR, req_file)
             assert os.path.isfile(full) and os.path.getsize(full) > 0, f"Missing/empty runtime module: {full}"
+        for excluded in ("torch", "onnxruntime", "audio_separator", "llvmlite", "matplotlib"):
+            assert excluded in PYINSTALLER_EXCLUDED_MODULES, f"Missing exclusion: {excluded}"
         print("[SUCCESS] fix_v1_4_html_and_rebuild self-test PASSED 100%.")
         return True
     except Exception:

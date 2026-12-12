@@ -141,7 +141,9 @@ def validate_bundle_and_find_iscc(repo_dir=HMS_REPO_DIR, app_exe_basename=APP_EX
             and "function applyRecipeMixSettings" in html_text
             and "v15_deesser_max_reduction_db" in html_text
             and "HMS_UNIFIED_STEM_CONSOLE_V1_START" in html_text
+            and "HMS_COLAB_DRIVE_BRIDGE_UI_V1_START" in html_text
             and "HMS_EP_BATCH_PANEL_V1_START" in html_text
+            and "chk-v15_auto_lufs_enable" in html_text
         )
         if not has_ui_fix or has_bad_prepend or not has_v15_controls:
             print(
@@ -149,6 +151,15 @@ def validate_bundle_and_find_iscc(repo_dir=HMS_REPO_DIR, app_exe_basename=APP_EX
                 f"(UIFix={has_ui_fix}, BadPrepend={has_bad_prepend}, V15Controls={has_v15_controls})!"
             )
             print("[INFO] Rebuild from the current v1.7.0 HTML using fix_v1_4_html_and_rebuild.py.")
+            return None
+
+        bloat_dirs = [
+            name for name in ("torch", "onnxruntime", "llvmlite", "audio_separator")
+            if os.path.exists(os.path.join(bundle_dir, "_internal", name))
+        ]
+        if bloat_dirs:
+            print(f"[ERROR] Refusing to package bloated _internal bundle containing: {bloat_dirs}")
+            print("[INFO] Rebuild lean bundle via fix_v1_4_html_and_rebuild.py first.")
             return None
 
         print(f"[SUCCESS] Verified --onedir EXE : {exe_path}")
