@@ -18,7 +18,10 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
+import webbrowser
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 from urllib.parse import unquote, urlparse
@@ -56,6 +59,22 @@ SUPPORTED_INDIVIDUAL_STEMS: Tuple[str, ...] = (
 )
 
 AUDIO_EXTENSIONS = {".wav", ".flac", ".mp3", ".m4a", ".ogg"}
+
+# Track 5A: HMS_Audio Google Drive <-> Colab T4 GPU Bridge contract
+COLAB_BRIDGE_DEFAULT_DIR = r"G:\My Drive\HMS_Audio"
+COLAB_NOTEBOOK_DEFAULT_URL = "https://colab.research.google.com/drive/1_JZe6hABZHjHydE7vcZgCQeSCxN6UUWO"
+COLAB_MANIFEST_SCHEMA = "hms_colab_split_manifest_v1"
+COLAB_BRIDGE_AUDIO_EXTENSIONS = {".wav", ".flac", ".mp3", ".m4a"}
+COLAB_SPLIT_MODES: Tuple[str, ...] = (
+    "Single-Pass BS-Roformer-SW (6 Stems - Recommended)",
+    "2-Pass Pro (BS-Roformer Vocals + htdemucs_ft 4-Stem + Residual Fold-Back)",
+    "2-Pass Pro (BS-Roformer Vocals + htdemucs_6s 6-Stem + Residual Fold-Back)",
+)
+COLAB_DEFAULT_SPLIT_MODE = COLAB_SPLIT_MODES[0]
+COLAB_ALLOWED_SAMPLE_RATES: Tuple[int, ...] = (44100, 48000)
+COLAB_POLL_INTERVAL_SECONDS: float = 5.0
+COLAB_MAX_POLL_SECONDS: float = 45.0 * 60.0
+_COLAB_CONFIG_LOCK = threading.Lock()
 
 STEM_LABELS: Dict[str, str] = {
     "Vocals": "vocals",
@@ -182,6 +201,69 @@ def atomic_write_bytes(target_path: os.PathLike[str] | str, contents: bytes) -> 
                 temporary.unlink()
             except OSError:
                 logger.warning("Could not remove temp file %s", temporary)
+        raise
+
+
+def atomic_copy_file(
+    source_path: os.PathLike[str] | str,
+    target_path: os.PathLike[str] | str,
+    chunk_size: int = 1024 * 1024,
+) -> Path:
+    """Atomically copy a non-empty file via sibling temp file, fsync, and os.replace.
+
+    Streams in fixed chunks so large audio files copy reliably without reading
+    the entire file into memory. Never mutates ``source_path``.
+
+    Args:
+        source_path: Existing non-empty source file path.
+        target_path: Destination file path.
+        chunk_size: Copy buffer size in bytes (defaults to 1 MiB).
+
+    Returns:
+        Resolved ``Path`` of the committed destination file.
+
+    Raises:
+        FileNotFoundError: If ``source_path`` does not exist.
+        ValueError: If ``source_path`` is 0 bytes.
+        IOError: If copied size does not match source or is 0 bytes.
+    """
+    src = Path(source_path)
+    if not src.is_file():
+        raise FileNotFoundError(f"Source file not found: {src}")
+    expected_size = src.stat().st_size
+    if expected_size <= 0:
+        raise ValueError(f"Refusing to copy 0-byte source file: {src}")
+
+    dst = Path(target_path)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    temporary = dst.with_name(f"{dst.name}.{os.getpid()}.{time.time_ns()}.tmp")
+    try:
+        copied = 0
+        with src.open("rb") as src_fh, temporary.open("wb") as dst_fh:
+            while True:
+                buf = src_fh.read(chunk_size)
+                if not buf:
+                    break
+                dst_fh.write(buf)
+                copied += len(buf)
+            dst_fh.flush()
+            os.fsync(dst_fh.fileno())
+        if not temporary.is_file():
+            raise IOError(f"Atomic copy temp file missing after write: {temporary}")
+        actual_size = temporary.stat().st_size
+        if actual_size <= 0 or actual_size != expected_size or copied != expected_size:
+            raise IOError(
+                f"Atomic copy size mismatch for {dst}: expected={expected_size}, actual={actual_size}"
+            )
+        os.replace(temporary, dst)
+        return dst.resolve()
+    except Exception:
+        logger.exception("atomic_copy_file failed (%s -> %s)", src, dst)
+        if temporary.exists():
+            try:
+                temporary.unlink()
+            except OSError:
+                logger.warning("Could not remove temp copy file %s", temporary)
         raise
 
 
@@ -1586,19 +1668,644 @@ def resolve_separation_provider(engine_mode: str = "mvsep_cloud") -> SeparationP
     return MVSepCloudProvider()
 
 
-def get_available_separation_providers() -> Dict[str, Any]:
-    """Return runtime availability metadata for cloud, local offline, and auto-fallback providers."""
+def get_available_separation_providers(
+    config_path: Optional[os.PathLike[str] | str] = None,
+) -> Dict[str, Any]:
+    """Return runtime availability metadata for cloud, local offline, auto-fallback, and Colab bridge providers."""
     cloud = MVSepCloudProvider()
     local = LocalAudioSeparatorProvider()
     auto = AutoFallbackSeparationProvider(cloud_provider=cloud, local_provider=local)
     cloud_ok, cloud_msg = cloud.is_available()
     local_ok, local_msg = local.is_available()
     auto_ok, auto_msg = auto.is_available()
+    colab_cfg = load_colab_bridge_config(config_path=config_path)
+    colab_root = str(colab_cfg.get("bridge_root") or COLAB_BRIDGE_DEFAULT_DIR)
+    colab_exists = bool(colab_cfg.get("bridge_root_exists", False))
+    colab_detail = (
+        f"Google Drive watch folder ready: {colab_root}"
+        if colab_exists
+        else f"Watch folder not detected yet ({colab_root}); configure or mount Google Drive for Desktop."
+    )
     return {
         "mvsep_cloud": {"available": cloud_ok, "detail": cloud_msg, "requires_token": True},
         "local_offline": {"available": local_ok, "detail": local_msg, "requires_token": False},
         "auto_fallback": {"available": auto_ok, "detail": auto_msg, "requires_token": not local_ok},
+        "colab_drive_bridge": {
+            "available": colab_exists,
+            "detail": colab_detail,
+            "requires_token": False,
+            "bridge_root": colab_root,
+            "notebook_url": colab_cfg.get("notebook_url", COLAB_NOTEBOOK_DEFAULT_URL),
+        },
     }
+
+
+# ==============================================================================
+# TRACK 5A: HMS_AUDIO COLAB DRIVE BRIDGE (GOOGLE DRIVE WATCH FOLDER)
+# ==============================================================================
+def is_path_inside_dir(
+    candidate: os.PathLike[str] | str,
+    parent: os.PathLike[str] | str,
+) -> bool:
+    """Return ``True`` if ``candidate`` equals or is nested inside ``parent``."""
+    try:
+        cand_norm = os.path.normcase(os.path.abspath(os.fspath(candidate)))
+        parent_norm = os.path.normcase(os.path.abspath(os.fspath(parent)))
+        return os.path.commonpath([cand_norm, parent_norm]) == parent_norm
+    except ValueError:
+        # Different Windows drive letters (e.g. C:\ vs G:\)
+        return False
+
+
+def validate_local_handoff_destination(
+    local_dest_dir: os.PathLike[str] | str,
+    bridge_root: Optional[os.PathLike[str] | str] = None,
+) -> Tuple[bool, str]:
+    """Ensure local stem destination is writable and never inside Google Drive or Program Files.
+
+    Args:
+        local_dest_dir: Proposed local destination directory for copied stems.
+        bridge_root: Optional Google Drive bridge root to forbid as a DSP target.
+
+    Returns:
+        Tuple ``(ok, normalized_path_or_error_message)``.
+    """
+    raw = str(local_dest_dir or "").strip()
+    if not raw:
+        return False, "Local destination directory is required (never run DSP inside Google Drive)."
+    norm_dest = os.path.normpath(os.path.abspath(raw))
+    if bridge_root and str(bridge_root).strip():
+        if is_path_inside_dir(norm_dest, str(bridge_root).strip()):
+            return (
+                False,
+                f"Refusing to stage/run local stems inside Google Drive bridge root: {norm_dest}. "
+                "Choose a local folder on C:\\ instead.",
+            )
+    low_dest = norm_dest.lower()
+    if "\\my drive\\" in low_dest or low_dest.endswith("\\my drive") or low_dest.startswith("g:\\my drive"):
+        return (
+            False,
+            f"Refusing to run local stem handoff/DSP inside Google Drive ({norm_dest}). "
+            "Choose a local folder on C:\\ instead.",
+        )
+    for pf_env in ("ProgramFiles", "ProgramFiles(x86)"):
+        pf_val = os.environ.get(pf_env, "").strip()
+        if pf_val and is_path_inside_dir(norm_dest, pf_val):
+            return False, f"Refusing to write local stems into read-only Program Files: {norm_dest}"
+    return True, norm_dest
+
+
+def load_colab_bridge_config(
+    config_path: Optional[os.PathLike[str] | str] = None,
+) -> Dict[str, Any]:
+    """Load Colab Drive Bridge settings from ``~/.mvsep_hms_config.json`` with safe defaults.
+
+    Args:
+        config_path: Optional config JSON path override for isolated tests.
+
+    Returns:
+        Dictionary containing ``bridge_root``, ``notebook_url``, ``split_mode``,
+        ``sample_rate``, ``open_notebook_on_split``, ``bridge_root_exists``,
+        ``split_modes``, ``sample_rates``, and ``config_path``.
+    """
+    cfg_file = Path(config_path) if config_path else (Path.home() / ".mvsep_hms_config.json")
+    stored: Dict[str, Any] = {}
+    try:
+        with _COLAB_CONFIG_LOCK:
+            if cfg_file.is_file() and cfg_file.stat().st_size > 0:
+                parsed = json.loads(cfg_file.read_text(encoding="utf-8"))
+                if isinstance(parsed, dict):
+                    stored = parsed
+    except Exception:
+        logger.exception("Failed reading Colab bridge config from %s", cfg_file)
+
+    bridge_root = str(stored.get("colab_bridge_root") or COLAB_BRIDGE_DEFAULT_DIR).strip() or COLAB_BRIDGE_DEFAULT_DIR
+    notebook_url = str(stored.get("colab_notebook_url") or COLAB_NOTEBOOK_DEFAULT_URL).strip() or COLAB_NOTEBOOK_DEFAULT_URL
+    split_mode = str(stored.get("colab_split_mode") or COLAB_DEFAULT_SPLIT_MODE).strip()
+    if split_mode not in COLAB_SPLIT_MODES:
+        split_mode = COLAB_DEFAULT_SPLIT_MODE
+    try:
+        sample_rate = int(stored.get("colab_sample_rate", 44100))
+    except (TypeError, ValueError):
+        sample_rate = 44100
+    if sample_rate not in COLAB_ALLOWED_SAMPLE_RATES:
+        sample_rate = 44100
+    open_on_split = bool(stored.get("colab_open_notebook_on_split", True))
+
+    return {
+        "bridge_root": os.path.normpath(bridge_root),
+        "notebook_url": notebook_url,
+        "split_mode": split_mode,
+        "sample_rate": sample_rate,
+        "open_notebook_on_split": open_on_split,
+        "bridge_root_exists": os.path.isdir(bridge_root),
+        "split_modes": list(COLAB_SPLIT_MODES),
+        "sample_rates": list(COLAB_ALLOWED_SAMPLE_RATES),
+        "config_path": str(cfg_file),
+    }
+
+
+def save_colab_bridge_config(
+    bridge_root: Optional[str] = None,
+    notebook_url: Optional[str] = None,
+    split_mode: Optional[str] = None,
+    sample_rate: Optional[int] = None,
+    open_notebook_on_split: Optional[bool] = None,
+    config_path: Optional[os.PathLike[str] | str] = None,
+    log_callback: Callable[[str], None] = print,
+) -> Dict[str, Any]:
+    """Atomically merge and persist Colab Drive Bridge settings into ``~/.mvsep_hms_config.json``.
+
+    Preserves all existing API keys and unrelated settings in the config file.
+
+    Args:
+        bridge_root: Google Drive watch folder path (e.g. ``G:\\My Drive\\HMS_Audio``).
+        notebook_url: Optional Colab notebook URL for cold-start browser launch.
+        split_mode: One of ``COLAB_SPLIT_MODES``.
+        sample_rate: Output sample rate (``44100`` or ``48000``).
+        open_notebook_on_split: Whether to launch the Colab notebook when staging a job.
+        config_path: Optional config JSON path override for isolated tests.
+        log_callback: Log sink receiving ``[INFO]``/``[SUCCESS]``/``[ERROR]`` lines.
+
+    Returns:
+        Dictionary with ``status == "ok"`` and the persisted config fields, or
+        ``status == "error"`` with a traceback/message.
+    """
+    cfg_file = Path(config_path) if config_path else (Path.home() / ".mvsep_hms_config.json")
+    try:
+        if split_mode is not None:
+            clean_mode = str(split_mode).strip()
+            if clean_mode not in COLAB_SPLIT_MODES:
+                return {
+                    "status": "error",
+                    "message": f"Unsupported Colab split_mode: {clean_mode!r}. Allowed: {list(COLAB_SPLIT_MODES)}",
+                }
+        if sample_rate is not None:
+            sr_int = int(sample_rate)
+            if sr_int not in COLAB_ALLOWED_SAMPLE_RATES:
+                return {
+                    "status": "error",
+                    "message": f"Unsupported Colab sample_rate: {sr_int}. Allowed: {list(COLAB_ALLOWED_SAMPLE_RATES)}",
+                }
+        if notebook_url is not None:
+            clean_url = str(notebook_url).strip()
+            if clean_url and not (clean_url.startswith("https://") or clean_url.startswith("http://")):
+                return {
+                    "status": "error",
+                    "message": f"Colab notebook URL must start with http:// or https:// (got: {clean_url!r})",
+                }
+
+        with _COLAB_CONFIG_LOCK:
+            existing: Dict[str, Any] = {}
+            if cfg_file.is_file() and cfg_file.stat().st_size > 0:
+                parsed = json.loads(cfg_file.read_text(encoding="utf-8"))
+                if isinstance(parsed, dict):
+                    existing = parsed
+
+            if bridge_root is not None and str(bridge_root).strip():
+                existing["colab_bridge_root"] = os.path.normpath(str(bridge_root).strip())
+            if notebook_url is not None and str(notebook_url).strip():
+                existing["colab_notebook_url"] = str(notebook_url).strip()
+            if split_mode is not None:
+                existing["colab_split_mode"] = str(split_mode).strip()
+            if sample_rate is not None:
+                existing["colab_sample_rate"] = int(sample_rate)
+            if open_notebook_on_split is not None:
+                existing["colab_open_notebook_on_split"] = bool(open_notebook_on_split)
+
+            payload_bytes = json.dumps(existing, indent=2).encode("utf-8")
+            atomic_write_bytes(cfg_file, payload_bytes)
+
+        updated = load_colab_bridge_config(config_path=cfg_file)
+        log_callback(f"[SUCCESS] Saved Colab Drive Bridge config -> {cfg_file} (root={updated['bridge_root']})")
+        return {"status": "ok", **updated}
+    except Exception:
+        err = traceback.format_exc()
+        logger.exception("save_colab_bridge_config failed for %s", cfg_file)
+        log_callback(f"[ERROR] Failed saving Colab Drive Bridge config:\n{err}")
+        return {"status": "error", "message": err}
+
+
+def ensure_colab_bridge_folders(bridge_root: os.PathLike[str] | str) -> Dict[str, Path]:
+    """Ensure ``Inbox/``, ``Stems/``, and ``Done/`` subdirectories exist inside ``bridge_root``.
+
+    Args:
+        bridge_root: Root directory for the Google Drive ``HMS_Audio`` bridge.
+
+    Returns:
+        Dictionary mapping ``"root"``, ``"inbox"``, ``"stems"``, and ``"done"`` to ``Path`` objects.
+
+    Raises:
+        ValueError: If ``bridge_root`` is empty.
+    """
+    raw = str(bridge_root or "").strip()
+    if not raw:
+        raise ValueError("Colab Drive Bridge root folder is empty.")
+    root = Path(os.path.normpath(raw))
+    inbox = root / "Inbox"
+    stems = root / "Stems"
+    done = root / "Done"
+    for folder in (root, inbox, stems, done):
+        folder.mkdir(parents=True, exist_ok=True)
+    return {"root": root, "inbox": inbox, "stems": stems, "done": done}
+
+
+def stage_colab_bridge_job(
+    source_audio_path: os.PathLike[str] | str,
+    bridge_root: os.PathLike[str] | str,
+    split_mode: str = COLAB_DEFAULT_SPLIT_MODE,
+    sample_rate: int = 44100,
+    log_callback: Callable[[str], None] = print,
+) -> Dict[str, Any]:
+    """Atomically stage source audio and ``<song_name>_job_request.json`` into ``<bridge_root>\\Inbox\\``.
+
+    Audio is committed via ``atomic_copy_file`` *before* the job request JSON is
+    committed via ``atomic_write_bytes`` so the Colab notebook watcher never
+    reads a partial audio upload.
+
+    Args:
+        source_audio_path: Existing local audio file (``.wav``, ``.flac``, ``.mp3``, ``.m4a``).
+        bridge_root: Root path of the Google Drive watch folder (e.g. ``G:\\My Drive\\HMS_Audio``).
+        split_mode: Colab v2 notebook split mode label.
+        sample_rate: Target stem sample rate (``44100`` or ``48000``).
+        log_callback: Log sink receiving structured progress lines.
+
+    Returns:
+        Dictionary with ``status == "ok"``, ``song_name``, ``staged_audio_path``,
+        ``job_request_path``, ``expected_stems_dir``, ``expected_manifest_path``,
+        and ``job_request``, or ``status == "error"`` on validation/I/O failure.
+    """
+    log_callback(f"[RUN] Colab Bridge: staging job for {source_audio_path} -> {bridge_root}")
+    try:
+        raw_src = str(source_audio_path or "").strip()
+        if not raw_src:
+            return {"status": "error", "message": "No source audio file selected."}
+        src = Path(os.path.abspath(raw_src))
+        if not src.is_file():
+            return {"status": "error", "message": f"Source audio file not found: {src}"}
+        if src.stat().st_size <= 0:
+            return {"status": "error", "message": f"Source audio file is empty (0 bytes): {src}"}
+        ext = src.suffix.lower()
+        if ext not in COLAB_BRIDGE_AUDIO_EXTENSIONS:
+            return {
+                "status": "error",
+                "message": f"Unsupported Colab Bridge audio format '{ext}'. Supported: {sorted(COLAB_BRIDGE_AUDIO_EXTENSIONS)}",
+            }
+
+        clean_mode = str(split_mode or COLAB_DEFAULT_SPLIT_MODE).strip()
+        if clean_mode not in COLAB_SPLIT_MODES:
+            return {
+                "status": "error",
+                "message": f"Unsupported Colab split mode: {clean_mode!r}",
+            }
+        sr_int = int(sample_rate)
+        if sr_int not in COLAB_ALLOWED_SAMPLE_RATES:
+            return {
+                "status": "error",
+                "message": f"Unsupported sample rate {sr_int}. Choose 44100 or 48000.",
+            }
+
+        folders = ensure_colab_bridge_folders(bridge_root)
+        staged_filename = sanitize_windows_filename(src.name, fallback_name=f"hms_track{ext}")
+        song_name = _sanitize_song_folder_stem(Path(staged_filename).stem)
+        staged_audio_path = folders["inbox"] / staged_filename
+        request_path = folders["inbox"] / f"{song_name}_job_request.json"
+
+        log_callback(f"[INFO] Staging audio atomically -> {staged_audio_path}")
+        committed_audio = atomic_copy_file(src, staged_audio_path)
+
+        job_request: Dict[str, Any] = {
+            "song_name": song_name,
+            "source_file": staged_filename,
+            "split_mode": clean_mode,
+            "sample_rate": sr_int,
+            "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        committed_req = atomic_write_bytes(
+            request_path,
+            json.dumps(job_request, indent=2).encode("utf-8"),
+        )
+
+        expected_stems_dir = folders["stems"] / f"{song_name}_Stems"
+        expected_manifest_path = expected_stems_dir / f"{song_name}_COLAB_SPLIT_MANIFEST.json"
+        log_callback(
+            f"[SUCCESS] Staged Colab job '{song_name}' in Inbox ({committed_audio.stat().st_size / (1024 * 1024):.2f} MB) -> {committed_req.name}"
+        )
+        return {
+            "status": "ok",
+            "song_name": song_name,
+            "source_file": staged_filename,
+            "staged_audio_path": str(committed_audio),
+            "job_request_path": str(committed_req),
+            "expected_stems_dir": str(expected_stems_dir),
+            "expected_manifest_path": str(expected_manifest_path),
+            "job_request": job_request,
+        }
+    except Exception:
+        err = traceback.format_exc()
+        logger.exception("stage_colab_bridge_job failed for %s", source_audio_path)
+        log_callback(f"[ERROR] Failed staging Colab Drive Bridge job:\n{err}")
+        return {"status": "error", "message": err}
+
+
+def _extract_manifest_stem_entries(manifest_data: Dict[str, Any]) -> List[str]:
+    """Extract listed stem filenames/relative paths from a v1 Colab split manifest."""
+    raw_stems = manifest_data.get("stems")
+    if raw_stems is None:
+        raw_stems = manifest_data.get("files") or manifest_data.get("outputs")
+
+    entries: List[str] = []
+    if isinstance(raw_stems, list):
+        for item in raw_stems:
+            if isinstance(item, str) and item.strip():
+                entries.append(item.strip())
+            elif isinstance(item, dict):
+                cand = (
+                    item.get("filename")
+                    or item.get("file")
+                    or item.get("relative_path")
+                    or item.get("path")
+                    or item.get("name")
+                )
+                if cand and str(cand).strip():
+                    entries.append(str(cand).strip())
+    elif isinstance(raw_stems, dict):
+        for val in raw_stems.values():
+            if isinstance(val, str) and val.strip():
+                entries.append(val.strip())
+            elif isinstance(val, dict):
+                cand = (
+                    val.get("filename")
+                    or val.get("file")
+                    or val.get("relative_path")
+                    or val.get("path")
+                    or val.get("name")
+                )
+                if cand and str(cand).strip():
+                    entries.append(str(cand).strip())
+    return entries
+
+
+def validate_colab_split_manifest(
+    manifest_path: os.PathLike[str] | str,
+) -> Dict[str, Any]:
+    """Validate a Colab split manifest JSON and verify every listed stem WAV is present and non-zero.
+
+    Args:
+        manifest_path: Path to ``<song_name>_COLAB_SPLIT_MANIFEST.json``.
+
+    Returns:
+        Dictionary with ``ok: True``, ``manifest``, ``manifest_path``, ``stems_dir``,
+        and ``stem_files`` (list of resolved ``Path`` strings), or ``ok: False``
+        with ``error``, ``missing``, and ``zero_byte`` diagnostic lists.
+    """
+    mpath = Path(manifest_path)
+    if not mpath.is_file():
+        return {"ok": False, "error": f"Manifest not found: {mpath}", "missing": [], "zero_byte": []}
+    if mpath.stat().st_size <= 0:
+        return {"ok": False, "error": f"Manifest is empty (0 bytes): {mpath}", "missing": [], "zero_byte": []}
+
+    try:
+        data = json.loads(mpath.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return {"ok": False, "error": f"Invalid manifest JSON ({mpath}): {exc}", "missing": [], "zero_byte": []}
+
+    if not isinstance(data, dict):
+        return {"ok": False, "error": f"Manifest root must be a JSON object: {mpath}", "missing": [], "zero_byte": []}
+
+    schema = str(data.get("schema") or "").strip()
+    if schema != COLAB_MANIFEST_SCHEMA:
+        return {
+            "ok": False,
+            "error": f"Unsupported manifest schema {schema!r} (expected {COLAB_MANIFEST_SCHEMA!r}).",
+            "missing": [],
+            "zero_byte": [],
+        }
+
+    entries = _extract_manifest_stem_entries(data)
+    if not entries:
+        return {
+            "ok": False,
+            "error": f"Manifest contains no stem WAV entries: {mpath}",
+            "missing": [],
+            "zero_byte": [],
+        }
+
+    stems_dir = mpath.parent.resolve()
+    missing: List[str] = []
+    zero_byte: List[str] = []
+    invalid_ext: List[str] = []
+    resolved_stems: List[str] = []
+    seen: set[str] = set()
+
+    for raw_entry in entries:
+        entry_path = Path(raw_entry)
+        candidate = (stems_dir / entry_path.name).resolve() if entry_path.is_absolute() else (stems_dir / entry_path).resolve()
+        if not is_path_inside_dir(candidate, stems_dir):
+            missing.append(raw_entry)
+            continue
+        if candidate.suffix.lower() != ".wav":
+            invalid_ext.append(raw_entry)
+            continue
+        if not candidate.is_file():
+            missing.append(raw_entry)
+            continue
+        if candidate.stat().st_size <= 0:
+            zero_byte.append(raw_entry)
+            continue
+        norm_str = str(candidate)
+        if norm_str not in seen:
+            seen.add(norm_str)
+            resolved_stems.append(norm_str)
+
+    if missing or zero_byte or invalid_ext:
+        parts: List[str] = []
+        if missing:
+            parts.append(f"missing stem WAV(s): {missing}")
+        if zero_byte:
+            parts.append(f"0-byte stem WAV(s): {zero_byte}")
+        if invalid_ext:
+            parts.append(f"non-WAV stem entry(s): {invalid_ext}")
+        return {
+            "ok": False,
+            "error": "Manifest stem validation failed — " + "; ".join(parts),
+            "missing": missing,
+            "zero_byte": zero_byte,
+            "invalid_ext": invalid_ext,
+        }
+
+    return {
+        "ok": True,
+        "manifest": data,
+        "manifest_path": str(mpath.resolve()),
+        "stems_dir": str(stems_dir),
+        "stem_files": resolved_stems,
+    }
+
+
+def poll_colab_split_manifest(
+    stems_dir: os.PathLike[str] | str,
+    song_name: str,
+    cancel_event: Optional[threading.Event] = None,
+    poll_interval_seconds: float = COLAB_POLL_INTERVAL_SECONDS,
+    timeout_seconds: float = COLAB_MAX_POLL_SECONDS,
+    log_callback: Callable[[str], None] = print,
+) -> Dict[str, Any]:
+    """Poll ``<stems_dir>\\<song_name>_COLAB_SPLIT_MANIFEST.json`` until valid stems arrive.
+
+    Args:
+        stems_dir: Expected Drive stems folder (``<bridge_root>\\Stems\\<song_name>_Stems``).
+        song_name: Sanitized song identifier matching the manifest prefix.
+        cancel_event: Optional event checked frequently to abort waiting.
+        poll_interval_seconds: Delay between poll checks.
+        timeout_seconds: Maximum total wait time (0 performs a single immediate check).
+        log_callback: Log sink receiving ``[INFO]``/``[SUCCESS]``/``[ERROR]`` updates.
+
+    Returns:
+        Validated manifest result dict with ``ok: True`` and ``stem_files``, or
+        ``ok: False`` with ``status`` (``"cancelled"``, ``"timeout"``, or ``"invalid_manifest"``)
+        and diagnostic ``error`` message.
+    """
+    manifest_path = Path(stems_dir) / f"{song_name}_COLAB_SPLIT_MANIFEST.json"
+    log_callback(f"[RUN] Polling Colab Drive Bridge for manifest -> {manifest_path}")
+    deadline = time.monotonic() + max(0.0, float(timeout_seconds))
+    interval = max(0.05, float(poll_interval_seconds))
+    last_validation_error = ""
+    poll_count = 0
+
+    while True:
+        if cancel_event is not None and cancel_event.is_set():
+            log_callback("[INFO] Colab Drive Bridge polling cancelled by user.")
+            return {"ok": False, "status": "cancelled", "error": "Cancelled by user."}
+
+        poll_count += 1
+        if manifest_path.is_file():
+            validation = validate_colab_split_manifest(manifest_path)
+            if validation.get("ok"):
+                log_callback(
+                    f"[SUCCESS] Verified Colab split manifest ({len(validation['stem_files'])} non-zero stem WAVs) -> {manifest_path.name}"
+                )
+                return {**validation, "status": "done"}
+            last_validation_error = str(validation.get("error") or "Manifest validation failed.")
+            if poll_count == 1 or poll_count % 6 == 0:
+                log_callback(f"[INFO] Manifest detected, waiting for Drive sync to finish: {last_validation_error}")
+            if timeout_seconds <= 0:
+                return {
+                    "ok": False,
+                    "status": "invalid_manifest",
+                    "error": last_validation_error,
+                    "missing": validation.get("missing", []),
+                    "zero_byte": validation.get("zero_byte", []),
+                }
+        elif poll_count == 1 or poll_count % 12 == 0:
+            log_callback(f"[INFO] Waiting for Colab T4 GPU output at {manifest_path} ...")
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            err_msg = (
+                last_validation_error
+                if last_validation_error
+                else f"Timed out waiting for Colab manifest: {manifest_path}"
+            )
+            log_callback(f"[ERROR] {err_msg}")
+            return {
+                "ok": False,
+                "status": "invalid_manifest" if last_validation_error else "timeout",
+                "error": err_msg,
+            }
+
+        sleep_for = min(interval, remaining)
+        if cancel_event is not None:
+            if cancel_event.wait(timeout=sleep_for):
+                log_callback("[INFO] Colab Drive Bridge polling cancelled by user.")
+                return {"ok": False, "status": "cancelled", "error": "Cancelled by user."}
+        else:
+            time.sleep(sleep_for)
+
+
+def handoff_colab_stems_to_local(
+    drive_stems_dir: os.PathLike[str] | str,
+    manifest_path: os.PathLike[str] | str,
+    local_dest_dir: os.PathLike[str] | str,
+    bridge_root: Optional[os.PathLike[str] | str] = None,
+    source_audio_path: Optional[os.PathLike[str] | str] = None,
+    log_callback: Callable[[str], None] = print,
+) -> Dict[str, Any]:
+    """Atomically copy verified Colab stems and manifest from Google Drive to a local ``C:\\`` folder.
+
+    Never mutates, renames, or deletes files inside ``drive_stems_dir`` and
+    blocks writing into Google Drive or Program Files so VST3/Pedalboard DSP
+    always runs strictly on local disk.
+
+    Args:
+        drive_stems_dir: Source stem directory inside Google Drive ``Stems/``.
+        manifest_path: Path to verified ``<song_name>_COLAB_SPLIT_MANIFEST.json``.
+        local_dest_dir: Local destination workspace directory (e.g. on ``C:\\``).
+        bridge_root: Optional Drive bridge root for safety boundary verification.
+        source_audio_path: Optional original source audio path for mix/recipe metadata copy.
+        log_callback: Log sink receiving ``[RUN]``/``[INFO]``/``[SUCCESS]``/``[ERROR]`` lines.
+
+    Returns:
+        Dictionary with ``status == "ok"``, ``local_stem_dir``, ``manifest_path``,
+        ``copied_stems``, and ``stem_count``, or ``status == "error"`` on failure.
+    """
+    log_callback(f"[RUN] Colab Bridge: copying verified stems atomically -> {local_dest_dir}")
+    try:
+        dest_ok, dest_norm_or_err = validate_local_handoff_destination(local_dest_dir, bridge_root=bridge_root)
+        if not dest_ok:
+            log_callback(f"[ERROR] {dest_norm_or_err}")
+            return {"status": "error", "message": dest_norm_or_err}
+
+        drive_dir = Path(drive_stems_dir).resolve()
+        local_dir = Path(dest_norm_or_err)
+        if is_path_inside_dir(local_dir, drive_dir):
+            msg = f"Local destination ({local_dir}) cannot be inside Drive stems folder ({drive_dir})."
+            log_callback(f"[ERROR] {msg}")
+            return {"status": "error", "message": msg}
+
+        validation = validate_colab_split_manifest(manifest_path)
+        if not validation.get("ok"):
+            err_msg = str(validation.get("error") or "Invalid Colab split manifest.")
+            log_callback(f"[ERROR] {err_msg}")
+            return {
+                "status": "error",
+                "message": err_msg,
+                "missing": validation.get("missing", []),
+                "zero_byte": validation.get("zero_byte", []),
+            }
+
+        local_dir.mkdir(parents=True, exist_ok=True)
+        copied_stems: List[str] = []
+        for stem_str in validation["stem_files"]:
+            src_stem = Path(stem_str)
+            rel_path = src_stem.relative_to(drive_dir) if is_path_inside_dir(src_stem, drive_dir) else Path(src_stem.name)
+            dst_stem = local_dir / rel_path
+            committed = atomic_copy_file(src_stem, dst_stem)
+            copied_stems.append(str(committed))
+            log_callback(f"[INFO] Copied stem -> {committed.name} ({committed.stat().st_size / (1024 * 1024):.2f} MB)")
+
+        src_manifest = Path(validation["manifest_path"])
+        local_manifest = atomic_copy_file(src_manifest, local_dir / src_manifest.name)
+
+        if source_audio_path:
+            write_stem_metadata(source_audio_path, local_dir, log_callback=log_callback)
+
+        log_callback(
+            f"[SUCCESS] Local handoff complete ({len(copied_stems)} stem WAVs + manifest) -> {local_dir}"
+        )
+        return {
+            "status": "ok",
+            "local_stem_dir": str(local_dir.resolve()),
+            "manifest_path": str(local_manifest),
+            "copied_stems": copied_stems,
+            "stem_count": len(copied_stems),
+            "manifest": validation["manifest"],
+        }
+    except Exception:
+        err = traceback.format_exc()
+        logger.exception("handoff_colab_stems_to_local failed (%s -> %s)", drive_stems_dir, local_dest_dir)
+        log_callback(f"[ERROR] Colab local handoff failed:\n{err}")
+        return {"status": "error", "message": err}
 
 
 # ==============================================================================
@@ -2091,6 +2798,166 @@ class SequentialMVSepQueueRunner:
             "job_status": res.get("status", "error"),
         }
 
+    def start_colab_bridge_split(
+        self,
+        song_file_path: str,
+        bridge_root: str,
+        local_dest_dir: Optional[str] = None,
+        split_mode: str = COLAB_DEFAULT_SPLIT_MODE,
+        sample_rate: int = 44100,
+        notebook_url: str = COLAB_NOTEBOOK_DEFAULT_URL,
+        open_notebook: bool = False,
+        poll_interval_seconds: float = COLAB_POLL_INTERVAL_SECONDS,
+        timeout_seconds: float = COLAB_MAX_POLL_SECONDS,
+        browser_opener: Optional[Callable[[str], Any]] = None,
+    ) -> Dict[str, Any]:
+        """Run an end-to-end Colab Drive Bridge split on a background thread using the shared job lock.
+
+        Stages the audio + ``job_request.json`` into ``<bridge_root>\\Inbox\\``,
+        optionally opens the Colab notebook in the default browser, polls
+        ``<bridge_root>\\Stems\\<song_name>_Stems\\<song_name>_COLAB_SPLIT_MANIFEST.json``,
+        and atomically copies verified stems to ``local_dest_dir`` on ``C:\\``.
+
+        Returns:
+            Status dict ``{"status": "ok"|"error", ...}``.
+        """
+        raw_src = str(song_file_path or "").strip()
+        if not raw_src or not os.path.isfile(raw_src) or os.path.getsize(raw_src) <= 0:
+            return {"status": "error", "message": f"Source audio file missing or empty: {raw_src}"}
+        if Path(raw_src).suffix.lower() not in COLAB_BRIDGE_AUDIO_EXTENSIONS:
+            return {
+                "status": "error",
+                "message": f"Unsupported audio format for Colab Bridge: {Path(raw_src).suffix}",
+            }
+
+        clean_bridge_root = str(bridge_root or COLAB_BRIDGE_DEFAULT_DIR).strip()
+        if not clean_bridge_root:
+            return {"status": "error", "message": "Google Drive bridge root folder is required."}
+
+        clean_mode = str(split_mode or COLAB_DEFAULT_SPLIT_MODE).strip()
+        if clean_mode not in COLAB_SPLIT_MODES:
+            return {"status": "error", "message": f"Unsupported Colab split mode: {clean_mode}"}
+
+        try:
+            sr_int = int(sample_rate)
+        except (TypeError, ValueError):
+            return {"status": "error", "message": f"Invalid sample rate: {sample_rate}"}
+        if sr_int not in COLAB_ALLOWED_SAMPLE_RATES:
+            return {"status": "error", "message": f"Unsupported sample rate {sr_int}. Choose 44100 or 48000."}
+
+        target_local = str(local_dest_dir or default_destination_dir(raw_src)).strip()
+        dest_ok, dest_norm_or_err = validate_local_handoff_destination(target_local, bridge_root=clean_bridge_root)
+        if not dest_ok:
+            return {"status": "error", "message": dest_norm_or_err}
+
+        if not self._job_lock.acquire(blocking=False):
+            msg = "Another stem separation job is already running (max 1 concurrent job)."
+            self._log(f"[ERROR] {msg}")
+            return {"status": "error", "message": msg}
+
+        self._cancel_event.clear()
+        with self._state_lock:
+            self._state.update({
+                "running": True,
+                "provider": "colab_drive_bridge",
+                "engine_mode": "colab_drive_bridge",
+                "free_tier_safe": True,
+                "current_pass_index": 1,
+                "total_passes": 3,
+                "current_pass_label": "Staging audio & job request to Google Drive Inbox",
+                "song_workspace_dir": dest_norm_or_err,
+                "last_job_hash": "",
+                "pass_hashes": [],
+                "selected_stems": [],
+                "error": "",
+                "logs": [],
+            })
+
+        def _worker() -> None:
+            try:
+                # Stage 1/3: Atomic staging into Drive Inbox
+                staged = stage_colab_bridge_job(
+                    source_audio_path=raw_src,
+                    bridge_root=clean_bridge_root,
+                    split_mode=clean_mode,
+                    sample_rate=sr_int,
+                    log_callback=self._log,
+                )
+                if staged.get("status") != "ok":
+                    raise RuntimeError(staged.get("message", "Failed staging Colab job."))
+
+                if open_notebook and str(notebook_url or "").strip():
+                    opener = browser_opener or webbrowser.open
+                    try:
+                        opener(str(notebook_url).strip())
+                        self._log(f"[INFO] Opened Colab notebook in browser -> {notebook_url}")
+                    except Exception as nb_err:
+                        self._log(f"[ERROR] Could not open Colab notebook URL: {nb_err}")
+
+                if self._cancel_event.is_set():
+                    return
+
+                # Stage 2/3: Poll Google Drive Stems/ for v1 manifest & verified non-zero WAVs
+                with self._state_lock:
+                    self._state["current_pass_index"] = 2
+                    self._state["current_pass_label"] = f"Waiting for Colab T4 GPU manifest ({staged['song_name']})"
+
+                polled = poll_colab_split_manifest(
+                    stems_dir=staged["expected_stems_dir"],
+                    song_name=staged["song_name"],
+                    cancel_event=self._cancel_event,
+                    poll_interval_seconds=poll_interval_seconds,
+                    timeout_seconds=timeout_seconds,
+                    log_callback=self._log,
+                )
+                if not polled.get("ok"):
+                    if polled.get("status") == "cancelled":
+                        return
+                    raise RuntimeError(polled.get("error", "Colab split manifest polling failed."))
+
+                # Stage 3/3: Atomic read-only copy from Google Drive -> local C:\ workspace
+                with self._state_lock:
+                    self._state["current_pass_index"] = 3
+                    self._state["current_pass_label"] = "Copying verified stems atomically to local workspace"
+
+                handoff = handoff_colab_stems_to_local(
+                    drive_stems_dir=polled["stems_dir"],
+                    manifest_path=polled["manifest_path"],
+                    local_dest_dir=dest_norm_or_err,
+                    bridge_root=clean_bridge_root,
+                    source_audio_path=raw_src,
+                    log_callback=self._log,
+                )
+                if handoff.get("status") != "ok":
+                    raise RuntimeError(handoff.get("message", "Local stem handoff failed."))
+
+                with self._state_lock:
+                    self._state["song_workspace_dir"] = handoff["local_stem_dir"]
+                    self._state["current_pass_label"] = "Complete (Colab Drive Bridge)"
+                self._log(
+                    f"[SUCCESS] Colab Drive Bridge split ready locally ({handoff['stem_count']} stems) -> {handoff['local_stem_dir']}"
+                )
+            except Exception as exc:
+                err_tb = traceback.format_exc()
+                logger.exception("Colab Drive Bridge worker failed")
+                self._log(f"[ERROR] Colab Drive Bridge split failed: {exc}\n{err_tb}")
+                with self._state_lock:
+                    self._state["error"] = str(exc)
+            finally:
+                with self._state_lock:
+                    self._state["running"] = False
+                self._job_lock.release()
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return {
+            "status": "ok",
+            "provider": "colab_drive_bridge",
+            "engine_mode": "colab_drive_bridge",
+            "bridge_root": clean_bridge_root,
+            "local_dest_dir": dest_norm_or_err,
+            "message": f"Colab Drive Bridge job started -> {clean_bridge_root}\\Inbox",
+        }
+
 
 # Shared singleton instance used by both PyWebView and REST API (:8765)
 SHARED_MULTIPASS_RUNNER = SequentialMVSepQueueRunner()
@@ -2355,6 +3222,66 @@ def run_selftest() -> bool:
             auto_st = auto_runner.get_status()
             assert not auto_st["running"] and not auto_st["error"], auto_st
             assert len(list_destination_wavs(dest_auto)) == 1
+
+            # Phase 5A: Colab Drive Bridge config, atomic staging, manifest validation, and local handoff
+            colab_cfg_file = tmp_path / "colab_cfg.json"
+            atomic_write_bytes(colab_cfg_file, json.dumps({"mvsep_api_token": "keep_me"}).encode("utf-8"))
+            drive_root = tmp_path / "Simulated_Drive_HMS_Audio"
+            saved_cfg = save_colab_bridge_config(
+                bridge_root=str(drive_root),
+                notebook_url=COLAB_NOTEBOOK_DEFAULT_URL,
+                split_mode=COLAB_SPLIT_MODES[1],
+                sample_rate=48000,
+                open_notebook_on_split=False,
+                config_path=colab_cfg_file,
+                log_callback=lambda _: None,
+            )
+            assert saved_cfg["status"] == "ok", saved_cfg
+            raw_cfg = json.loads(colab_cfg_file.read_text(encoding="utf-8"))
+            assert raw_cfg["mvsep_api_token"] == "keep_me"
+            loaded_cfg = load_colab_bridge_config(config_path=colab_cfg_file)
+            assert loaded_cfg["split_mode"] == COLAB_SPLIT_MODES[1] and loaded_cfg["sample_rate"] == 48000
+
+            staged_job = stage_colab_bridge_job(
+                source_audio_path=source_file,
+                bridge_root=drive_root,
+                split_mode=COLAB_DEFAULT_SPLIT_MODE,
+                sample_rate=44100,
+                log_callback=lambda _: None,
+            )
+            assert staged_job["status"] == "ok", staged_job
+            assert Path(staged_job["staged_audio_path"]).is_file()
+            assert Path(staged_job["job_request_path"]).is_file()
+            assert not list((drive_root / "Inbox").glob("*.tmp"))
+
+            # Reject missing/zero-byte stems, then pass with valid non-zero WAVs
+            stems_out_dir = Path(staged_job["expected_stems_dir"])
+            stems_out_dir.mkdir(parents=True, exist_ok=True)
+            manifest_file = Path(staged_job["expected_manifest_path"])
+            manifest_payload = {
+                "schema": COLAB_MANIFEST_SCHEMA,
+                "song_name": staged_job["song_name"],
+                "stems": ["song_vocals.wav", "song_drums.wav"],
+            }
+            atomic_write_bytes(manifest_file, json.dumps(manifest_payload).encode("utf-8"))
+            assert not validate_colab_split_manifest(manifest_file)["ok"]
+            (stems_out_dir / "song_vocals.wav").write_bytes(b"RIFFvoxdata")
+            (stems_out_dir / "song_drums.wav").write_bytes(b"")
+            assert not validate_colab_split_manifest(manifest_file)["ok"]
+            atomic_write_bytes(stems_out_dir / "song_drums.wav", b"RIFFdrumdata")
+            assert validate_colab_split_manifest(manifest_file)["ok"]
+
+            # Block handoff inside bridge_root; succeed to isolated local folder
+            assert handoff_colab_stems_to_local(
+                stems_out_dir, manifest_file, drive_root / "bad_local", bridge_root=drive_root, log_callback=lambda _: None
+            )["status"] == "error"
+            local_out = tmp_path / "local_c_stems"
+            handoff_res = handoff_colab_stems_to_local(
+                stems_out_dir, manifest_file, local_out, bridge_root=drive_root, source_audio_path=source_file, log_callback=lambda _: None
+            )
+            assert handoff_res["status"] == "ok" and handoff_res["stem_count"] == 2, handoff_res
+            assert (local_out / manifest_file.name).is_file()
+            assert (stems_out_dir / "song_vocals.wav").is_file()
 
         print("[SUCCESS] hms_stem_engine self-test PASSED 100%.")
         return True

@@ -58,6 +58,7 @@ def normalize_stem_overrides(overrides):
 
 # Default mixer controls and VST3 configuration
 DEFAULT_MIX_PRESET = {
+    "schema_version": "1.5.0",
     "mix_style": "heavy",
     "vocal_gate_db": -33.0,
     "bus_weights": {
@@ -73,8 +74,31 @@ DEFAULT_MIX_PRESET = {
         "master_ceiling_db": -0.3,
         "v15_deesser_max_reduction_db": 4.0,
         "v15_vocal_rider_range_db": 4.0,
+        "v15_auto_lufs_enable": False,
+        "v15_target_lufs": -16.0,
     },
 }
+
+
+def _normalize_vst_overrides(raw_overrides):
+    """Merge and type-preserve vst_overrides (including boolean v15_auto_lufs_enable)."""
+    merged = dict(DEFAULT_MIX_PRESET["vst_overrides"])
+    if not isinstance(raw_overrides, dict):
+        return merged
+    for k, v in raw_overrides.items():
+        if v is None:
+            continue
+        if k == "v15_auto_lufs_enable" or isinstance(v, bool):
+            merged[k] = bool(v)
+        elif k == "v15_target_lufs":
+            val = float(v)
+            if math.isfinite(val):
+                merged[k] = round(max(-20.0, min(-10.0, val)), 2)
+        else:
+            val = float(v)
+            if math.isfinite(val):
+                merged[k] = round(val, 3)
+    return merged
 
 
 def save_song_mix_json(
@@ -110,13 +134,10 @@ def save_song_mix_json(
                 if k in bus_weights:
                     merged_weights[k] = round(float(bus_weights[k]), 3)
 
-        merged_vst = dict(DEFAULT_MIX_PRESET["vst_overrides"])
-        if isinstance(vst_overrides, dict):
-            for k, v in vst_overrides.items():
-                if v is not None:
-                    merged_vst[k] = round(float(v), 3)
+        merged_vst = _normalize_vst_overrides(vst_overrides)
 
         payload = {
+            "schema_version": "1.5.0",
             "song_name": song_name,
             "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
             "mix_style": str(mix_style or "heavy").strip().lower(),
@@ -126,11 +147,26 @@ def save_song_mix_json(
             "stem_overrides": normalize_stem_overrides(stem_overrides),
         }
 
-        # Atomic write using a temporary file swap to prevent corrupted JSON files
-        temp_path = target_json_path + ".tmp"
-        with open(temp_path, "w", encoding="utf-8") as f:
-            json.dump(payload, f, indent=2)
-        os.replace(temp_path, target_json_path)
+        # Atomic write (sibling temp + flush + os.fsync + non-zero check + os.replace)
+        serialized = json.dumps(payload, indent=2).encode("utf-8")
+        if not serialized:
+            raise ValueError(f"Refusing to write empty JSON to {target_json_path}")
+        temp_path = f"{target_json_path}.{os.getpid()}.tmp"
+        try:
+            with open(temp_path, "wb") as f:
+                f.write(serialized)
+                f.flush()
+                os.fsync(f.fileno())
+            if not os.path.isfile(temp_path) or os.path.getsize(temp_path) <= 0:
+                raise IOError(f"Atomic JSON write produced 0 bytes: {temp_path}")
+            os.replace(temp_path, target_json_path)
+        except Exception:
+            if os.path.exists(temp_path):
+                try:
+                    os.remove(temp_path)
+                except OSError:
+                    pass
+            raise
 
         log_callback(f"[SUCCESS] Auto-saved Mix Settings JSON -> {target_json_path}")
         return target_json_path
@@ -180,12 +216,10 @@ def load_song_mix_json(json_or_song_path, log_callback=print):
             if k in raw_data.get("bus_weights", {}):
                 loaded_weights[k] = round(float(raw_data["bus_weights"][k]), 3)
 
-        loaded_vst = dict(DEFAULT_MIX_PRESET["vst_overrides"])
-        for k, v in raw_data.get("vst_overrides", {}).items():
-            if v is not None:
-                loaded_vst[k] = round(float(v), 3)
+        loaded_vst = _normalize_vst_overrides(raw_data.get("vst_overrides", {}))
 
         result = {
+            "schema_version": str(raw_data.get("schema_version") or "1.5.0"),
             "json_path": target_json,
             "song_name": raw_data.get("song_name", "Unknown"),
             "mix_style": str(raw_data.get("mix_style", "heavy")).strip().lower(),
@@ -209,39 +243,61 @@ def load_song_mix_json(json_or_song_path, log_callback=print):
         return None
 
 
-if __name__ == "__main__":
-    # Isolated verification test driver
+def run_selftest() -> bool:
+    """Run isolated save/load self-tests for hms_mix_json_manager.py."""
     import tempfile
 
     print("[INFO] Running isolated verification for hms_mix_json_manager.py...")
-    with tempfile.TemporaryDirectory(prefix="End_of_the_Bloodline_Stems_") as tmp_dir:
-        saved_path = save_song_mix_json(
-            song_dir=tmp_dir,
-            bus_weights={"Vocals": 1.08, "Rhythm": 1.04, "Music": 0.90},
-            vocal_gate_db=-33.0,
-            mix_style="heavy",
-            vst_overrides={
-                "nova_music_pocket_db": -2.8,
-                "chow_rhythm_drive": 0.40,
-                "v15_deesser_max_reduction_db": 5.2,
-                "v15_vocal_rider_range_db": 3.8,
-            },
-        )
-        loaded_dict = load_song_mix_json(tmp_dir)
-        assert loaded_dict is not None, "Failed to load saved JSON!"
-        assert loaded_dict["bus_weights"]["Music"] == 0.90, "Music weight mismatch!"
-        assert loaded_dict["vst_overrides"]["v15_deesser_max_reduction_db"] == 5.2, "De-esser setting mismatch!"
-        assert loaded_dict["vst_overrides"]["v15_vocal_rider_range_db"] == 3.8, "Vocal rider setting mismatch!"
-        assert loaded_dict["stem_overrides"] == {}, "Missing legacy stem settings should be neutral."
-        saved_path = save_song_mix_json(
-            song_dir=tmp_dir,
-            stem_overrides={
-                "Vocals": {"solo": True, "gain_db": 99, "width_pct": 0},
-                "Other Synths": {"pan": -0.5},
-            },
-        )
-        loaded_dict = load_song_mix_json(saved_path)
-        assert loaded_dict["stem_overrides"]["vocals"]["gain_db"] == 6.0
-        assert loaded_dict["stem_overrides"]["vocals"]["width_pct"] == 0.0
-        assert loaded_dict["stem_overrides"]["other_synths"]["pan"] == -0.5
-        print("[SUCCESS] Isolated JSON Save/Load verification passed 100%!")
+    try:
+        with tempfile.TemporaryDirectory(prefix="End_of_the_Bloodline_Stems_") as tmp_dir:
+            saved_path = save_song_mix_json(
+                song_dir=tmp_dir,
+                bus_weights={"Vocals": 1.08, "Rhythm": 1.04, "Music": 0.90},
+                vocal_gate_db=-33.0,
+                mix_style="heavy",
+                vst_overrides={
+                    "nova_music_pocket_db": -2.8,
+                    "chow_rhythm_drive": 0.40,
+                    "v15_deesser_max_reduction_db": 5.2,
+                    "v15_vocal_rider_range_db": 3.8,
+                    "v15_auto_lufs_enable": True,
+                    "v15_target_lufs": -14.5,
+                },
+            )
+            loaded_dict = load_song_mix_json(tmp_dir)
+            assert loaded_dict is not None, "Failed to load saved JSON!"
+            assert loaded_dict["schema_version"] == "1.5.0"
+            assert loaded_dict["bus_weights"]["Music"] == 0.90, "Music weight mismatch!"
+            assert loaded_dict["vst_overrides"]["v15_deesser_max_reduction_db"] == 5.2, "De-esser setting mismatch!"
+            assert loaded_dict["vst_overrides"]["v15_vocal_rider_range_db"] == 3.8, "Vocal rider setting mismatch!"
+            assert loaded_dict["vst_overrides"]["v15_auto_lufs_enable"] is True
+            assert loaded_dict["vst_overrides"]["v15_target_lufs"] == -14.5
+            assert loaded_dict["stem_overrides"] == {}, "Missing legacy stem settings should be neutral."
+            saved_path = save_song_mix_json(
+                song_dir=tmp_dir,
+                stem_overrides={
+                    "Vocals": {"solo": True, "gain_db": 99, "width_pct": 0},
+                    "Other Synths": {"pan": -0.5},
+                },
+            )
+            loaded_dict = load_song_mix_json(saved_path)
+            assert loaded_dict["stem_overrides"]["vocals"]["gain_db"] == 6.0
+            assert loaded_dict["stem_overrides"]["vocals"]["width_pct"] == 0.0
+            assert loaded_dict["stem_overrides"]["other_synths"]["pan"] == -0.5
+            assert loaded_dict["vst_overrides"]["v15_auto_lufs_enable"] is False
+            assert loaded_dict["vst_overrides"]["v15_target_lufs"] == -16.0
+            print("[SUCCESS] Isolated JSON Save/Load verification passed 100%!")
+        return True
+    except Exception:
+        print(f"[ERROR] hms_mix_json_manager self-test failed:\n{traceback.format_exc()}")
+        return False
+
+
+if __name__ == "__main__":
+    import argparse
+    import sys
+
+    parser = argparse.ArgumentParser(description="HMS Mix Settings JSON Manager")
+    parser.add_argument("--selftest", action="store_true", help="Run localized module self-tests")
+    args = parser.parse_args()
+    sys.exit(0 if run_selftest() else 1)

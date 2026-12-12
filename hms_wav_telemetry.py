@@ -1066,6 +1066,7 @@ TELEMETRY_UI_BLOCK = r"""
       const report = await api.analyze_wav_telemetry({ wav_path: wavPath });
       if (!report || report.status !== "ok") throw new Error(report && report.message || "Could not measure slot A.");
       telemetryBaseline = { ...report.metrics, label: `A baseline: ${source.name}` };
+      window.__HMS_TELEMETRY_BASELINE__ = telemetryBaseline;
       pendingLocalFile = null;
       document.getElementById("telemetryWavPathInput").value = wavPath;
       renderTelemetryResult({
@@ -1101,6 +1102,7 @@ TELEMETRY_UI_BLOCK = r"""
 
   function resetTelemetryBaseline() {
     telemetryBaseline = null;
+    window.__HMS_TELEMETRY_BASELINE__ = null;
     if (lastTelemetryReport) {
       renderTelemetryResult({
         ...lastTelemetryReport,
