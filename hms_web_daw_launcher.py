@@ -1524,6 +1524,7 @@ def _attach_verify_api_keys_to_bridge():
                 include_audio=bool(payload.get("include_audio", True)),
                 save_report=bool(payload.get("save_report", True)),
                 offline_only=bool(payload.get("offline_only", False)),
+                preferred_model=str(payload.get("model_mode") or payload.get("preferred_model") or "fast").strip(),
                 log_callback=log_cb,
             )
         except Exception:
@@ -1551,6 +1552,7 @@ def _attach_verify_api_keys_to_bridge():
                 mix_payload=mix_payload,
                 api_key=str(payload.get("gemini_api_key") or payload.get("api_key") or "").strip(),
                 offline_only=bool(payload.get("offline_only", False)),
+                preferred_model=str(payload.get("model_mode") or payload.get("preferred_model") or "fast").strip(),
                 log_callback=log_cb,
             )
         except Exception:

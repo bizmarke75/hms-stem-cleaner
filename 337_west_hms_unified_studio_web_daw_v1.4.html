@@ -1709,6 +1709,10 @@
           </div>
 
           <div class="flex flex-wrap items-center gap-2">
+            <select id="gemini-model-mode-select" class="bg-[#090b10] border border-slate-700 rounded-lg px-2 py-1.5 text-[11px] font-mono text-purple-200 focus:outline-none">
+              <option value="fast" selected>Fast (gemini-3.5-flash-lite • ~4s)</option>
+              <option value="deep">Deep (gemini-4-hydrogen • ~30s)</option>
+            </select>
             <label class="flex items-center gap-1.5 text-[11px] font-mono text-slate-300 bg-[#090b10] px-2.5 py-1.5 rounded-lg border border-slate-800 cursor-pointer select-none">
               <input id="gemini-advisor-audio-chk" type="checkbox" checked class="accent-purple-400" />
               <span>Listen to 12s Audio Slice</span>
@@ -5009,11 +5013,13 @@
 
       try {
         const mixPayload = buildCurrentMixPayload();
+        const modelMode = (document.getElementById('gemini-model-mode-select')?.value || 'fast').trim();
         const res = await callGeminiStudioBackend('generate_gemini_mix_advisor', '/api/gemini/advisor', {
           song_dir: mixPayload.song_dir || '',
           mix_payload: mixPayload,
           gemini_api_key: geminiKeyInput,
           include_audio: includeAudio,
+          model_mode: modelMode,
           save_report: true
         });
 
@@ -5105,11 +5111,13 @@
 
       try {
         const mixPayload = buildCurrentMixPayload();
+        const modelMode = (document.getElementById('gemini-model-mode-select')?.value || 'fast').trim();
         const res = await callGeminiStudioBackend('chat_gemini_mix_coach', '/api/gemini/coach', {
           session_id: geminiCoachState.sessionId || '',
           message: msg,
           mix_payload: mixPayload,
-          gemini_api_key: geminiKeyInput
+          gemini_api_key: geminiKeyInput,
+          model_mode: modelMode
         });
 
         if (!res || res.status !== 'ok') {

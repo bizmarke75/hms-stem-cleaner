@@ -32,12 +32,32 @@ logger = logging.getLogger(__name__)
 
 CONFIG_FILE_PATH = Path.home() / ".mvsep_hms_config.json"
 
-# Free-Tier-first model chain (Gemini 4 Hydrogen primary, Flash-Lite fallbacks).
+# Free-Tier-first model chains:
+# - Fast default (~2-6s): gemini-3.5-flash-lite -> gemini-4-hydrogen -> gemini-3.1-flash-lite
+# - Deep mode (~25-35s): gemini-4-hydrogen -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite
 GEMINI_FREE_TIER_MODELS: Tuple[str, ...] = (
     "gemini-4-hydrogen",
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
 )
+
+GEMINI_FAST_FREE_TIER_MODELS: Tuple[str, ...] = (
+    "gemini-3.5-flash-lite",
+    "gemini-4-hydrogen",
+    "gemini-3.1-flash-lite",
+)
+
+
+def resolve_model_chain(preferred_model: str = "") -> Tuple[str, ...]:
+    """Return an ordered Free-Tier model fallback tuple prioritizing ``preferred_model``."""
+    pref = (preferred_model or "").strip().lower()
+    if pref in ("fast", "gemini-3.5-flash-lite"):
+        return GEMINI_FAST_FREE_TIER_MODELS
+    if pref in ("deep", "gemini-4-hydrogen"):
+        return GEMINI_FREE_TIER_MODELS
+    if pref == "gemini-3.1-flash-lite":
+        return ("gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-4-hydrogen")
+    return GEMINI_FAST_FREE_TIER_MODELS
 
 MAX_STORED_SESSIONS = 32
 _SESSION_LOCK = threading.Lock()
@@ -626,8 +646,8 @@ def query_gemini_json_interactions(
         "type": "text",
         "mime_type": "application/json",
     }
-    if schema:
-        response_format["schema"] = schema
+    # Intentionally omit deeply nested minItems/maxItems JSON grammars from response_format
+    # because server-side grammar compilation adds 30-45s latency; Python validates & clamps below.
 
     last_err = "No Gemini candidate models attempted."
     for model_name in models:
@@ -734,6 +754,7 @@ def create_mix_advisor_report(
     include_audio: bool = True,
     save_report: bool = True,
     offline_only: bool = False,
+    preferred_model: str = "fast",
     config_path: Path | str = CONFIG_FILE_PATH,
     client_factory: Callable[[str], Any] = build_gemini_client,
     log_callback: Callable[[str], None] = print,
@@ -790,12 +811,12 @@ def create_mix_advisor_report(
             + (" and listen closely to the attached 16 kHz WAV audio excerpt" if audio_attached else "")
             + ".\n"
             f"Session Context JSON:\n{json.dumps(prompt_context, indent=2, default=str)}\n\n"
-            "Produce:\n"
-            "1. A concise headline summary diagnosing the balance, vocal pocket, low-end, and headroom.\n"
-            "2. 3 to 5 specific engineering critique bullet points tied to HMS controls "
-            "(Vocal Gate, De-Esser, Vocal Rider, MJUCjr, CHOWTape, Sub-Bass Mono/Weight, TDR Nova pocket, Master Ceiling).\n"
-            "3. Tailored Suno v6 Custom Mode style tags (<240 chars).\n"
-            "4. Safe, studio-ready suggested_mix_settings within HMS ranges."
+            "Produce strictly valid JSON with keys:\n"
+            '  "summary" (1-sentence diagnosis),\n'
+            '  "mix_style" ("heavy" or "acoustic"),\n'
+            '  "mix_notes" (array of 3-5 concise bullets tied to HMS controls: Vocal Gate, De-Esser, Vocal Rider, MJUCjr, CHOWTape, Sub-Bass Mono/Weight, TDR Nova pocket, Master Ceiling),\n'
+            '  "suno_tags" (comma-separated Suno v6 Custom Mode style tags <240 chars),\n'
+            '  "suggested_mix_settings" (object with mix_style, vocal_gate_db, master_ceiling_db, bus_weights:{Vocals,Rhythm,Music}, vst_overrides:{nova_music_pocket_db,mjuc_compress,mjuc_makeup,rhythm_tape_drive,v15_deesser_max_reduction_db,v15_vocal_rider_range_db,v15_sub_xover_hz,v15_sub_weight_db}).'
         )
         try:
             ai_res = query_gemini_json_interactions(
@@ -804,6 +825,7 @@ def create_mix_advisor_report(
                 schema=ADVISOR_RESPONSE_SCHEMA,
                 audio_b64=audio_b64,
                 system_instruction=MIX_COACH_SYSTEM_INSTRUCTION,
+                models=resolve_model_chain(preferred_model),
                 client_factory=client_factory,
                 log_callback=log_callback,
             )
@@ -973,6 +995,7 @@ def send_mix_coach_followup(
     mix_payload: Optional[Dict[str, Any]] = None,
     api_key: str = "",
     offline_only: bool = False,
+    preferred_model: str = "fast",
     config_path: Path | str = CONFIG_FILE_PATH,
     client_factory: Callable[[str], Any] = build_gemini_client,
     log_callback: Callable[[str], None] = print,
@@ -1002,7 +1025,7 @@ def send_mix_coach_followup(
     cloud_error = ""
 
     if resolved_key:
-        model_order: List[str] = list(GEMINI_FREE_TIER_MODELS)
+        model_order: List[str] = list(resolve_model_chain(preferred_model))
         if prev_model in model_order:
             model_order.remove(prev_model)
             model_order.insert(0, prev_model)
@@ -1010,8 +1033,10 @@ def send_mix_coach_followup(
         turn_prompt = (
             f"User follow-up mix question: {user_msg}\n\n"
             f"Current HMS Mixer State JSON: {json.dumps(base_settings, default=str)}\n"
-            "Answer concisely as a studio mastering engineer. Set has_lever_changes=true and include "
-            "suggested_mix_settings ONLY if concrete slider adjustments will improve the mix."
+            "Return strictly valid JSON with keys: "
+            '"reply" (concise mastering engineer answer), "action_items" (array of 0-4 short steps), '
+            '"suno_tags" (updated tags <240 chars or empty string), "has_lever_changes" (bool), and '
+            '"suggested_mix_settings" (object with bus_weights/vst_overrides/vocal_gate_db when has_lever_changes=true).'
         )
         try:
             ai_res = query_gemini_json_interactions(
@@ -1188,6 +1213,7 @@ def run_selftest() -> bool:
                 api_key="AIzaTestMockKey123456",
                 include_audio=True,
                 save_report=True,
+                preferred_model="deep",
                 config_path=cfg_path,
                 client_factory=_FakeClient,
                 log_callback=lambda _: None,
