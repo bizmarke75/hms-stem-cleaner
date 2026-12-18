@@ -1,8 +1,8 @@
 # HMS Stem Cleaner & Headless VST3 Master Engine — Engineering Notebook
 **Owner:** Charles Pinkerton Sr. / 337 West Productions
-**Last Updated:** 2026-12-04
-**Current Product Version:** `v1.5.0` (GitHub release published; latest source changes merged to `main`)
-**Packaging Note:** The v1.5.0 installer and portable ZIP have been rebuilt from current source with Track 3, A/B telemetry, and visible-console (`--console`) support. The portable app is a folder-based PyInstaller `--onedir` build, not a single-file EXE.
+**Last Updated:** 2026-12-18
+**Current Product Version:** `v1.8.0` (Free-Tier Gemini 4 Studio Suite merged to `main`)
+**Packaging Note:** PyInstaller `--onedir` spec and Inno Setup builder are bumped to `v1.8.0` and bundle `hms_gemini_studio.py`, `hms_lyric_extractor.py`, `hms_master_qc.py`, and `google.genai`. The portable app remains a folder-based PyInstaller `--onedir` build, not a single-file EXE.
 **Historical Scope:** Sections 1–7 describe the original v1.0-era architecture; later sections record subsequent releases and changes.
 **Local Repository Path:** `C:\github\projects\hms-stem-cleaner`
 **GitHub Remote URL:** `https://github.com/bizmarke75/hms-stem-cleaner`
@@ -209,3 +209,18 @@ This utility automates the sorting, de-echoing, VST3 DSP cleanup, bus gluing, an
 - **Web-DAW controls:** Added resettable/persisted Sub-Bass sliders and independent A/B audio-file slots. The A/B selector switches files at the current playback position when possible; BYPASS/DSP is a separate preview mode. Generated multi-pass recipes now carry current mix and Track 1/2 render settings and restore them when loaded.
 - **Verification:** Track 1 DSP, Track 1 Tier 2/Tier 3 render, Track 2 DSP, JSON preset round-trip, Python syntax, inline JavaScript syntax, Sub-Bass reset/import/payload, A/B switching, and `git diff --check` passed.
 - **Release caveats:** Track 2 tests use synthetic fixtures; real-vocal listening remains pending. The local browser A/B player does not execute backend Track 2 DSP. Installer metadata is set to 1.5.0, but the Windows installer has not been built.
+
+---
+
+## 12. v1.8.0 Free-Tier Gemini 4 Studio Suite & Interactions/Decisions Migration (2026-12-18)
+- **Official `google-genai` SDK Migration (`hms_gemini_studio.py`, `hms_gemini_tuner.py`, `hms_ai_api_bridge.py`):**
+  - Replaced legacy raw-REST `gemini-3.8-flash:generateContent` calls across the suite with the official `google-genai` (`>=3.0.0`) Interactions API (`client.interactions.create`) and Decisions API (`client.decisions.create`).
+  - Built three 100% Free-Tier-compatible studio modules:
+    1. `hms_gemini_studio.py` — Live multimodal Mix Advisor, Suno v6 Tag Architect, 1-click clamped lever apply, and stateful multi-turn Mix Coach (`previous_interaction_id` with interaction-scoped `system_instruction` re-sent each turn).
+    2. `hms_lyric_extractor.py` — `gemini-transcribe-1` (`v1beta`) vocal stem transcriber decoding UTF-8 byte-offset `WordInfo` annotations + speaker diarization into atomic `.lrc`, `.srt`, REAPER Regions `.csv`, and JSON exports, deleting remote Files API uploads in `finally`.
+    3. `hms_master_qc.py` — `gemini-decision-2` (`v1beta`, 0 output tokens) single-master and EP-batch QC gate scoring `noul`, `choice`, and 1–5 `score` rubrics with `PASS`/`REVIEW`/`FAIL` badges and atomic `EP_BATCH_MANIFEST.json` enrichment.
+- **Latency & UX Engineering Lessons Learned:**
+  - Deeply nested `response_format.schema` objects with `minItems`/`maxItems` triggered 30–45s of server-side grammar compilation; switching to JSON mode (`mime_type: "application/json"`) + Python boundary clamping cut Free-Tier calls to ~2–6s on `gemini-3.5-flash-lite`.
+  - `gemini-4-hydrogen` defaults to `thinking_level="high"`; passing `thinking_level="low"` and adding a two-way synced **Fast (`gemini-3.5-flash-lite`) / Deep (`gemini-4-hydrogen`)** selector across Tab 1 (`GEMINI TUNE WAV`) and Tab 3 gives instant interactive tuning with deep Gemini 4 reasoning on demand.
+  - Wired `browseNativeFolder()` in Chrome mode to fall back to `POST /api/browse_folder` and `POST /api/browse_song` so native Windows Explorer pickers work identically in Chrome and PyWebView.
+- **Verification:** All 6 module `--selftest` gates, `fix_v1_4_html_and_rebuild.py --selftest`, `node --check` (0 JS errors across 17 script blocks), live browser E2E checks, and live API calls across `gemini-3.5-flash-lite`, `gemini-4-hydrogen`, `gemini-transcribe-1`, and `gemini-decision-2` passed.

@@ -9,7 +9,7 @@ You are working on **HMS Unified Studio Suite** (`bizmarke75/hms-stem-cleaner`),
 * **Core Pipeline:** Three-bus stem cleanup and mastering (**Red Rhythm Box**, **Blue Music Box**, **Green Vocal Box**) using `pedalboard` with Windows `.vst3` plugins (`CHOWTapeModel.vst3`, `MJUCjr.vst3`, `TDR Nova.vst3`, and Cockos ReaPlugs).
 * **UI & Bridge:** PyWebView desktop shell + REST/JS bridge (`hms_ai_api_bridge.py`) driving `337_west_hms_unified_studio_web_daw_v1.4.html`.
 * **Packaging:** PyInstaller `--onedir` bundles + Inno Setup Admin installer (`HMS_Studio_Suite_*_Setup.exe`), portable `.zip`, and `SHA256SUMS.txt`.
-* **Current Milestone (Track 4):** Consolidating `hms_mvsep_multipass.py`, `hms_stem_picker_engine.py`, and `mvsep_gui.py` into a unified `hms_stem_engine.py` backend and Web-DAW Stem Separation Console with shared `active_song_dir` syncing.
+* **Current Milestone (v1.8.0+):** Free-Tier Gemini 4 Studio Suite (`hms_gemini_studio.py`, `hms_lyric_extractor.py`, `hms_master_qc.py`, and upgraded `hms_gemini_tuner.py` on `google-genai>=3.0.0` Interactions & Decisions APIs) integrated alongside Track 4 (`hms_stem_engine.py`, `hms_batch_master.py`) and Track 5 (Colab Drive Bridge + Auto-Target LUFS) with shared `active_song_dir` syncing.
 * **Platform Constraint:** Never assume Linux compatibility for VST3 loading or PyInstaller/Inno Setup builds. Always preserve Windows path handling (`pathlib.Path`).
 
 ---
