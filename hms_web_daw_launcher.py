@@ -427,8 +427,13 @@ class HMSWebDawBridge:
                 ok = self.hms_app.restore_song_checkpoint(song_name)
                 return {"status": "ok" if ok else "error", "mode": "rollback", "song_name": song_name}
             if mode == "gemini_tune" and self.gemini_tuner:
-                res = self.gemini_tuner.run_on_the_fly_gemini_mix_loop(target_path=song_dir, dest_root=dest_root)
-                return {"status": "ok", "mode": "gemini_tune", "result": res}
+                model_mode = str(payload.get("model_mode") or payload.get("preferred_model") or "fast").strip()
+                res = self.gemini_tuner.run_on_the_fly_gemini_mix_loop(
+                    target_path=song_dir,
+                    dest_root=dest_root,
+                    preferred_model=model_mode,
+                )
+                return {"status": "ok", "mode": "gemini_tune", "model_mode": model_mode, "result": res}
             return {"status": "error", "message": f"Unsupported mode: {mode}"}
         except Exception:
             err = traceback.format_exc()

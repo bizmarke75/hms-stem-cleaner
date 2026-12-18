@@ -1361,13 +1361,22 @@
 
 
 
-          <button onclick="triggerAction('gemini_tune')" class="studio-btn py-3 px-3 rounded-xl bg-gradient-to-b from-pink-900/60 to-indigo-950/80 hover:from-pink-800/70 border border-pink-400/60 text-pink-100 font-mono font-bold text-xs flex flex-col items-center justify-center gap-1">
+          <div class="py-2.5 px-3 rounded-xl bg-gradient-to-b from-pink-900/60 to-indigo-950/80 border border-pink-400/60 text-pink-100 font-mono font-bold text-xs flex flex-col items-center justify-center gap-1.5">
 
-            <span class="text-sm text-pink-300"><i class="fa-solid fa-wand-magic-sparkles mr-1"></i>GEMINI TUNE WAV</span>
+            <button onclick="triggerAction('gemini_tune')" class="studio-btn w-full flex flex-col items-center justify-center gap-0.5 hover:text-white">
 
-            <span class="text-[10px] font-normal text-pink-300/80">Multimodal Audio Critique</span>
+              <span class="text-sm text-pink-300"><i class="fa-solid fa-wand-magic-sparkles mr-1"></i>GEMINI TUNE WAV</span>
 
-          </button>
+              <span class="text-[10px] font-normal text-pink-300/80">Multimodal Audio Critique</span>
+
+            </button>
+
+            <select id="tab1-gemini-model-mode" onchange="syncGeminiModelMode(this.value)" title="Choose Fast (gemini-3.5-flash-lite) or Deep (gemini-4-hydrogen)" class="w-full bg-[#090b10]/90 border border-pink-400/40 rounded px-1.5 py-0.5 text-[10px] font-mono text-pink-200 focus:outline-none">
+              <option value="fast" selected>Fast (3.5 Flash-Lite)</option>
+              <option value="deep">Deep (Gemini 4 Hydrogen)</option>
+            </select>
+
+          </div>
 
 
 
@@ -1709,7 +1718,7 @@
           </div>
 
           <div class="flex flex-wrap items-center gap-2">
-            <select id="gemini-model-mode-select" class="bg-[#090b10] border border-slate-700 rounded-lg px-2 py-1.5 text-[11px] font-mono text-purple-200 focus:outline-none">
+            <select id="gemini-model-mode-select" onchange="syncGeminiModelMode(this.value)" class="bg-[#090b10] border border-slate-700 rounded-lg px-2 py-1.5 text-[11px] font-mono text-purple-200 focus:outline-none">
               <option value="fast" selected>Fast (gemini-3.5-flash-lite • ~4s)</option>
               <option value="deep">Deep (gemini-4-hydrogen • ~30s)</option>
             </select>
@@ -3739,7 +3748,9 @@
 
         stem_overrides: { ...stemOverrides },
 
-        mix_preset: document.getElementById('mix-preset-select')?.value || ''
+        mix_preset: document.getElementById('mix-preset-select')?.value || '',
+
+        model_mode: (document.getElementById('tab1-gemini-model-mode')?.value || document.getElementById('gemini-model-mode-select')?.value || 'fast').trim()
 
       };
 
@@ -4900,6 +4911,15 @@
       replySuggestions: {},
       busy: false
     };
+
+    function syncGeminiModelMode(mode) {
+      const val = (mode === 'deep') ? 'deep' : 'fast';
+      const sel1 = document.getElementById('tab1-gemini-model-mode');
+      const sel3 = document.getElementById('gemini-model-mode-select');
+      if (sel1 && sel1.value !== val) sel1.value = val;
+      if (sel3 && sel3.value !== val) sel3.value = val;
+      logConsole(`[INFO] Gemini mode set to ${val === 'deep' ? 'DEEP (gemini-4-hydrogen)' : 'FAST (gemini-3.5-flash-lite)'} across Tab 1 & Tab 3.`);
+    }
 
     function escapeGeminiHtml(str) {
       return String(str ?? '')

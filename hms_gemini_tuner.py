@@ -20,8 +20,8 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 GEMINI_MODEL_CANDIDATES = [
-    "gemini-4-hydrogen",
     "gemini-3.5-flash-lite",
+    "gemini-4-hydrogen",
     "gemini-3.1-flash-lite",
 ]
 
@@ -528,11 +528,13 @@ def request_gemini_live_tuning(
     log_callback: Callable[[str], None] = print,
     client_factory: Optional[Callable[[str], Any]] = None,
     config_path: Path = CONFIG_FILE_PATH,
+    preferred_model: str = "fast",
 ) -> Dict[str, Any]:
     """
-    Sends acoustic telemetry AND the 16 kHz base64 WAV audio snippet to Gemini 4
-    via the official ``google-genai`` Interactions API (``gemini-4-hydrogen`` ->
-    ``gemini-3.5-flash-lite`` -> ``gemini-3.1-flash-lite``). Automatically falls
+    Sends acoustic telemetry AND the 16 kHz base64 WAV audio snippet to Gemini
+    via the official ``google-genai`` Interactions API (Fast default:
+    ``gemini-3.5-flash-lite`` -> ``gemini-4-hydrogen``; Deep mode:
+    ``gemini-4-hydrogen`` -> ``gemini-3.5-flash-lite``). Automatically falls
     back to deterministic Local DSP telemetry rules if no key is configured or offline.
     """
     song_name = telemetry_payload.get("song_name", "Unknown_Song")
@@ -587,6 +589,11 @@ def request_gemini_live_tuning(
 
         audio_b64 = str(telemetry_payload.get("inline_audio_b64") or "")
         factory = client_factory or gemini_studio.build_gemini_client
+        model_chain = (
+            gemini_studio.resolve_model_chain(preferred_model)
+            if hasattr(gemini_studio, "resolve_model_chain")
+            else GEMINI_MODEL_CANDIDATES
+        )
         ai_res = gemini_studio.query_gemini_json_interactions(
             prompt_text=prompt_text,
             api_key=resolved_key,
@@ -594,7 +601,7 @@ def request_gemini_live_tuning(
             audio_b64=audio_b64,
             audio_mime_type="audio/wav",
             system_instruction=gemini_studio.MIX_COACH_SYSTEM_INSTRUCTION,
-            models=GEMINI_MODEL_CANDIDATES,
+            models=model_chain,
             client_factory=factory,
             log_callback=log_callback,
         )
@@ -714,6 +721,7 @@ def run_on_the_fly_gemini_mix_loop(
     auto_reglue_master=True,
     gui_slider_callback=None,
     log_callback=print,
+    preferred_model="fast",
 ):
     """
     Closed-loop Gemini On-the-Fly Connector for both:
@@ -747,7 +755,12 @@ def run_on_the_fly_gemini_mix_loop(
     summary["song_name"] = telemetry["song_name"]
 
     # Step 2: Request Live Gemini Tuning Profile
-    profile = request_gemini_live_tuning(telemetry, api_key=api_key, log_callback=log_callback)
+    profile = request_gemini_live_tuning(
+        telemetry,
+        api_key=api_key,
+        log_callback=log_callback,
+        preferred_model=preferred_model,
+    )
     summary["tuning_profile"] = profile
 
     # Snap GUI sliders live if called from hms_stem_cleaner_app.py or mvsep_gui.py
@@ -788,6 +801,7 @@ def run_on_the_fly_gemini_mix_loop(
                 current_params=profile,
                 api_key=api_key,
                 log_callback=log_callback,
+                preferred_model=preferred_model,
             )
             if post_prof.get("needs_master_reglue"):
                 log_callback(
@@ -1011,18 +1025,29 @@ def run_selftest() -> bool:
             tel = extract_audio_snippet_and_telemetry(str(stem_dir), log_callback=lambda _: None)
             assert tel["mode"] == "stems" and "Vocals" in tel["buses"] and tel["inline_audio_b64"]
 
-            # 3. Gemini 4 Interactions tuning pass + studio boundary clamping
-            prof = request_gemini_live_tuning(
+            # 3. Gemini Interactions tuning pass: Fast default + Deep selectable + clamping
+            prof_fast = request_gemini_live_tuning(
                 tel,
                 api_key="AIzaMockTunerKey123",
                 log_callback=lambda _: None,
                 client_factory=_FakeClient,
                 config_path=cfg,
+                preferred_model="fast",
             )
-            assert prof["source"] == "gemini-4-hydrogen"
-            assert prof["mix_style"] == "acoustic"
-            assert prof["bus_weights"]["Vocals"] == 1.35  # clamped from 9.0
-            assert prof["vocal_gate_db"] == -42.0  # clamped from -90.0
+            assert prof_fast["source"] == "gemini-3.5-flash-lite", prof_fast
+            assert prof_fast["mix_style"] == "acoustic"
+            assert prof_fast["bus_weights"]["Vocals"] == 1.35  # clamped from 9.0
+            assert prof_fast["vocal_gate_db"] == -42.0  # clamped from -90.0
+
+            prof_deep = request_gemini_live_tuning(
+                tel,
+                api_key="AIzaMockTunerKey123",
+                log_callback=lambda _: None,
+                client_factory=_FakeClient,
+                config_path=cfg,
+                preferred_model="deep",
+            )
+            assert prof_deep["source"] == "gemini-4-hydrogen", prof_deep
 
             # 4. Offline local DSP fallback when no key exists
             old_env = os.environ.pop("GEMINI_API_KEY", None)
