@@ -18,6 +18,8 @@ jobs:
   build-windows-release:
     name: PyInstaller --onedir + Inno Setup Installer
     runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
     defaults:
       run:
         shell: pwsh
@@ -41,8 +43,8 @@ jobs:
       - name: Resolve & verify APP_VERSION parity
         id: ver
         run: |
-          $version = python -c "import build_v1_4_windows_installer as b, hms_web_daw_launcher as w; assert b.APP_VERSION == w.APP_VERSION, f'Mismatch: {b.APP_VERSION} != {w.APP_VERSION}'; print(b.APP_VERSION)"
-          $version = $version.Trim()
+          $version = python -c "import re, pathlib; getv = lambda f: re.search(r'(?m)^APP_VERSION\s*=\s*\x22([^\x22]+)\x22', pathlib.Path(f).read_text(encoding='utf-8')).group(1); vb, vw = getv('build_v1_4_windows_installer.py'), getv('hms_web_daw_launcher.py'); assert vb == vw, f'Mismatch: {vb} != {vw}'; print(vb)"
+          $version = ($version | Select-Object -Last 1).Trim()
           $tag = "v$version"
           if ("${{ github.ref_type }}" -eq "tag" -and "${{ github.ref_name }}" -ne $tag) {
             throw "Git tag '${{ github.ref_name }}' does not match APP_VERSION '$tag'!"
@@ -74,7 +76,7 @@ jobs:
             python -u $mod --selftest
             if ($LASTEXITCODE -ne 0) { throw "Selftest failed: $mod" }
           }
-          python -c "import re, subprocess, sys, pathlib; html = pathlib.Path('337_west_hms_unified_studio_web_daw_v1.4.html').read_text(encoding='utf-8'); scripts = re.findall(r'<script(?:\s[^>]*)?>([\s\S]*?)</script>', html); errs = sum(1 for s in scripts if s.strip() and subprocess.run(['node', '--check'], input=s, text=True, capture_output=True).returncode != 0); sys.exit(1 if errs else 0)"
+          python -c "import re, subprocess, sys, pathlib; html = pathlib.Path('337_west_hms_unified_studio_web_daw_v1.4.html').read_text(encoding='utf-8'); scripts = re.findall(r'<script(?:\s[^>]*)?>([\s\S]*?)</script>', html); errs = sum(1 for s in scripts if s.strip() and subprocess.run(['node', '--check'], input=s.encode('utf-8'), capture_output=True).returncode != 0); sys.exit(1 if errs else 0)"
 
       - name: Ensure Inno Setup 6 (ISCC.exe) is available
         run: |
