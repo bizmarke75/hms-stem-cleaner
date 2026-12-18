@@ -34,9 +34,8 @@ HMS_REPO_DIR = (
 )
 
 GEMINI_MODEL_CANDIDATES = [
-    "gemini-3.8-flash",
-    "gemini-3.6-flash",
     "gemini-3.5-flash-lite",
+    "gemini-4-hydrogen",
     "gemini-3.1-flash-lite",
 ]
 
@@ -142,29 +141,16 @@ def _query_gemini_with_model_fallback(
     api_key: str,
     log_callback: Callable[[str], None] = print,
 ) -> Tuple[str, str]:
-    """Query Google AI Studio Gemini models sequentially with automatic model fallback."""
-    headers = {
-        "x-goog-api-key": api_key,
-        "Content-Type": "application/json",
-    }
-    body = {
-        "contents": [{"parts": [{"text": prompt_text}]}],
-        "generationConfig": {"responseMimeType": "application/json"},
-    }
-    last_error = "No Gemini model candidates succeeded."
-    for model_name in GEMINI_MODEL_CANDIDATES:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
-        try:
-            resp = requests.post(url, headers=headers, json=body, timeout=30)
-            if resp.status_code in (403, 404):
-                last_error = f"{model_name} HTTP {resp.status_code}"
-                continue
-            resp.raise_for_status()
-            raw_text = resp.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
-            return raw_text, model_name
-        except requests.RequestException as ex:
-            last_error = f"{model_name} error: {ex}"
-    raise RuntimeError(last_error)
+    """Query Google Gemini 4 models via the official ``google-genai`` Interactions API."""
+    import hms_gemini_studio as gemini_studio
+
+    result = gemini_studio.query_gemini_json_interactions(
+        prompt_text=prompt_text,
+        api_key=api_key,
+        models=GEMINI_MODEL_CANDIDATES,
+        log_callback=log_callback,
+    )
+    return result["raw_text"], result["model"]
 
 
 def generate_ai_mix_and_suno_report(
@@ -248,50 +234,15 @@ def verify_live_api_connections(
             else ("Missing MVSep token" if not mv_val else f"Suspicious token length ({len(mv_val)} chars)")
         )
 
-        gm_ok = False
-        gm_model = ""
-        gm_detail = ""
-        if not gm_val or "YourActualKey" in gm_val or "PASTE_" in gm_val:
-            gm_detail = "Missing or placeholder Gemini key in ~/.mvsep_hms_config.json"
-        else:
-            payload = {"contents": [{"parts": [{"text": "Reply OK"}]}]}
-            headers = {"x-goog-api-key": gm_val, "Content-Type": "application/json"}
-            last_err = "No model responded"
-            for model in GEMINI_MODEL_CANDIDATES:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-                try:
-                    resp = requests.post(url, headers=headers, json=payload, timeout=15)
-                    if resp.status_code == 200:
-                        gm_ok = True
-                        gm_model = model
-                        reply_txt = (
-                            resp.json()
-                            .get("candidates", [{}])[0]
-                            .get("content", {})
-                            .get("parts", [{}])[0]
-                            .get("text", "OK")
-                            .strip()
-                        )
-                        gm_detail = f"Connected ({model}: {reply_txt[:30]})"
-                        break
-                    try:
-                        err_json = resp.json().get("error", {})
-                        msg = err_json.get("message", resp.text[:160])
-                        reason = ""
-                        for d in err_json.get("details", []):
-                            if isinstance(d, dict) and d.get("reason"):
-                                reason = f" [{d['reason']}]"
-                                break
-                        last_err = f"HTTP {resp.status_code}{reason}: {msg}"
-                    except Exception:
-                        last_err = f"HTTP {resp.status_code}: {resp.text[:160]}"
-                    if resp.status_code == 401:
-                        break
-                except Exception as req_ex:
-                    last_err = str(req_ex)
+        import hms_gemini_studio as gemini_studio
 
-            if not gm_ok:
-                gm_detail = last_err
+        gm_check = gemini_studio.verify_gemini_interactions_connection(
+            api_key=gm_val,
+            models=GEMINI_MODEL_CANDIDATES,
+        )
+        gm_ok = bool(gm_check.get("ok"))
+        gm_model = str(gm_check.get("model") or "")
+        gm_detail = str(gm_check.get("detail") or "")
 
         status = "ok" if (gm_ok and mv_ok) else ("partial" if (gm_ok or mv_ok) else "error")
         result = {
@@ -707,6 +658,23 @@ class _HMSRequestHandler(BaseHTTPRequestHandler):
             self._send_json(200, b.launch_classic_mvsep_gui())
             return
 
+        # Gemini 4 Live Mix Coach & Advisor routes
+        if clean_path == "/api/gemini/advisor":
+            self._send_json(200, b.generate_gemini_mix_advisor(req))
+            return
+        if clean_path == "/api/gemini/coach":
+            self._send_json(200, b.chat_gemini_mix_coach(req))
+            return
+        if clean_path == "/api/gemini/reset":
+            self._send_json(200, b.reset_gemini_coach_session(req))
+            return
+        if clean_path == "/api/gemini/lyrics":
+            self._send_json(200, b.extract_vocal_lyrics(req))
+            return
+        if clean_path == "/api/gemini/qc":
+            self._send_json(200, b.run_master_qc_gate(req))
+            return
+
         # DSP cleanup & actions
         if clean_path in ("/api/run_action", "/api/clean"):
             with _DSP_RENDER_LOCK:
@@ -804,6 +772,9 @@ def run_selftest() -> bool:
             r_ui = requests.get(f"{base}/", timeout=5)
             assert r_ui.status_code == 200 and "HMS_UNIFIED_STEM_CONSOLE_V1_START" in r_ui.text
             assert "HMS_EP_BATCH_PANEL_V1_START" in r_ui.text
+            assert "HMS_GEMINI_MIX_COACH_V1_START" in r_ui.text
+            assert "HMS_LYRIC_EXTRACTOR_V1_START" in r_ui.text
+            assert "HMS_MASTER_QC_GATE_V1_START" in r_ui.text
 
             r_list = requests.get(f"{base}/api/list_song_wavs", params={"song_dir": str(stem_dir)}, timeout=5)
             assert r_list.status_code == 200 and r_list.json().get("count") == 1
@@ -818,6 +789,54 @@ def run_selftest() -> bool:
                 timeout=5,
             )
             assert r_stream_range.status_code == 206 and r_stream_range.content == b"RIFF"
+
+            r_adv = requests.post(
+                f"{base}/api/gemini/advisor",
+                json={
+                    "song_dir": str(stem_dir),
+                    "mix_payload": {"mix_style": "heavy", "vocal_gate_db": -33.0},
+                    "include_audio": False,
+                    "save_report": True,
+                    "offline_only": True,
+                },
+                timeout=5,
+            )
+            adv_json = r_adv.json()
+            assert r_adv.status_code == 200 and adv_json.get("status") == "ok" and adv_json.get("session_id")
+            assert len(adv_json.get("mix_notes", [])) >= 3 and adv_json.get("suno_tags")
+
+            r_coach = requests.post(
+                f"{base}/api/gemini/coach",
+                json={
+                    "session_id": adv_json["session_id"],
+                    "message": "The vocals sound a bit harsh in the chorus",
+                    "offline_only": True,
+                },
+                timeout=5,
+            )
+            coach_json = r_coach.json()
+            assert r_coach.status_code == 200 and coach_json.get("status") == "ok" and coach_json.get("reply")
+
+            r_reset = requests.post(
+                f"{base}/api/gemini/reset",
+                json={"session_id": adv_json["session_id"]},
+                timeout=5,
+            )
+            assert r_reset.status_code == 200 and r_reset.json().get("status") == "ok"
+
+            r_lyrics = requests.post(
+                f"{base}/api/gemini/lyrics",
+                json={"target_path": str(stem_dir), "offline_only": True},
+                timeout=5,
+            )
+            assert r_lyrics.status_code == 200 and r_lyrics.json().get("status") == "needs_key"
+
+            r_qc = requests.post(
+                f"{base}/api/gemini/qc",
+                json={"target_path": str(stem_dir), "batch_mode": False, "offline_only": True, "save_report": False},
+                timeout=5,
+            )
+            assert r_qc.status_code == 200 and r_qc.json().get("status") == "ok" and r_qc.json().get("overall_verdict") in ("PASS", "REVIEW", "FAIL")
 
             r_404 = requests.get(f"{base}/api/does-not-exist", timeout=5)
             assert r_404.status_code == 404

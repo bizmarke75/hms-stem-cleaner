@@ -162,7 +162,7 @@
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
-  <title>337 WEST // HMS UNIFIED STUDIO SUITE (v1.7.0 Web-DAW)</title>
+  <title>337 WEST // HMS UNIFIED STUDIO SUITE (v1.8.0 Web-DAW)</title>
 
   <!-- Tailwind CSS -->
 
@@ -522,7 +522,7 @@
 
             <span class="px-2 py-0.5 text-[10px] font-mono font-semibold rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
 
-              v1.7.0 LIVE WEB-DAW
+              v1.8.0 LIVE WEB-DAW
 
             </span>
 
@@ -530,7 +530,7 @@
 
           <p class="text-[11px] text-slate-400 font-mono">
 
-            64-Bit Pedalboard VST3 Rack • FLAC-Streamed MVSep • Multi-Pass Recipe Chainer • Persistent Vault • Gemini 3.8
+            64-Bit Pedalboard VST3 Rack • FLAC-Streamed MVSep • Multi-Pass Recipe Chainer • Persistent Vault • Gemini 4
 
           </p>
 
@@ -1361,13 +1361,22 @@
 
 
 
-          <button onclick="triggerAction('gemini_tune')" class="studio-btn py-3 px-3 rounded-xl bg-gradient-to-b from-pink-900/60 to-indigo-950/80 hover:from-pink-800/70 border border-pink-400/60 text-pink-100 font-mono font-bold text-xs flex flex-col items-center justify-center gap-1">
+          <div class="py-2.5 px-3 rounded-xl bg-gradient-to-b from-pink-900/60 to-indigo-950/80 border border-pink-400/60 text-pink-100 font-mono font-bold text-xs flex flex-col items-center justify-center gap-1.5">
 
-            <span class="text-sm text-pink-300"><i class="fa-solid fa-wand-magic-sparkles mr-1"></i>GEMINI TUNE WAV</span>
+            <button onclick="triggerAction('gemini_tune')" class="studio-btn w-full flex flex-col items-center justify-center gap-0.5 hover:text-white">
 
-            <span class="text-[10px] font-normal text-pink-300/80">Multimodal Audio Critique</span>
+              <span class="text-sm text-pink-300"><i class="fa-solid fa-wand-magic-sparkles mr-1"></i>GEMINI TUNE WAV</span>
 
-          </button>
+              <span class="text-[10px] font-normal text-pink-300/80">Multimodal Audio Critique</span>
+
+            </button>
+
+            <select id="tab1-gemini-model-mode" onchange="syncGeminiModelMode(this.value)" title="Choose Fast (gemini-3.5-flash-lite) or Deep (gemini-4-hydrogen)" class="w-full bg-[#090b10]/90 border border-pink-400/40 rounded px-1.5 py-0.5 text-[10px] font-mono text-pink-200 focus:outline-none">
+              <option value="fast" selected>Fast (3.5 Flash-Lite)</option>
+              <option value="deep">Deep (Gemini 4 Hydrogen)</option>
+            </select>
+
+          </div>
 
 
 
@@ -1684,6 +1693,7 @@
 
     <!-- ======================================================================= -->
 
+    <!-- HMS_GEMINI_MIX_COACH_V1_START -->
     <div id="tab-panel-advisor" class="hidden flex-col gap-3">
 
       <section class="rack-panel rounded-xl p-4">
@@ -1692,29 +1702,41 @@
 
           <div>
 
-            <h2 class="font-mono font-bold text-sm text-purple-300">
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="font-mono font-bold text-sm text-purple-300">
+                <i class="fa-solid fa-wand-magic-sparkles mr-1.5"></i>GEMINI 4 MULTIMODAL MIX COACH &amp; SUNO v6 ARCHITECT
+              </h2>
+              <span id="gemini-advisor-badge" class="px-2 py-0.5 rounded bg-purple-950/70 border border-purple-500/40 text-purple-200 font-mono text-[10px]">
+                Gemini 4 Free Tier Ready
+              </span>
+            </div>
 
-              <i class="fa-solid fa-wand-magic-sparkles mr-1.5"></i>GEMINI MULTIMODAL MIX ADVISOR &amp; SUNO v6 PROMPT GENERATOR
-
-            </h2>
-
-            <p class="text-xs text-slate-400 font-mono">
-
-              Powered by <code class="text-purple-300">hms_ai_api_bridge.py</code> &amp; <code class="text-emerald-300">hms_daw_bridge_helpers.py</code>
-
+            <p class="text-xs text-slate-400 font-mono mt-0.5">
+              Powered by <code class="text-purple-300">hms_gemini_studio.py</code> (<code class="text-sky-300">google-genai</code> Interactions API • <code class="text-emerald-300">gemini-4-hydrogen</code> + local DSP fallback)
             </p>
 
           </div>
 
-          <button onclick="generateSunoAndMixReport()" class="studio-btn px-4 py-2 rounded-lg bg-purple-600/30 hover:bg-purple-600/45 border border-purple-400/60 text-purple-200 font-mono font-bold text-xs">
-
-            <i class="fa-solid fa-bolt mr-1"></i>Generate AI Mix Report &amp; Suno v6 Style Tags
-
-          </button>
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="gemini-model-mode-select" onchange="syncGeminiModelMode(this.value)" class="bg-[#090b10] border border-slate-700 rounded-lg px-2 py-1.5 text-[11px] font-mono text-purple-200 focus:outline-none">
+              <option value="fast" selected>Fast (gemini-3.5-flash-lite • ~4s)</option>
+              <option value="deep">Deep (gemini-4-hydrogen • ~30s)</option>
+            </select>
+            <label class="flex items-center gap-1.5 text-[11px] font-mono text-slate-300 bg-[#090b10] px-2.5 py-1.5 rounded-lg border border-slate-800 cursor-pointer select-none">
+              <input id="gemini-advisor-audio-chk" type="checkbox" checked class="accent-purple-400" />
+              <span>Listen to 12s Audio Slice</span>
+            </label>
+            <button id="btn-generate-gemini-advisor" onclick="generateSunoAndMixReport()" class="studio-btn px-4 py-2 rounded-lg bg-purple-600/30 hover:bg-purple-600/45 border border-purple-400/60 text-purple-200 font-mono font-bold text-xs">
+              <i class="fa-solid fa-bolt mr-1"></i>Generate AI Mix Report &amp; Suno v6 Style Tags
+            </button>
+          </div>
 
         </div>
 
-
+        <!-- Headline Diagnosis Banner -->
+        <div id="gemini-advisor-summary" class="mb-3 px-3 py-2 rounded-lg bg-[#090b10] border border-purple-500/30 font-mono text-xs text-slate-300">
+          Select a song stems folder or Master WAV (or use your current mixer state), then click <strong class="text-purple-300">Generate AI Mix Report</strong> to analyze acoustics with Gemini 4.
+        </div>
 
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
 
@@ -1734,13 +1756,13 @@
 
           </div>
 
-          <div class="bg-[#090b10] p-3.5 rounded-lg border border-slate-800 flex flex-col justify-between">
+          <div class="bg-[#090b10] p-3.5 rounded-lg border border-slate-800 flex flex-col justify-between gap-3">
 
             <div>
 
               <div class="flex items-center justify-between mb-2">
 
-                <h3 class="font-mono font-bold text-xs text-purple-400">SUNO v6 CUSTOM MODE STYLE TAGS (&lt;250 CHARS):</h3>
+                <h3 class="font-mono font-bold text-xs text-purple-400">SUNO v6 CUSTOM MODE STYLE TAGS (&lt;240 CHARS):</h3>
 
                 <button onclick="copySunoTags()" class="studio-btn px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono text-[10px]">
 
@@ -1754,10 +1776,23 @@
 
             </div>
 
-            <div class="text-[11px] font-mono text-slate-500 mt-2">
+            <!-- Suggested Mix Levers + 1-Click Apply -->
+            <div id="gemini-suggested-levers-panel" class="p-2.5 rounded-lg bg-[#11151f] border border-emerald-500/30">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                <span class="font-mono font-bold text-[11px] text-emerald-300">
+                  <i class="fa-solid fa-sliders mr-1"></i>SUGGESTED MIX LEVERS
+                </span>
+                <button id="btn-apply-gemini-levers" onclick="applyGeminiSuggestedLevers()" disabled class="studio-btn px-2.5 py-1 rounded bg-emerald-600/30 hover:bg-emerald-600/45 disabled:opacity-40 disabled:cursor-not-allowed border border-emerald-400/60 text-emerald-200 font-mono font-bold text-[10px]">
+                  <i class="fa-solid fa-check mr-1"></i>Apply Suggested Mix Levers
+                </button>
+              </div>
+              <div id="gemini-suggested-levers-grid" class="font-mono text-[11px] text-slate-400">
+                Run an advisor analysis to populate studio-clamped Vocals/Rhythm/Music &amp; Track 2 recommendations.
+              </div>
+            </div>
 
-              Auto-saved alongside <code class="text-slate-300">REAPER_MASTERING_GUIDE.txt</code> &amp; stems on every multi-pass render.
-
+            <div id="gemini-advisor-report-path" class="text-[11px] font-mono text-slate-500">
+              Auto-saves <code class="text-slate-300">&lt;Song&gt;_GEMINI_ADVISOR_REPORT.json</code> atomically inside your active song folder.
             </div>
 
           </div>
@@ -1766,7 +1801,168 @@
 
       </section>
 
+      <!-- Stateful Multi-Turn Gemini 4 Mix Coach -->
+      <section id="gemini-coach-section" class="rack-panel rounded-xl p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5 mb-3">
+          <div>
+            <h3 class="font-mono font-bold text-xs text-sky-300">
+              <i class="fa-solid fa-comments mr-1.5"></i>STATEFUL GEMINI 4 MIX COACH (MULTI-TURN SESSION)
+            </h3>
+            <p class="text-[11px] text-slate-400 font-mono">
+              Ask follow-up mix questions chained via <code class="text-sky-300">previous_interaction_id</code>. When Gemini recommends lever tweaks, apply them in 1 click.
+            </p>
+          </div>
+          <div class="flex items-center gap-2">
+            <span id="gemini-coach-session-badge" class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-400 font-mono text-[10px]">
+              Session: Idle
+            </span>
+            <button onclick="resetGeminiCoachSession()" class="studio-btn px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-300 font-mono text-[10px]">
+              <i class="fa-solid fa-rotate-left mr-1"></i>Reset Session
+            </button>
+          </div>
+        </div>
+
+        <!-- Quick Studio Prompt Chips -->
+        <div class="flex flex-wrap gap-1.5 mb-3">
+          <button onclick="askGeminiCoachQuick('The chorus vocals sound slightly harsh and sibilant. How should I adjust De-Esser and Nova pocket?')" class="px-2.5 py-1 rounded-full bg-slate-900 hover:bg-purple-950/60 border border-slate-700 hover:border-purple-400/50 text-slate-300 font-mono text-[10px] transition">
+            Fix vocal harshness
+          </button>
+          <button onclick="askGeminiCoachQuick('The low end feels muddy between kick and bass. Tighten Sub-Bass Mono/Weight and CHOWTape drive.')" class="px-2.5 py-1 rounded-full bg-slate-900 hover:bg-purple-950/60 border border-slate-700 hover:border-purple-400/50 text-slate-300 font-mono text-[10px] transition">
+            Tighten low-end mud
+          </button>
+          <button onclick="askGeminiCoachQuick('Make the lead vocal cut through the heavy chorus guitars without sounding disconnected.')" class="px-2.5 py-1 rounded-full bg-slate-900 hover:bg-purple-950/60 border border-slate-700 hover:border-purple-400/50 text-slate-300 font-mono text-[10px] transition">
+            Make vocals cut through
+          </button>
+          <button onclick="askGeminiCoachQuick('Give me tighter, punchier Suno v6 Custom Mode style tags under 220 chars for this track.')" class="px-2.5 py-1 rounded-full bg-slate-900 hover:bg-purple-950/60 border border-slate-700 hover:border-purple-400/50 text-slate-300 font-mono text-[10px] transition">
+            Refine Suno v6 tags
+          </button>
+        </div>
+
+        <!-- Chat Transcript -->
+        <div id="gemini-coach-messages" class="bg-[#090b10] border border-slate-800 rounded-lg p-3 h-56 overflow-y-auto space-y-2.5 font-mono text-xs mb-3">
+          <div class="text-slate-500">
+            [COACH] Ready. Generate an AI Mix Report above to ground this session on your track&apos;s audio &amp; telemetry, or ask any mix question below.
+          </div>
+        </div>
+
+        <!-- Prompt Input Bar -->
+        <div class="flex gap-2">
+          <input
+            id="gemini-coach-input"
+            type="text"
+            placeholder="Ask Gemini 4 Mix Coach (e.g. 'Why does the chorus feel compressed?' or 'Dial back vocal gate')..."
+            onkeydown="if (event.key === 'Enter') { event.preventDefault(); sendGeminiCoachMessage(); }"
+            class="flex-1 bg-[#090b10] border border-slate-700 focus:border-purple-400 rounded-lg px-3 py-2 text-slate-200 font-mono text-xs focus:outline-none"
+          />
+          <button id="btn-send-gemini-coach" onclick="sendGeminiCoachMessage()" class="studio-btn px-4 py-2 rounded-lg bg-sky-600/30 hover:bg-sky-600/45 border border-sky-400/60 text-sky-200 font-mono font-bold text-xs whitespace-nowrap">
+            <i class="fa-solid fa-paper-plane mr-1"></i>Ask Coach
+          </button>
+        </div>
+      </section>
+
+      <!-- Free-Tier Vocal Stem Lyric & Timing Extractor (Gemini Transcribe 1) -->
+      <!-- HMS_LYRIC_EXTRACTOR_V1_START -->
+      <section id="gemini-lyric-extractor-section" class="rack-panel rounded-xl p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5 mb-3">
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <h3 class="font-mono font-bold text-xs text-emerald-300">
+                <i class="fa-solid fa-microphone-lines mr-1.5"></i>VOCAL STEM LYRIC &amp; TIMING EXTRACTOR (LRC / SRT / REAPER CSV)
+              </h3>
+              <span id="lyric-extractor-badge" class="px-2 py-0.5 rounded bg-emerald-950/70 border border-emerald-500/40 text-emerald-200 font-mono text-[10px]">
+                gemini-transcribe-1 • Free Tier
+              </span>
+            </div>
+            <p class="text-[11px] text-slate-400 font-mono mt-0.5">
+              Auto-locates your song&apos;s <code class="text-emerald-300">Vocals</code> stem, extracts word-level timestamps &amp; lead/backing speaker tags, and atomically exports <code class="text-slate-300">.lrc</code>, <code class="text-slate-300">.srt</code>, and REAPER Regions CSV.
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <label class="flex items-center gap-1.5 text-[11px] font-mono text-slate-300 bg-[#090b10] px-2.5 py-1.5 rounded-lg border border-slate-800 cursor-pointer select-none">
+              <input id="lyric-diarize-chk" type="checkbox" checked class="accent-emerald-400" />
+              <span>Lead/Backing Diarization</span>
+            </label>
+            <select id="lyric-lang-select" class="bg-[#090b10] border border-slate-700 rounded-lg px-2 py-1.5 text-[11px] font-mono text-slate-200 focus:outline-none">
+              <option value="">Auto-Detect (93 langs)</option>
+              <option value="en-US">English (en-US)</option>
+              <option value="es-ES">Spanish (es-ES)</option>
+              <option value="de-DE">German (de-DE)</option>
+              <option value="fr-FR">French (fr-FR)</option>
+              <option value="ja-JP">Japanese (ja-JP)</option>
+            </select>
+            <button id="btn-extract-vocal-lyrics" onclick="extractVocalLyricsFromUI()" class="studio-btn px-3.5 py-1.5 rounded-lg bg-emerald-600/30 hover:bg-emerald-600/45 border border-emerald-400/60 text-emerald-200 font-mono font-bold text-xs">
+              <i class="fa-solid fa-closed-captioning mr-1"></i>Extract Synced Lyrics
+            </button>
+          </div>
+        </div>
+
+        <div id="lyric-extractor-stats" class="mb-2.5 px-3 py-2 rounded-lg bg-[#090b10] border border-slate-800 font-mono text-[11px] text-slate-400">
+          Select a song stems folder (or vocal WAV) and click <strong class="text-emerald-300">Extract Synced Lyrics</strong>.
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <div class="flex items-center gap-1 font-mono text-[10px]">
+            <button id="btn-lyric-tab-lrc" onclick="switchLyricPreviewTab('lrc')" class="px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold">LRC</button>
+            <button id="btn-lyric-tab-srt" onclick="switchLyricPreviewTab('srt')" class="px-2.5 py-1 rounded bg-slate-900 text-slate-400 border border-slate-700 hover:text-slate-200">SRT</button>
+            <button id="btn-lyric-tab-csv" onclick="switchLyricPreviewTab('csv')" class="px-2.5 py-1 rounded bg-slate-900 text-slate-400 border border-slate-700 hover:text-slate-200">REAPER CSV</button>
+          </div>
+          <button onclick="copyLyricPreview()" class="studio-btn px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono text-[10px]">
+            <i class="fa-solid fa-copy mr-1"></i>Copy Active Export
+          </button>
+        </div>
+
+        <textarea id="lyric-preview-box" rows="6" readonly placeholder="Synced LRC / SRT / REAPER Regions CSV output will appear here..." class="w-full bg-[#090b10] p-2.5 rounded-lg border border-slate-800 text-slate-200 font-mono text-xs focus:outline-none"></textarea>
+
+        <div id="lyric-exports-footer" class="text-[11px] font-mono text-slate-500 mt-2">
+          Exports save atomically inside your active song folder alongside your cleaned stems.
+        </div>
+      </section>
+      <!-- HMS_LYRIC_EXTRACTOR_V1_END -->
+
+      <!-- Free-Tier Automated Master & EP Batch QC Gate (Gemini Decisions API) -->
+      <!-- HMS_MASTER_QC_GATE_V1_START -->
+      <section id="gemini-master-qc-section" class="rack-panel rounded-xl p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5 mb-3">
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <h3 class="font-mono font-bold text-xs text-amber-300">
+                <i class="fa-solid fa-shield-halved mr-1.5"></i>AUTOMATED MASTER &amp; EP BATCH QC GATE
+              </h3>
+              <span id="master-qc-badge" class="px-2 py-0.5 rounded bg-amber-950/70 border border-amber-500/40 text-amber-200 font-mono text-[10px]">
+                gemini-decision-2 • 0 Output Tokens • Free Tier
+              </span>
+            </div>
+            <p class="text-[11px] text-slate-400 font-mono mt-0.5">
+              Evaluates rendered masters or an entire EP batch in one parallel forward pass across vocal clarity, sibilance, diffusion bleed, low-end mud, primary fix bus, and 1–5 release readiness.
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <label class="flex items-center gap-1.5 text-[11px] font-mono text-slate-300 bg-[#090b10] px-2.5 py-1.5 rounded-lg border border-slate-800 cursor-pointer select-none">
+              <input id="master-qc-batch-chk" type="checkbox" class="accent-amber-400" />
+              <span>Scan Entire EP Batch Folder</span>
+            </label>
+            <button id="btn-run-master-qc" onclick="runMasterQcGateFromUI()" class="studio-btn px-3.5 py-1.5 rounded-lg bg-amber-600/30 hover:bg-amber-600/45 border border-amber-400/60 text-amber-200 font-mono font-bold text-xs">
+              <i class="fa-solid fa-clipboard-check mr-1"></i>Run Master QC Gate
+            </button>
+          </div>
+        </div>
+
+        <div id="master-qc-summary" class="mb-3 px-3 py-2 rounded-lg bg-[#090b10] border border-slate-800 font-mono text-xs text-slate-400">
+          Select a rendered Master WAV, song folder, or EP Batch output folder, then click <strong class="text-amber-300">Run Master QC Gate</strong>.
+        </div>
+
+        <div id="master-qc-results-grid" class="space-y-2.5 font-mono text-xs">
+          <!-- Track QC cards injected dynamically -->
+        </div>
+
+        <div id="master-qc-footer" class="text-[11px] font-mono text-slate-500 mt-2">
+          Saves <code class="text-slate-300">*_MASTER_QC_REPORT.json</code> atomically and automatically enriches <code class="text-slate-300">EP_BATCH_MANIFEST.json</code> when present.
+        </div>
+      </section>
+      <!-- HMS_MASTER_QC_GATE_V1_END -->
+
     </div>
+    <!-- HMS_GEMINI_MIX_COACH_V1_END -->
 
 
 
@@ -2288,60 +2484,78 @@
 
     async function browseNativeFolder(target) {
 
-      if (!hasPythonBridge()) {
-
-        logConsole(`[ERROR] Native Explorer picker for "${target}" requires launching via python hms_web_daw_launcher.py.`);
-
-        return;
-
-      }
-
       try {
 
         let res;
 
-        if (target === 'mvsep_audio') {
-
-          res = await window.pywebview.api.browse_master_audio();
-
-        } else {
-
-          res = await window.pywebview.api.browse_output_folder();
-
-        }
-
-        if (res && res.status === 'ok' && res.path) {
+        if (hasPythonBridge()) {
 
           if (target === 'mvsep_audio') {
 
-            document.getElementById('mvsep-file-path').value = res.path;
+            res = await window.pywebview.api.browse_master_audio();
 
-            logConsole(`[SUCCESS] Selected Master Audio File -> ${res.path}`);
+          } else {
+
+            res = await window.pywebview.api.browse_output_folder();
+
+          }
+
+        } else {
+
+          const apiBase = (window.location && window.location.origin && window.location.origin.startsWith('http'))
+            ? window.location.origin
+            : 'http://127.0.0.1:8765';
+          const endpoint = target === 'mvsep_audio' ? '/api/browse_song' : '/api/browse_folder';
+          const title = target === 'dest'
+            ? 'Select Export Destination Root Folder'
+            : 'Select Song Stems Folder';
+          const resp = await fetch(`${apiBase}${endpoint}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title })
+          });
+          res = await resp.json();
+
+        }
+
+        const pickedPath = res && (res.path || res.file_path || res.folder_path || res.dir_path || '');
+
+        if (res && res.status === 'ok' && pickedPath) {
+
+          if (target === 'mvsep_audio') {
+
+            document.getElementById('mvsep-file-path').value = pickedPath;
+
+            logConsole(`[SUCCESS] Selected Master Audio File -> ${pickedPath}`);
 
           } else if (target === 'source') {
 
-            document.getElementById('input-source-dir').value = res.path;
+            document.getElementById('input-source-dir').value = pickedPath;
             const settings = pendingImportedMixSettings
               ? { ...(res.saved_mix || {}), ...pendingImportedMixSettings }
               : res.saved_mix;
             if (settings) applyMixSettings(settings, { source: 'folder' });
             pendingImportedMixSettings = null;
-            await refreshStemConsole(res.path, settings?.stem_overrides);
+            await refreshStemConsole(pickedPath, settings?.stem_overrides);
             if (typeof window.hmsSyncActiveSongDirFromConsole === 'function') {
-              window.hmsSyncActiveSongDirFromConsole(res.path);
+              window.hmsSyncActiveSongDirFromConsole(pickedPath);
             }
 
-            logConsole(`[SUCCESS] Selected Console Source Song Dir -> ${res.path}`);
+            logConsole(`[SUCCESS] Selected Console Source Song Dir -> ${pickedPath}`);
 
           } else if (target === 'dest') {
 
-            document.getElementById('input-dest-dir').value = res.path;
+            document.getElementById('input-dest-dir').value = pickedPath;
 
-            document.getElementById('mvsep-dest-root').value = res.path;
+            document.getElementById('mvsep-dest-root').value = pickedPath;
 
-            logConsole(`[SUCCESS] Synced Export Destination Root -> ${res.path}`);
+            logConsole(`[SUCCESS] Synced Export Destination Root -> ${pickedPath}`);
 
           }
+
+        } else if (res && res.status === 'error') {
+
+          logConsole(`[ERROR] Native file dialog failed: ${res.message || 'Unknown picker error'}`);
 
         }
 
@@ -3534,7 +3748,9 @@
 
         stem_overrides: { ...stemOverrides },
 
-        mix_preset: document.getElementById('mix-preset-select')?.value || ''
+        mix_preset: document.getElementById('mix-preset-select')?.value || '',
+
+        model_mode: (document.getElementById('tab1-gemini-model-mode')?.value || document.getElementById('gemini-model-mode-select')?.value || 'fast').trim()
 
       };
 
@@ -4689,24 +4905,500 @@
 
 
 
-    function generateSunoAndMixReport() {
+    let geminiCoachState = {
+      sessionId: '',
+      lastSuggestedSettings: null,
+      replySuggestions: {},
+      busy: false
+    };
 
-      const style = document.getElementById('mix-style-select').value;
+    function syncGeminiModelMode(mode) {
+      const val = (mode === 'deep') ? 'deep' : 'fast';
+      const sel1 = document.getElementById('tab1-gemini-model-mode');
+      const sel3 = document.getElementById('gemini-model-mode-select');
+      if (sel1 && sel1.value !== val) sel1.value = val;
+      if (sel3 && sel3.value !== val) sel3.value = val;
+      logConsole(`[INFO] Gemini mode set to ${val === 'deep' ? 'DEEP (gemini-4-hydrogen)' : 'FAST (gemini-3.5-flash-lite)'} across Tab 1 & Tab 3.`);
+    }
 
-      const tagsBox = document.getElementById('suno-tags-box');
+    function escapeGeminiHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
 
-      if (style === 'acoustic') {
+    async function callGeminiStudioBackend(pyMethod, restPath, payload) {
+      if (window.pywebview && window.pywebview.api && typeof window.pywebview.api[pyMethod] === 'function') {
+        return await window.pywebview.api[pyMethod](payload || {});
+      }
+      const apiBase = (window.location && window.location.origin && window.location.origin.startsWith('http'))
+        ? window.location.origin
+        : 'http://127.0.0.1:8765';
+      const resp = await fetch(`${apiBase}${restPath}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload || {})
+      });
+      return await resp.json();
+    }
 
-        tagsBox.value = 'dynamic acoustic rock, 12-string dreadnought guitar, dry studio birch drum kit, emotional raspy vocals, analog tape warmth, 24-bit master';
+    function renderGeminiSuggestedLevers(settings) {
+      const grid = document.getElementById('gemini-suggested-levers-grid');
+      const applyBtn = document.getElementById('btn-apply-gemini-levers');
+      if (!grid) return;
+      if (!settings || typeof settings !== 'object') {
+        grid.textContent = 'No lever changes proposed yet.';
+        if (applyBtn) applyBtn.disabled = true;
+        return;
+      }
+      geminiCoachState.lastSuggestedSettings = settings;
+      if (applyBtn) applyBtn.disabled = false;
+      const bw = settings.bus_weights || {};
+      const vst = settings.vst_overrides || {};
+      grid.innerHTML = [
+        `<span class="text-purple-300">Style:</span> ${escapeGeminiHtml(String(settings.mix_style || 'heavy').toUpperCase())}`,
+        `<span class="text-emerald-300">Vox:</span> ${bw.Vocals ?? '-'}x`,
+        `<span class="text-rose-300">Rhy:</span> ${bw.Rhythm ?? '-'}x`,
+        `<span class="text-sky-300">Mus:</span> ${bw.Music ?? '-'}x`,
+        `<span class="text-slate-300">Gate:</span> ${settings.vocal_gate_db ?? '-'} dB`,
+        `<span class="text-slate-300">Nova:</span> ${vst.nova_music_pocket_db ?? '-'} dB`,
+        `<span class="text-slate-300">De-Ess:</span> ${vst.v15_deesser_max_reduction_db ?? '-'} dB`,
+        `<span class="text-slate-300">Rider:</span> ±${vst.v15_vocal_rider_range_db ?? '-'} dB`,
+        `<span class="text-slate-300">Tape:</span> ${vst.rhythm_tape_drive ?? '-'}`,
+        `<span class="text-slate-300">Sub:</span> ${vst.v15_sub_xover_hz ?? '-'}Hz / ${vst.v15_sub_weight_db ?? '-'}dB`
+      ].join(' • ');
+    }
 
+    function applyGeminiSuggestedLevers(customSettings) {
+      const target = customSettings || geminiCoachState.lastSuggestedSettings;
+      if (!target || typeof target !== 'object') {
+        logConsole('[INFO] No Gemini suggested mix levers available yet.');
+        return;
+      }
+      const ok = applyMixSettings(target, { source: 'gemini_coach' });
+      if (ok) {
+        logConsole('[SUCCESS] Applied Gemini 4 suggested mix levers directly to Studio Mixer controls.');
       } else {
+        logConsole('[INFO] Mix levers were already aligned with Gemini suggestions.');
+      }
+    }
 
-        tagsBox.value = 'heavy industrial alt-metal, drop-tuned 7-string guitars, dry studio birch kit, punchy tape saturation, dynamic baritone to raspy screams, 24-bit master';
+    function appendGeminiCoachBubble(role, text, meta) {
+      const box = document.getElementById('gemini-coach-messages');
+      if (!box) return;
+      const wrapper = document.createElement('div');
+      if (role === 'user') {
+        wrapper.className = 'p-2.5 rounded-lg bg-purple-950/40 border border-purple-500/30 text-purple-100';
+        wrapper.innerHTML = `<div class="text-[10px] text-purple-300 font-bold mb-1">YOU</div><div>${escapeGeminiHtml(text)}</div>`;
+      } else {
+        const m = meta || {};
+        const tag = m.source ? `${m.source}${m.stateful ? ' • stateful' : ''}` : 'Gemini Coach';
+        let actionsHtml = '';
+        if (Array.isArray(m.action_items) && m.action_items.length) {
+          actionsHtml = `<ul class="list-disc pl-4 mt-1.5 text-emerald-300 space-y-0.5">${m.action_items.map((a) => `<li>${escapeGeminiHtml(a)}</li>`).join('')}</ul>`;
+        }
+        let applyHtml = '';
+        if (m.has_lever_changes && m.suggested_mix_settings) {
+          const sugKey = `sug_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+          geminiCoachState.replySuggestions[sugKey] = m.suggested_mix_settings;
+          applyHtml = `<div class="mt-2"><button onclick="applyGeminiSuggestedLevers(geminiCoachState.replySuggestions['${sugKey}'])" class="px-2.5 py-1 rounded bg-emerald-600/30 hover:bg-emerald-600/45 border border-emerald-400/60 text-emerald-200 font-mono font-bold text-[10px]"><i class="fa-solid fa-sliders mr-1"></i>Apply These Mix Levers</button></div>`;
+        }
+        wrapper.className = 'p-2.5 rounded-lg bg-[#11151f] border border-sky-500/30 text-slate-200';
+        wrapper.innerHTML = `<div class="flex items-center justify-between text-[10px] text-sky-300 font-bold mb-1"><span>GEMINI MIX COACH</span><span class="text-slate-400">${escapeGeminiHtml(tag)}</span></div><div class="whitespace-pre-wrap">${escapeGeminiHtml(text)}</div>${actionsHtml}${applyHtml}`;
+      }
+      box.appendChild(wrapper);
+      box.scrollTop = box.scrollHeight;
+    }
 
+    async function generateSunoAndMixReport() {
+      if (geminiCoachState.busy) return;
+      const btn = document.getElementById('btn-generate-gemini-advisor');
+      const badge = document.getElementById('gemini-advisor-badge');
+      const summaryEl = document.getElementById('gemini-advisor-summary');
+      const notesList = document.getElementById('ai-mix-notes-list');
+      const tagsBox = document.getElementById('suno-tags-box');
+      const reportPathEl = document.getElementById('gemini-advisor-report-path');
+      const sessionBadge = document.getElementById('gemini-coach-session-badge');
+      const includeAudio = Boolean(document.getElementById('gemini-advisor-audio-chk')?.checked);
+      const geminiKeyInput = (document.getElementById('input-gemini-key')?.value || '').trim();
+
+      geminiCoachState.busy = true;
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i>Analyzing with Gemini 4...';
+      }
+      if (badge) badge.textContent = 'Running Gemini 4 Analysis...';
+
+      try {
+        const mixPayload = buildCurrentMixPayload();
+        const modelMode = (document.getElementById('gemini-model-mode-select')?.value || 'fast').trim();
+        const res = await callGeminiStudioBackend('generate_gemini_mix_advisor', '/api/gemini/advisor', {
+          song_dir: mixPayload.song_dir || '',
+          mix_payload: mixPayload,
+          gemini_api_key: geminiKeyInput,
+          include_audio: includeAudio,
+          model_mode: modelMode,
+          save_report: true
+        });
+
+        if (!res || res.status !== 'ok') {
+          throw new Error((res && res.message) || 'Unknown Gemini Advisor error');
+        }
+
+        geminiCoachState.sessionId = res.session_id || '';
+        const modeLabel = `${res.source || 'gemini-4-hydrogen'}${res.audio_analyzed ? ' • +Audio' : ' • Telemetry'}`;
+        if (badge) {
+          badge.textContent = modeLabel;
+          badge.className = res.used_cloud
+            ? 'px-2 py-0.5 rounded bg-emerald-950/70 border border-emerald-400/50 text-emerald-200 font-mono text-[10px]'
+            : 'px-2 py-0.5 rounded bg-amber-950/70 border border-amber-400/50 text-amber-200 font-mono text-[10px]';
+        }
+        if (summaryEl) {
+          summaryEl.innerHTML = `<strong class="text-purple-300">[${escapeGeminiHtml(res.song_name || 'Session')}]</strong> ${escapeGeminiHtml(res.summary || '')}`;
+        }
+        if (notesList && Array.isArray(res.mix_notes) && res.mix_notes.length) {
+          notesList.innerHTML = res.mix_notes.map((n) => `<li>${escapeGeminiHtml(n)}</li>`).join('');
+        }
+        if (tagsBox && res.suno_tags) {
+          tagsBox.value = res.suno_tags;
+        }
+        if (res.suggested_mix_settings) {
+          renderGeminiSuggestedLevers(res.suggested_mix_settings);
+        }
+        if (reportPathEl) {
+          reportPathEl.innerHTML = res.report_path
+            ? `Saved atomically -> <code class="text-emerald-300">${escapeGeminiHtml(res.report_path)}</code>`
+            : 'Analysis complete (select a song folder to auto-save <code class="text-slate-300">_GEMINI_ADVISOR_REPORT.json</code>).';
+        }
+        if (sessionBadge) {
+          sessionBadge.textContent = res.interaction_id
+            ? `Stateful: ${res.session_id} (${res.source})`
+            : `Local Session: ${res.session_id || 'active'}`;
+        }
+
+        appendGeminiCoachBubble(
+          'coach',
+          res.summary || 'Mix analysis complete. Ask any follow-up question below.',
+          {
+            source: res.source,
+            stateful: Boolean(res.interaction_id),
+            action_items: res.mix_notes || [],
+            has_lever_changes: Boolean(res.suggested_mix_settings),
+            suggested_mix_settings: res.suggested_mix_settings
+          }
+        );
+
+        logConsole(`[SUCCESS] Gemini 4 Mix Advisor (${modeLabel}) updated critique, Suno v6 tags, and suggested levers.`);
+      } catch (err) {
+        if (badge) badge.textContent = 'Advisor Error';
+        if (summaryEl) summaryEl.textContent = `Advisor request failed: ${err.message || err}`;
+        logConsole(`[ERROR] Gemini 4 Mix Advisor failed: ${err.message || err}`);
+      } finally {
+        geminiCoachState.busy = false;
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="fa-solid fa-bolt mr-1"></i>Generate AI Mix Report &amp; Suno v6 Style Tags';
+        }
+      }
+    }
+
+    function askGeminiCoachQuick(promptText) {
+      const input = document.getElementById('gemini-coach-input');
+      if (input) input.value = promptText;
+      sendGeminiCoachMessage();
+    }
+
+    async function sendGeminiCoachMessage() {
+      if (geminiCoachState.busy) return;
+      const input = document.getElementById('gemini-coach-input');
+      const btn = document.getElementById('btn-send-gemini-coach');
+      const sessionBadge = document.getElementById('gemini-coach-session-badge');
+      const tagsBox = document.getElementById('suno-tags-box');
+      const msg = (input?.value || '').trim();
+      if (!msg) return;
+
+      const geminiKeyInput = (document.getElementById('input-gemini-key')?.value || '').trim();
+      appendGeminiCoachBubble('user', msg);
+      if (input) input.value = '';
+
+      geminiCoachState.busy = true;
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i>Thinking...';
       }
 
-      logConsole('[SUCCESS] Updated Suno v6 Custom Mode style tags for current Mix Style.');
+      try {
+        const mixPayload = buildCurrentMixPayload();
+        const modelMode = (document.getElementById('gemini-model-mode-select')?.value || 'fast').trim();
+        const res = await callGeminiStudioBackend('chat_gemini_mix_coach', '/api/gemini/coach', {
+          session_id: geminiCoachState.sessionId || '',
+          message: msg,
+          mix_payload: mixPayload,
+          gemini_api_key: geminiKeyInput,
+          model_mode: modelMode
+        });
 
+        if (!res || res.status !== 'ok') {
+          throw new Error((res && res.message) || 'Unknown Mix Coach error');
+        }
+
+        if (res.session_id) geminiCoachState.sessionId = res.session_id;
+        if (sessionBadge) {
+          sessionBadge.textContent = res.stateful
+            ? `Stateful: ${res.session_id} (${res.source})`
+            : `Session: ${res.session_id || 'active'} (${res.source})`;
+        }
+        if (res.suno_tags && tagsBox) {
+          tagsBox.value = res.suno_tags;
+        }
+        if (res.has_lever_changes && res.suggested_mix_settings) {
+          renderGeminiSuggestedLevers(res.suggested_mix_settings);
+        }
+        appendGeminiCoachBubble('coach', res.reply || 'No reply text returned.', res);
+        logConsole(`[SUCCESS] Gemini Mix Coach replied via ${res.source || 'fallback'}.`);
+      } catch (err) {
+        appendGeminiCoachBubble('coach', `Coach error: ${err.message || err}`, { source: 'error' });
+        logConsole(`[ERROR] Gemini Mix Coach failed: ${err.message || err}`);
+      } finally {
+        geminiCoachState.busy = false;
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="fa-solid fa-paper-plane mr-1"></i>Ask Coach';
+        }
+      }
+    }
+
+    async function resetGeminiCoachSession() {
+      const sid = geminiCoachState.sessionId;
+      geminiCoachState.sessionId = '';
+      geminiCoachState.replySuggestions = {};
+      try {
+        await callGeminiStudioBackend('reset_gemini_coach_session', '/api/gemini/reset', { session_id: sid });
+      } catch (_) {}
+      const box = document.getElementById('gemini-coach-messages');
+      if (box) {
+        box.innerHTML = '<div class="text-slate-500">[COACH] Session reset. Generate a fresh AI Mix Report or ask a new question below.</div>';
+      }
+      const badge = document.getElementById('gemini-coach-session-badge');
+      if (badge) badge.textContent = 'Session: Idle';
+      logConsole('[INFO] Reset Gemini 4 Mix Coach conversation session.');
+    }
+
+    let lyricExtractorState = {
+      activeTab: 'lrc',
+      lrc: '',
+      srt: '',
+      csv: '',
+      busy: false
+    };
+
+    function switchLyricPreviewTab(tab) {
+      lyricExtractorState.activeTab = tab;
+      const box = document.getElementById('lyric-preview-box');
+      if (box) {
+        box.value = tab === 'srt' ? lyricExtractorState.srt : (tab === 'csv' ? lyricExtractorState.csv : lyricExtractorState.lrc);
+      }
+      ['lrc', 'srt', 'csv'].forEach((k) => {
+        const b = document.getElementById(`btn-lyric-tab-${k}`);
+        if (!b) return;
+        b.className = k === tab
+          ? 'px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold'
+          : 'px-2.5 py-1 rounded bg-slate-900 text-slate-400 border border-slate-700 hover:text-slate-200';
+      });
+    }
+
+    function copyLyricPreview() {
+      const val = document.getElementById('lyric-preview-box')?.value || '';
+      if (!val) {
+        logConsole('[INFO] No lyric export text to copy yet.');
+        return;
+      }
+      navigator.clipboard?.writeText(val);
+      logConsole(`[SUCCESS] Copied ${lyricExtractorState.activeTab.toUpperCase()} lyric timing export to clipboard.`);
+    }
+
+    async function extractVocalLyricsFromUI() {
+      if (lyricExtractorState.busy) return;
+      const btn = document.getElementById('btn-extract-vocal-lyrics');
+      const badge = document.getElementById('lyric-extractor-badge');
+      const statsEl = document.getElementById('lyric-extractor-stats');
+      const footerEl = document.getElementById('lyric-exports-footer');
+      const diarize = Boolean(document.getElementById('lyric-diarize-chk')?.checked);
+      const langVal = (document.getElementById('lyric-lang-select')?.value || '').trim();
+      const geminiKeyInput = (document.getElementById('input-gemini-key')?.value || '').trim();
+      const mixPayload = buildCurrentMixPayload();
+      const targetPath = (mixPayload.song_dir || '').trim();
+
+      lyricExtractorState.busy = true;
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i>Transcribing Vocal Stem...';
+      }
+      if (badge) badge.textContent = 'Running gemini-transcribe-1...';
+
+      try {
+        const res = await callGeminiStudioBackend('extract_vocal_lyrics', '/api/gemini/lyrics', {
+          target_path: targetPath,
+          gemini_api_key: geminiKeyInput,
+          diarize,
+          language_codes: langVal ? [langVal] : [],
+          save_exports: true
+        });
+
+        if (!res || res.status === 'error') {
+          throw new Error((res && res.message) || 'Vocal lyric extraction failed');
+        }
+        if (res.status === 'needs_key') {
+          if (badge) badge.textContent = 'Gemini API Key Required';
+          if (statsEl) statsEl.textContent = res.message || 'Save a Free-Tier Gemini API key in the top API Vault.';
+          logConsole(`[INFO] ${res.message}`);
+          return;
+        }
+
+        lyricExtractorState.lrc = res.lrc_preview || '';
+        lyricExtractorState.srt = res.srt_preview || '';
+        lyricExtractorState.csv = res.reaper_csv_preview || '';
+        switchLyricPreviewTab(lyricExtractorState.activeTab || 'lrc');
+
+        const st = res.stats || {};
+        if (badge) badge.textContent = `${res.model_used || 'gemini-transcribe-1'} • OK`;
+        if (statsEl) {
+          statsEl.innerHTML = [
+            `<strong class="text-emerald-300">${escapeGeminiHtml(res.song_name || 'Vocal Stem')}</strong>`,
+            `Words: <span class="text-slate-200">${st.word_count ?? 0}</span>`,
+            `Lines: <span class="text-slate-200">${st.line_count ?? 0}</span>`,
+            `Speakers: <span class="text-purple-300">${st.speaker_count ?? 0}</span>`,
+            `Active Vocal: <span class="text-sky-300">${st.vocal_active_sec ?? 0}s</span>`,
+            `Cadence: <span class="text-amber-300">${st.vocal_density_wpm ?? 0} WPM</span>`
+          ].join(' • ');
+        }
+        if (footerEl && res.exports && res.exports.lrc) {
+          footerEl.innerHTML = `Saved atomically: <code class="text-emerald-300">${escapeGeminiHtml(res.exports.lrc)}</code> (+ .srt, REAPER .csv, .json)`;
+        }
+        logConsole(`[SUCCESS] Extracted synced vocal lyrics (${st.word_count ?? 0} words, ${st.line_count ?? 0} lines) via ${res.model_used || 'gemini-transcribe-1'}.`);
+      } catch (err) {
+        if (badge) badge.textContent = 'Transcribe Error';
+        if (statsEl) statsEl.textContent = `Lyric extraction failed: ${err.message || err}`;
+        logConsole(`[ERROR] Vocal lyric extraction failed: ${err.message || err}`);
+      } finally {
+        lyricExtractorState.busy = false;
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="fa-solid fa-closed-captioning mr-1"></i>Extract Synced Lyrics';
+        }
+      }
+    }
+
+    let masterQcBusy = false;
+
+    function formatQcVerdictBadge(verdict) {
+      if (verdict === 'PASS') {
+        return '<span class="px-2 py-0.5 rounded bg-emerald-950/80 border border-emerald-400/60 text-emerald-300 font-bold text-[10px]">PASS</span>';
+      }
+      if (verdict === 'FAIL') {
+        return '<span class="px-2 py-0.5 rounded bg-rose-950/80 border border-rose-400/60 text-rose-300 font-bold text-[10px]">FAIL</span>';
+      }
+      return '<span class="px-2 py-0.5 rounded bg-amber-950/80 border border-amber-400/60 text-amber-300 font-bold text-[10px]">REVIEW</span>';
+    }
+
+    function formatQcBusLabel(busCode) {
+      const map = {
+        none_release_ready: 'None (Release Ready)',
+        vocals_box: 'Green Vocal Box',
+        rhythm_box: 'Red Rhythm Box',
+        music_box: 'Blue Music Box'
+      };
+      return map[busCode] || String(busCode || 'n/a');
+    }
+
+    async function runMasterQcGateFromUI() {
+      if (masterQcBusy) return;
+      const btn = document.getElementById('btn-run-master-qc');
+      const badge = document.getElementById('master-qc-badge');
+      const summaryEl = document.getElementById('master-qc-summary');
+      const gridEl = document.getElementById('master-qc-results-grid');
+      const footerEl = document.getElementById('master-qc-footer');
+      const batchMode = Boolean(document.getElementById('master-qc-batch-chk')?.checked);
+      const geminiKeyInput = (document.getElementById('input-gemini-key')?.value || '').trim();
+      const mixPayload = buildCurrentMixPayload();
+      const targetPath = (mixPayload.song_dir || mixPayload.dest_root || '').trim();
+
+      masterQcBusy = true;
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i>Scoring Master QC...';
+      }
+      if (badge) badge.textContent = 'Running gemini-decision-2...';
+
+      try {
+        const res = await callGeminiStudioBackend('run_master_qc_gate', '/api/gemini/qc', {
+          target_path: targetPath,
+          batch_mode: batchMode,
+          gemini_api_key: geminiKeyInput,
+          save_report: true,
+          update_batch_manifest: true
+        });
+
+        if (!res || res.status !== 'ok') {
+          throw new Error((res && res.message) || 'Master QC Gate failed');
+        }
+
+        const counts = res.counts || { PASS: 0, REVIEW: 0, FAIL: 0 };
+        const srcLabel = (res.sources || []).join(', ') || 'local-dsp-qc';
+        if (badge) {
+          badge.textContent = `${srcLabel} • ${res.overall_verdict}`;
+        }
+        if (summaryEl) {
+          summaryEl.innerHTML = `${formatQcVerdictBadge(res.overall_verdict)} <span class="ml-2 text-slate-200">Avg Readiness: <strong class="text-amber-300">${res.average_score_5}/5.0</strong></span> • <span class="text-emerald-300">PASS: ${counts.PASS || 0}</span> • <span class="text-amber-300">REVIEW: ${counts.REVIEW || 0}</span> • <span class="text-rose-300">FAIL: ${counts.FAIL || 0}</span>`;
+        }
+        if (gridEl) {
+          gridEl.innerHTML = (res.tracks || []).map((t) => {
+            const c = t.checks || {};
+            const pct = (obj) => `${Math.round(((obj && obj.probability) || 0) * 100)}%`;
+            const reasonsHtml = (t.reasons || []).map((r) => `<li>${escapeGeminiHtml(r)}</li>`).join('');
+            return `
+              <div class="p-3 rounded-lg bg-[#090b10] border border-slate-800">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                  <div class="flex items-center gap-2">
+                    ${formatQcVerdictBadge(t.verdict)}
+                    <strong class="text-slate-100">${escapeGeminiHtml(t.track_name || 'Track')}</strong>
+                    <span class="text-[10px] text-slate-500">(${escapeGeminiHtml(t.source || '')})</span>
+                  </div>
+                  <div class="text-[11px]">
+                    Score: <strong class="text-amber-300">${t.release_score_5}/5.0</strong> • Priority Bus: <strong class="text-sky-300">${escapeGeminiHtml(formatQcBusLabel(t.primary_fix_bus))}</strong>
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] my-2">
+                  <div class="px-2 py-1 rounded bg-[#11151f] border border-slate-800">Vocal Clarity: <strong class="text-emerald-300">${pct(c.vocal_clarity)}</strong></div>
+                  <div class="px-2 py-1 rounded bg-[#11151f] border border-slate-800">Harshness Risk: <strong class="text-amber-300">${pct(c.harsh_sibilance)}</strong></div>
+                  <div class="px-2 py-1 rounded bg-[#11151f] border border-slate-800">Bleed Risk: <strong class="text-purple-300">${pct(c.diffusion_bleed)}</strong></div>
+                  <div class="px-2 py-1 rounded bg-[#11151f] border border-slate-800">Low-End Mud: <strong class="text-rose-300">${pct(c.low_end_mud)}</strong></div>
+                </div>
+                <ul class="list-disc pl-4 text-[11px] text-slate-400 space-y-0.5">${reasonsHtml}</ul>
+              </div>
+            `;
+          }).join('');
+        }
+        if (footerEl) {
+          const extras = [];
+          if (res.report_path) extras.push(`Saved report -> <code class="text-emerald-300">${escapeGeminiHtml(res.report_path)}</code>`);
+          if (res.manifest_updated) extras.push('<span class="text-amber-300">EP_BATCH_MANIFEST.json updated</span>');
+          footerEl.innerHTML = extras.join(' • ') || 'Master QC Gate complete.';
+        }
+        logConsole(`[SUCCESS] Master QC Gate (${srcLabel}): ${res.overall_verdict} (${res.average_score_5}/5.0 across ${(res.tracks || []).length} track(s)).`);
+      } catch (err) {
+        if (badge) badge.textContent = 'QC Gate Error';
+        if (summaryEl) summaryEl.textContent = `Master QC Gate failed: ${err.message || err}`;
+        logConsole(`[ERROR] Master QC Gate failed: ${err.message || err}`);
+      } finally {
+        masterQcBusy = false;
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="fa-solid fa-clipboard-check mr-1"></i>Run Master QC Gate';
+        }
+      }
     }
 
 
@@ -4841,7 +5533,7 @@
 
       logConsole('========================================================================');
 
-      logConsole('[SUCCESS] 337 West Productions — HMS Unified Studio Suite (v1.7.0 LIVE Web-DAW) Initialized.');
+      logConsole('[SUCCESS] 337 West Productions — HMS Unified Studio Suite (v1.8.0 LIVE Web-DAW) Initialized.');
 
       logConsole('[INFO] 11 Mixer Controls + Sub-Bass Sliders + Real API Vault + FLAC-Streamed MVSEP + Multi-Pass Recipe Chainer Ready.');
 
@@ -8208,7 +8900,7 @@
       });
 
       logConsole('========================================================================');
-      logConsole('[SUCCESS] 337 West Productions — HMS Unified Studio Suite (v1.7.0 LIVE Web-DAW) Initialized.');
+      logConsole('[SUCCESS] 337 West Productions — HMS Unified Studio Suite (v1.8.0 LIVE Web-DAW) Initialized.');
       logConsole('[INFO] 11 Mixer Controls + Sub-Bass Sliders + Real API Vault + FLAC-Streamed MVSEP + Multi-Pass Recipe Chainer + Telemetry Tab Ready.');
 
       initBridgeOnce();

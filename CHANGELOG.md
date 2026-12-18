@@ -1,5 +1,21 @@
 # Changelog — HMS Unified Studio Suite
 
+## [1.8.0] - 2026-12-18
+### Added
+- **Free-Tier Gemini 4 Studio Mix Coach & Real Tab 3 Advisor (`hms_gemini_studio.py`):** Replaced the hardcoded Tab 3 stub in `337_west_hms_unified_studio_web_daw_v1.4.html` with an official `google-genai` (`>=3.0.0`) Interactions API engine supporting multimodal 12s 16 kHz audio listening, live engineering diagnostics, Suno v6 Custom Mode style tags, 1-click **Apply Suggested Mix Levers** (clamped to HMS studio bounds), stateful multi-turn coaching via `previous_interaction_id`, atomic `<Song>_GEMINI_ADVISOR_REPORT.json` saving, and offline local DSP fallback.
+- **Synced Fast / Deep Model Selector across Tab 1 & Tab 3:** Added two-way synced **Fast (`gemini-3.5-flash-lite`)** and **Deep (`gemini-4-hydrogen`)** selectors on both Tab 1 (`GEMINI TUNE WAV`) and Tab 3 (`AI MIX & SUNO v6 ADVISOR`), defaulting to Fast for snappy interactive tuning while keeping Gemini 4 Hydrogen one click away.
+- **Free-Tier Vocal Stem Lyric & Timing Extractor (`hms_lyric_extractor.py`):** Added `gemini-transcribe-1` (`v1beta`, `gemini-3.5-transcribe` fallback) vocal stem transcription with UTF-8 byte-offset word timestamps, optional lead/backing speaker diarization, language hints, vocal cadence stats (WPM / active time), automatic remote Files API cleanup, and atomic `.lrc`, `.srt`, REAPER Regions `.csv`, and `_LYRICS_TIMING.json` exports (`POST /api/gemini/lyrics`).
+- **Free-Tier Automated Master & EP Batch QC Gate (`hms_master_qc.py`):** Added `gemini-decision-2` (`v1beta` Decisions API, 0 output tokens, `gemini-decision-1` fallback) single-master and EP-batch QC scoring across calibrated `noul` (vocal clarity, harsh sibilance, diffusion bleed, low-end mud), `choice` (priority fix bus), and `score` (1–5 release readiness), with deterministic local DSP fallback, atomic `*_MASTER_QC_REPORT.json` saving, and automatic `EP_BATCH_MANIFEST.json` enrichment (`POST /api/gemini/qc`).
+
+### Changed & Fixed
+- **Interactions API Migration (`hms_gemini_tuner.py`, `hms_ai_api_bridge.py`):** Removed legacy raw-REST `gemini-3.8-flash:generateContent` code, migrated tuning/verification/fallback calls onto `google-genai` Interactions API with `thinking_level="low"` (and `"minimal"` on Flash-Lite), removed slow `minItems`/`maxItems` JSON grammar compilation overhead, capped deep multi-song WAV folder walks (depth 2 / max 18 WAVs), enforced atomic JSON/WAV writes, and added `--selftest` to `hms_gemini_tuner.py`.
+- **Chrome Web-DAW Native Browse Picker Fix:** Updated `browseNativeFolder()` in `337_west_hms_unified_studio_web_daw_v1.4.html` to fall back to `POST /api/browse_folder` and `POST /api/browse_song` when running in Chrome outside PyWebView.
+- **Packaging (`HMS_Studio_Suite.spec`, `fix_v1_4_html_and_rebuild.py`, `build_v1_4_windows_installer.py`):** Bumped product/installer metadata to `v1.8.0` (`1.8.0.0`), bundled `hms_gemini_studio.py`, `hms_lyric_extractor.py`, `hms_master_qc.py`, and `google.genai`, and validated all three new Tab 3 UI markers before build.
+
+### Verified
+- All 6 Gemini/bridge/launcher `--selftest` gates (`hms_gemini_studio`, `hms_gemini_tuner`, `hms_lyric_extractor`, `hms_master_qc`, `hms_ai_api_bridge`, `hms_web_daw_launcher`) plus packaging selftest passed.
+- Live Free-Tier end-to-end verification passed on `gemini-3.5-flash-lite` (5.64s live Tab 1 `GEMINI TUNE WAV`), `gemini-4-hydrogen` (live Advisor + stateful Mix Coach), `gemini-transcribe-1`, and `gemini-decision-2` with 0 JS console errors and 0 zero-byte tracked files.
+
 ## [1.7.0] - 2026-12-11
 ### Added
 - **Track 5A — HMS_Audio Colab Drive Bridge (T4 GPU):** Added modular Google Drive for Desktop watch-folder integration in `hms_stem_engine.py`, `hms_web_daw_launcher.py`, `hms_ai_api_bridge.py`, and the Web-DAW Stem Separation Console (`HMS_COLAB_DRIVE_BRIDGE_UI_V1`). Atomically stages audio + `<song_name>_job_request.json` into `<bridge_root>\Inbox\`, optionally opens the Colab notebook URL, polls `<bridge_root>\Stems\<song_name>_Stems\<song_name>_COLAB_SPLIT_MANIFEST.json` (`hms_colab_split_manifest_v1`) rejecting missing or zero-byte WAVs, and atomically copies verified stems to a local `C:\` workspace (never running DSP inside Google Drive) with shared `active_song_dir` syncing.

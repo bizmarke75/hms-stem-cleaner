@@ -6,14 +6,68 @@ import argparse
 import base64
 import io
 import json
+import logging
 import os
 import re
 import sys
+import tempfile
 import traceback
 import wave
 from pathlib import Path
+from typing import Any, Callable, Dict, Optional
 import numpy as np
-import requests
+
+logger = logging.getLogger(__name__)
+
+GEMINI_MODEL_CANDIDATES = [
+    "gemini-3.5-flash-lite",
+    "gemini-4-hydrogen",
+    "gemini-3.1-flash-lite",
+]
+
+TUNING_RESPONSE_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "mix_style": {"type": "string", "enum": ["acoustic", "heavy"]},
+        "bus_weights": {
+            "type": "object",
+            "properties": {
+                "Vocals": {"type": "number"},
+                "Rhythm": {"type": "number"},
+                "Music": {"type": "number"},
+            },
+            "required": ["Vocals", "Rhythm", "Music"],
+        },
+        "vocal_gate_db": {"type": "number"},
+        "vst_overrides": {
+            "type": "object",
+            "properties": {
+                "mjuc_compress": {"type": "number"},
+                "mjuc_makeup": {"type": "number"},
+                "chow_rhythm_drive": {"type": "number"},
+                "nova_music_pocket_db": {"type": "number"},
+            },
+            "required": [
+                "mjuc_compress",
+                "mjuc_makeup",
+                "chow_rhythm_drive",
+                "nova_music_pocket_db",
+            ],
+        },
+        "needs_master_reglue": {"type": "boolean"},
+        "ai_notes": {"type": "array", "items": {"type": "string"}},
+        "suno_tags": {"type": "string"},
+    },
+    "required": [
+        "mix_style",
+        "bus_weights",
+        "vocal_gate_db",
+        "vst_overrides",
+        "needs_master_reglue",
+        "ai_notes",
+        "suno_tags",
+    ],
+}
 
 HMS_REPO_DIR = r"C:\github\projects\hms-stem-cleaner"
 if HMS_REPO_DIR not in sys.path and os.path.isdir(HMS_REPO_DIR):
@@ -68,22 +122,60 @@ def _read_wav_stereo_float32(wav_path):
     return np.ascontiguousarray(buf, dtype=np.float32), sr
 
 
+def _atomic_write_json(target_path: Path | str, payload: Dict[str, Any]) -> str:
+    """Atomically write a JSON dictionary with flush, fsync, non-zero check, and os.replace."""
+    dest = Path(target_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    raw = json.dumps(payload, indent=2, default=str).encode("utf-8")
+    if not raw:
+        raise ValueError(f"Refusing to write 0 bytes to {dest}")
+    tmp_path = dest.with_name(f"{dest.name}.{os.getpid()}.tmp")
+    try:
+        with tmp_path.open("wb") as fh:
+            fh.write(raw)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if not tmp_path.is_file() or tmp_path.stat().st_size <= 0:
+            raise IOError(f"Atomic JSON write produced 0 bytes: {tmp_path}")
+        os.replace(tmp_path, dest)
+        return str(dest)
+    except Exception:
+        logger.exception("Failed atomic JSON write to %s", dest)
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+        raise
+
+
 def _write_wav_safe(target_wav_path, stereo_buf, sr):
-    """Writes a 24-bit WAV atomically via temp file replacement."""
-    tmp_path = f"{target_wav_path}.tmp.wav"
+    """Writes a 24-bit WAV atomically via temp file replacement with non-zero validation."""
+    tmp_path = f"{target_wav_path}.{os.getpid()}.tmp.wav"
     stereo_buf = np.ascontiguousarray(np.clip(stereo_buf, -1.0, 1.0), dtype=np.float32)
-    if HAS_PEDALBOARD:
-        with AudioFile(tmp_path, "w", int(sr), 2, bit_depth=24) as af:
-            af.write(stereo_buf)
-    else:
-        pcm16 = (stereo_buf.T * 32767.0).astype(np.int16).ravel()
-        with wave.open(tmp_path, "wb") as wf:
-            wf.setnchannels(2)
-            wf.setsampwidth(2)
-            wf.setframerate(int(sr))
-            wf.writeframes(pcm16.tobytes())
-    os.replace(tmp_path, target_wav_path)
-    return target_wav_path
+    try:
+        if HAS_PEDALBOARD:
+            with AudioFile(tmp_path, "w", int(sr), 2, bit_depth=24) as af:
+                af.write(stereo_buf)
+        else:
+            pcm16 = (stereo_buf.T * 32767.0).astype(np.int16).ravel()
+            with wave.open(tmp_path, "wb") as wf:
+                wf.setnchannels(2)
+                wf.setsampwidth(2)
+                wf.setframerate(int(sr))
+                wf.writeframes(pcm16.tobytes())
+        if not os.path.isfile(tmp_path) or os.path.getsize(tmp_path) <= 0:
+            raise IOError(f"Atomic WAV write produced 0 bytes: {tmp_path}")
+        os.replace(tmp_path, target_wav_path)
+        return target_wav_path
+    except Exception:
+        logger.exception("Failed atomic WAV write to %s", target_wav_path)
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        raise
 
 
 def _encode_16khz_mono_snippet_b64(stereo_buf, sr, clip_duration_sec=12.0):
@@ -230,9 +322,19 @@ def extract_audio_snippet_and_telemetry(target_path, clip_duration_sec=12.0, log
         preview_sr = None
         max_preview_frames = 0
 
-        for root, _, files in os.walk(norm_path):
+        scanned_wavs = 0
+        max_scan_wavs = 18
+        for root, dirs, files in os.walk(norm_path):
+            # Guard against accidentally scanning deep multi-song archive trees
+            rel_depth = os.path.relpath(root, norm_path).count(os.sep) if root != norm_path else 0
+            if rel_depth >= 2:
+                dirs[:] = []
+                continue
+            dirs[:] = [d for d in sorted(dirs) if d != "_HMS_Rollback_Vault"]
             parent_folder = os.path.basename(root)
             for fname in sorted(files):
+                if scanned_wavs >= max_scan_wavs:
+                    break
                 upper_f = fname.upper()
                 if not upper_f.endswith(".WAV"):
                     continue
@@ -243,6 +345,9 @@ def extract_audio_snippet_and_telemetry(target_path, clip_duration_sec=12.0, log
                     continue
 
                 wav_path = os.path.join(root, fname)
+                if not os.path.isfile(wav_path) or os.path.getsize(wav_path) <= 0:
+                    continue
+                scanned_wavs += 1
                 bus_cat = _classify_stem_bus(fname, parent_folder)
                 buf, sr = _read_wav_stereo_float32(wav_path)
                 metrics = _compute_buffer_metrics(buf, sr)
@@ -303,10 +408,7 @@ def load_or_save_gemini_key(new_key=None, config_path=CONFIG_FILE_PATH, log_call
 
         if new_key is not None and str(new_key).strip():
             data["gemini_api_key"] = str(new_key).strip()
-            tmp_path = config_path.with_suffix(".tmp")
-            with open(tmp_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2)
-            os.replace(tmp_path, config_path)
+            _atomic_write_json(config_path, data)
             log_callback(f"[SUCCESS] Saved Gemini API Key to: {config_path}")
 
         resolved = str(data.get("gemini_api_key", "")).strip() or os.environ.get("GEMINI_API_KEY", "").strip()
@@ -420,34 +522,42 @@ def _compute_local_baseline_profile(telemetry_payload, current_params=None, log_
 
 
 def request_gemini_live_tuning(
-    telemetry_payload,
-    current_params=None,
-    api_key="",
-    log_callback=print,
-):
+    telemetry_payload: Dict[str, Any],
+    current_params: Optional[Dict[str, Any]] = None,
+    api_key: str = "",
+    log_callback: Callable[[str], None] = print,
+    client_factory: Optional[Callable[[str], Any]] = None,
+    config_path: Path = CONFIG_FILE_PATH,
+    preferred_model: str = "fast",
+) -> Dict[str, Any]:
     """
-    Sends the telemetry metrics AND the 16kHz base64 WAV audio snippet to
-    Gemini 3.8 Flash for real-time mix tuning while combining stems or
-    auditing a rendered Master Mix WAV. Automatically falls back to local
-    DSP telemetry rules if no API key is configured or offline.
+    Sends acoustic telemetry AND the 16 kHz base64 WAV audio snippet to Gemini
+    via the official ``google-genai`` Interactions API (Fast default:
+    ``gemini-3.5-flash-lite`` -> ``gemini-4-hydrogen``; Deep mode:
+    ``gemini-4-hydrogen`` -> ``gemini-3.5-flash-lite``). Automatically falls
+    back to deterministic Local DSP telemetry rules if no key is configured or offline.
     """
     song_name = telemetry_payload.get("song_name", "Unknown_Song")
     mode = telemetry_payload.get("mode", "stems")
     log_callback("-" * 72)
-    log_callback(f"[RUN] Running Gemini On-the-Fly Tuner for '{song_name}' (mode={mode})...")
+    log_callback(f"[RUN] Running Gemini 4 Live Tuner (Interactions API) for '{song_name}' (mode={mode})...")
 
     profile = _compute_local_baseline_profile(telemetry_payload, current_params, log_callback)
 
-    resolved_key = (api_key or "").strip() or load_or_save_gemini_key(log_callback=lambda _: None)
-    if not resolved_key:
+    resolved_key = (api_key or "").strip() or load_or_save_gemini_key(
+        config_path=config_path, log_callback=lambda _: None
+    )
+    if not resolved_key or "YourActualKey" in resolved_key or "PASTE_" in resolved_key.upper():
         log_callback(
-            "[INFO] No Gemini API key configured; using verified Local HMS Acoustic Telemetry profile."
+            "[INFO] No valid Gemini API key configured; using verified Local HMS Acoustic Telemetry profile."
         )
         for note in profile["ai_notes"]:
             log_callback(f"[INFO]   * {note}")
         return profile
 
     try:
+        import hms_gemini_studio as gemini_studio
+
         telemetry_clean = {
             "song_name": song_name,
             "mode": mode,
@@ -465,52 +575,40 @@ def request_gemini_live_tuning(
             "Listen to the attached 16kHz audio excerpt and inspect the acoustic telemetry JSON.\n"
             f"Telemetry & Baseline JSON: {json.dumps(telemetry_clean)}\n\n"
             "Tune the mix parameters on the fly so vocals sit naturally inside the band without "
-            "slapback echo or harshness, and centered acoustic guitars are never hollowed out.\n"
-            "Return strictly valid JSON with this exact schema:\n"
-            "{\n"
+            "slapback echo or harshness, and centered acoustic guitars or solos are never hollowed out.\n"
+            "Return strictly valid JSON with these exact keys:\n"
             '  "mix_style": "acoustic" or "heavy",\n'
             '  "bus_weights": {"Vocals": float (0.75..1.35), "Rhythm": float (0.75..1.15), "Music": float (0.65..1.10)},\n'
             '  "vocal_gate_db": float (-42.0..-22.0),\n'
-            '  "vst_overrides": {\n'
-            '    "mjuc_compress": float (8.0..26.0),\n'
-            '    "mjuc_makeup": float (0.5..3.5),\n'
-            '    "chow_rhythm_drive": float (0.15..0.55),\n'
-            '    "nova_music_pocket_db": float (-4.5..-1.0)\n'
-            "  },\n"
+            '  "vst_overrides": {"mjuc_compress": float (8.0..26.0), "mjuc_makeup": float (0.5..3.5), '
+            '"chow_rhythm_drive": float (0.15..0.55), "nova_music_pocket_db": float (-4.5..-1.0)},\n'
             '  "needs_master_reglue": bool,\n'
-            '  "ai_notes": ["concise adjustment reason 1", "concise adjustment reason 2"],\n'
-            '  "suno_tags": "comma-separated Suno v6 style tags under 200 chars"\n'
-            "}"
+            '  "ai_notes": ["concise reason 1", "concise reason 2"],\n'
+            '  "suno_tags": "comma-separated Suno v6 style tags under 200 chars"'
         )
 
-        parts = [{"text": prompt_text}]
-        audio_b64 = telemetry_payload.get("inline_audio_b64")
-        if audio_b64:
-            parts.append(
-                {
-                    "inlineData": {
-                        "mimeType": "audio/wav",
-                        "data": audio_b64,
-                    }
-                }
-            )
-
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"gemini-3.8-flash:generateContent?key={resolved_key}"
+        audio_b64 = str(telemetry_payload.get("inline_audio_b64") or "")
+        factory = client_factory or gemini_studio.build_gemini_client
+        model_chain = (
+            gemini_studio.resolve_model_chain(preferred_model)
+            if hasattr(gemini_studio, "resolve_model_chain")
+            else GEMINI_MODEL_CANDIDATES
         )
-        body = {
-            "contents": [{"parts": parts}],
-            "generationConfig": {"responseMimeType": "application/json"},
-        }
+        ai_res = gemini_studio.query_gemini_json_interactions(
+            prompt_text=prompt_text,
+            api_key=resolved_key,
+            schema=TUNING_RESPONSE_SCHEMA,
+            audio_b64=audio_b64,
+            audio_mime_type="audio/wav",
+            system_instruction=gemini_studio.MIX_COACH_SYSTEM_INSTRUCTION,
+            models=model_chain,
+            client_factory=factory,
+            log_callback=log_callback,
+        )
+        ai_data = ai_res["data"]
+        used_model = ai_res["model"]
 
-        log_callback("[RUN] Sending telemetry + inline WAV audio slice to gemini-3.8-flash...")
-        resp = requests.post(url, json=body, timeout=25)
-        resp.raise_for_status()
-        raw_json_str = resp.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
-        ai_data = json.loads(raw_json_str)
-
-        profile["source"] = "gemini-3.8-flash"
+        profile["source"] = used_model
         if ai_data.get("mix_style") in ("acoustic", "heavy"):
             profile["mix_style"] = ai_data["mix_style"]
 
@@ -547,7 +645,7 @@ def request_gemini_live_tuning(
             profile["suno_tags"] = str(ai_data["suno_tags"]).strip()
 
         log_callback(
-            f"[SUCCESS] Gemini 3.8 Flash Live Tuning Complete -> Style: {profile['mix_style'].upper()} | "
+            f"[SUCCESS] {used_model} Live Tuning Complete -> Style: {profile['mix_style'].upper()} | "
             f"Vocals={profile['bus_weights']['Vocals']} | Rhythm={profile['bus_weights']['Rhythm']} | "
             f"Music={profile['bus_weights']['Music']} | Gate={profile['vocal_gate_db']} dB"
         )
@@ -556,6 +654,7 @@ def request_gemini_live_tuning(
         return profile
 
     except Exception as ex:
+        logger.warning("Cloud Gemini pass unavailable: %s", ex)
         log_callback(f"[INFO] Cloud Gemini pass unavailable ({ex}); using verified Local DSP Fallback profile.")
         return profile
 
@@ -622,6 +721,7 @@ def run_on_the_fly_gemini_mix_loop(
     auto_reglue_master=True,
     gui_slider_callback=None,
     log_callback=print,
+    preferred_model="fast",
 ):
     """
     Closed-loop Gemini On-the-Fly Connector for both:
@@ -655,7 +755,12 @@ def run_on_the_fly_gemini_mix_loop(
     summary["song_name"] = telemetry["song_name"]
 
     # Step 2: Request Live Gemini Tuning Profile
-    profile = request_gemini_live_tuning(telemetry, api_key=api_key, log_callback=log_callback)
+    profile = request_gemini_live_tuning(
+        telemetry,
+        api_key=api_key,
+        log_callback=log_callback,
+        preferred_model=preferred_model,
+    )
     summary["tuning_profile"] = profile
 
     # Snap GUI sliders live if called from hms_stem_cleaner_app.py or mvsep_gui.py
@@ -696,6 +801,7 @@ def run_on_the_fly_gemini_mix_loop(
                 current_params=profile,
                 api_key=api_key,
                 log_callback=log_callback,
+                preferred_model=preferred_model,
             )
             if post_prof.get("needs_master_reglue"):
                 log_callback(
@@ -717,11 +823,10 @@ def run_on_the_fly_gemini_mix_loop(
                     except Exception:
                         pass
 
-        # Save JSON tuning report in destination folder
+        # Save JSON tuning report atomically in destination folder
         report_dir = dest_song_dir if os.path.isdir(dest_song_dir) else norm_target
         report_path = os.path.join(report_dir, f"{summary['song_name']}_GEMINI_TUNING_REPORT.json")
-        with open(report_path, "w", encoding="utf-8") as f:
-            json.dump(summary["tuning_profile"], f, indent=2)
+        _atomic_write_json(report_path, summary["tuning_profile"])
         summary["report_json_path"] = report_path
         log_callback(f"[SUCCESS] Saved Gemini Tuning Report -> {report_path}")
         return summary
@@ -758,8 +863,7 @@ def run_on_the_fly_gemini_mix_loop(
             summary["reglued"] = True
 
         report_path = os.path.join(parent_dir, f"{summary['song_name']}_GEMINI_TUNING_REPORT.json")
-        with open(report_path, "w", encoding="utf-8") as f:
-            json.dump(profile, f, indent=2)
+        _atomic_write_json(report_path, profile)
         summary["report_json_path"] = report_path
         log_callback(f"[SUCCESS] On-the-Fly Master WAV Tuning Complete -> {summary['master_wav_path']}")
         return summary
@@ -864,181 +968,130 @@ _hms_install_tuner_path_guards()
 
 
 
-# === HMS_GEMINI_3_8_MODEL_UPGRADE_PATCH ===
-GEMINI_MODEL_CANDIDATES = [
-    "gemini-3.8-flash",
-    "gemini-3.6-flash",
-    "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite",
-]
-
-
-def request_gemini_live_tuning(
-    telemetry_payload,
-    current_params=None,
-    api_key="",
-    log_callback=print,
-):
-    """
-    Sends acoustic telemetry + 16 kHz inline WAV audio slice to active 2026
-    Free-Tier multimodal Gemini models (3.8 Flash -> 3.6 Flash -> 3.5 Flash-Lite
-    -> 3.1 Flash-Lite) using the official x-goog-api-key header. Never calls
-    deprecated legacy models.
-    """
-    import json as _json
-    import requests as _req
-
-    song_name = telemetry_payload.get("song_name", "Unknown_Song")
-    mode = telemetry_payload.get("mode", "stems")
-    log_callback("-" * 72)
-    log_callback(f"[RUN] Running Gemini Live Tuner (3.8/3.6/3.5 Chain) for '{song_name}' (mode={mode})...")
-
-    # 1. Always compute deterministic local baseline first
-    profile = _compute_local_baseline_profile(telemetry_payload, current_params, log_callback)
-
-    # 2. Resolve Gemini API Key (explicit arg -> ~/.mvsep_hms_config.json -> GEMINI_API_KEY env)
-    resolved_key = (api_key or "").strip() or load_or_save_gemini_key(log_callback=lambda _: None)
-    if not resolved_key or "YourActualKey" in resolved_key or "PASTE_" in resolved_key:
-        log_callback("[INFO] No valid Gemini API key configured; using verified Local HMS Acoustic Telemetry profile.")
-        for note in profile["ai_notes"]:
-            log_callback(f"[INFO]   * {note}")
-        return profile
-
-    telemetry_clean = {
-        "song_name": song_name,
-        "mode": mode,
-        "buses": telemetry_payload.get("buses", {}),
-        "current_baseline": {
-            "mix_style": profile["mix_style"],
-            "bus_weights": profile["bus_weights"],
-            "vocal_gate_db": profile["vocal_gate_db"],
-            "vst_overrides": profile["vst_overrides"],
-        },
-    }
-
-    prompt_text = (
-        "You are an expert studio mix & mastering engineer integrated into HMS Stem Cleaner.\n"
-        "Listen to the attached 16kHz audio excerpt and inspect the acoustic telemetry JSON.\n"
-        f"Telemetry & Baseline JSON: {_json.dumps(telemetry_clean)}\n\n"
-        "Tune the mix parameters on the fly so vocals sit naturally inside the band without "
-        "slapback echo or harshness, and centered acoustic guitars or solos are never hollowed out.\n"
-        "Return strictly valid JSON with this exact schema:\n"
-        "{\n"
-        '  "mix_style": "acoustic" or "heavy",\n'
-        '  "bus_weights": {"Vocals": float (0.75..1.35), "Rhythm": float (0.75..1.15), "Music": float (0.65..1.10)},\n'
-        '  "vocal_gate_db": float (-42.0..-22.0),\n'
-        '  "vst_overrides": {\n'
-        '    "mjuc_compress": float (8.0..26.0),\n'
-        '    "mjuc_makeup": float (0.5..3.5),\n'
-        '    "chow_rhythm_drive": float (0.15..0.55),\n'
-        '    "nova_music_pocket_db": float (-4.5..-1.0)\n'
-        "  },\n"
-        '  "needs_master_reglue": bool,\n'
-        '  "ai_notes": ["concise adjustment reason 1", "concise adjustment reason 2"],\n'
-        '  "suno_tags": "comma-separated Suno v6 style tags under 200 chars"\n'
-        "}"
-    )
-
-    parts = [{"text": prompt_text}]
-    audio_b64 = telemetry_payload.get("inline_audio_b64")
-    if audio_b64:
-        # Use official snake_case inline_data / mime_type schema for v1beta multimodal audio
-        parts.append({"inline_data": {"mime_type": "audio/wav", "data": audio_b64}})
-
-    headers = {
-        "x-goog-api-key": resolved_key,
-        "Content-Type": "application/json",
-    }
-    body = {
-        "contents": [{"parts": parts}],
-        "generationConfig": {"responseMimeType": "application/json"},
-    }
-
-    last_err = "All Gemini models failed"
-    for model_name in GEMINI_MODEL_CANDIDATES:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
-        log_callback(f"[RUN] Sending telemetry + inline WAV audio slice to {model_name}...")
-        try:
-            resp = _req.post(url, headers=headers, json=body, timeout=30)
-            if resp.status_code != 200:
-                last_err = f"{model_name} HTTP {resp.status_code}: {resp.text[:220]}"
-                log_callback(f"[INFO] {last_err}")
-                # Stop immediately on 401 auth rejection so we don't spam invalid credentials
-                if resp.status_code == 401:
-                    break
-                continue
-
-            raw_json_str = resp.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
-            ai_data = _json.loads(raw_json_str)
-
-            # Validate & clamp every returned parameter to safe studio boundaries
-            profile["source"] = model_name
-            if ai_data.get("mix_style") in ("acoustic", "heavy"):
-                profile["mix_style"] = ai_data["mix_style"]
-
-            bw = ai_data.get("bus_weights", {})
-            if isinstance(bw, dict):
-                profile["bus_weights"]["Vocals"] = _clamp(bw.get("Vocals", profile["bus_weights"]["Vocals"]), 0.75, 1.35)
-                profile["bus_weights"]["Rhythm"] = _clamp(bw.get("Rhythm", profile["bus_weights"]["Rhythm"]), 0.75, 1.15)
-                profile["bus_weights"]["Music"] = _clamp(bw.get("Music", profile["bus_weights"]["Music"]), 0.65, 1.10)
-
-            if "vocal_gate_db" in ai_data:
-                profile["vocal_gate_db"] = _clamp(ai_data["vocal_gate_db"], -42.0, -22.0, 1)
-
-            vo = ai_data.get("vst_overrides", {})
-            if isinstance(vo, dict):
-                profile["vst_overrides"]["mjuc_compress"] = _clamp(
-                    vo.get("mjuc_compress", profile["vst_overrides"]["mjuc_compress"]), 8.0, 26.0, 1
-                )
-                profile["vst_overrides"]["mjuc_makeup"] = _clamp(
-                    vo.get("mjuc_makeup", profile["vst_overrides"]["mjuc_makeup"]), 0.5, 3.5, 1
-                )
-                profile["vst_overrides"]["chow_rhythm_drive"] = _clamp(
-                    vo.get("chow_rhythm_drive", profile["vst_overrides"]["chow_rhythm_drive"]), 0.15, 0.55, 2
-                )
-                profile["vst_overrides"]["nova_music_pocket_db"] = _clamp(
-                    vo.get("nova_music_pocket_db", profile["vst_overrides"]["nova_music_pocket_db"]), -4.5, -1.0, 1
-                )
-
-            if "needs_master_reglue" in ai_data:
-                profile["needs_master_reglue"] = bool(ai_data["needs_master_reglue"])
-            if isinstance(ai_data.get("ai_notes"), list) and ai_data["ai_notes"]:
-                profile["ai_notes"] = [str(n) for n in ai_data["ai_notes"]]
-            if ai_data.get("suno_tags"):
-                profile["suno_tags"] = str(ai_data["suno_tags"]).strip()
-
-            log_callback(
-                f"[SUCCESS] {model_name} Live Tuning Complete -> Style: {profile['mix_style'].upper()} | "
-                f"Vocals={profile['bus_weights']['Vocals']} | Rhythm={profile['bus_weights']['Rhythm']} | "
-                f"Music={profile['bus_weights']['Music']} | Gate={profile['vocal_gate_db']} dB"
+def run_selftest() -> bool:
+    """Run isolated self-tests for Gemini 4 Interactions tuning, path guards, clamping, and atomic writes."""
+    print("[RUN] hms_gemini_tuner self-test")
+    try:
+        class _FakeInteraction:
+            id = "int_tuner_1"
+            output_text = json.dumps(
+                {
+                    "mix_style": "acoustic",
+                    "bus_weights": {"Vocals": 9.0, "Rhythm": 0.94, "Music": 0.92},
+                    "vocal_gate_db": -90.0,
+                    "vst_overrides": {
+                        "mjuc_compress": 14.0,
+                        "mjuc_makeup": 1.8,
+                        "chow_rhythm_drive": 0.30,
+                        "nova_music_pocket_db": -1.8,
+                    },
+                    "needs_master_reglue": True,
+                    "ai_notes": ["Preserved centered acoustic guitars."],
+                    "suno_tags": "acoustic rock, warm tape glue, clear vocals",
+                }
             )
-            for note in profile["ai_notes"]:
-                log_callback(f"[INFO]   [GEMINI] {note}")
-            return profile
 
-        except Exception as ex:
-            last_err = f"{model_name} error: {ex}"
-            log_callback(f"[INFO] {last_err}")
+        class _FakeClient:
+            def __init__(self, _key: str) -> None:
+                self.interactions = self
 
-    log_callback(f"[INFO] Cloud Gemini pass unavailable ({last_err}); using verified Local DSP Fallback profile.")
-    return profile
-# === END_HMS_GEMINI_3_8_MODEL_UPGRADE_PATCH ===
+            def create(self, **_kwargs: Any) -> _FakeInteraction:
+                return _FakeInteraction()
+
+        # 1. Path guard blocks empty/app directory paths
+        ok_empty, _ = _hms_validate_tuner_target_path("")
+        assert not ok_empty
+        ok_repo, _ = _hms_validate_tuner_target_path(HMS_REPO_DIR)
+        assert not ok_repo
+
+        with tempfile.TemporaryDirectory(prefix="hms_gemini_tuner_test_") as tmp:
+            tmp_dir = Path(tmp)
+            cfg = tmp_dir / "tuner_cfg.json"
+            assert load_or_save_gemini_key("AIzaMockTunerKey123", config_path=cfg, log_callback=lambda _: None) == "AIzaMockTunerKey123"
+            assert not list(tmp_dir.glob("*.tmp"))
+
+            # Build synthetic stereo WAV stem
+            sr = 16000
+            t = np.linspace(0.0, 1.5, int(sr * 1.5), endpoint=False)
+            stereo = np.vstack([0.22 * np.sin(2.0 * np.pi * 220.0 * t), 0.18 * np.sin(2.0 * np.pi * 330.0 * t)]).astype(np.float32)
+            stem_dir = tmp_dir / "Demo_Song_Stems"
+            stem_dir.mkdir()
+            vox_wav = stem_dir / "demo_vocals.wav"
+            _write_wav_safe(str(vox_wav), stereo, sr)
+            assert vox_wav.is_file() and vox_wav.stat().st_size > 0
+            assert not list(stem_dir.glob("*.tmp.wav"))
+
+            # 2. Extract telemetry + 16 kHz inline audio slice
+            tel = extract_audio_snippet_and_telemetry(str(stem_dir), log_callback=lambda _: None)
+            assert tel["mode"] == "stems" and "Vocals" in tel["buses"] and tel["inline_audio_b64"]
+
+            # 3. Gemini Interactions tuning pass: Fast default + Deep selectable + clamping
+            prof_fast = request_gemini_live_tuning(
+                tel,
+                api_key="AIzaMockTunerKey123",
+                log_callback=lambda _: None,
+                client_factory=_FakeClient,
+                config_path=cfg,
+                preferred_model="fast",
+            )
+            assert prof_fast["source"] == "gemini-3.5-flash-lite", prof_fast
+            assert prof_fast["mix_style"] == "acoustic"
+            assert prof_fast["bus_weights"]["Vocals"] == 1.35  # clamped from 9.0
+            assert prof_fast["vocal_gate_db"] == -42.0  # clamped from -90.0
+
+            prof_deep = request_gemini_live_tuning(
+                tel,
+                api_key="AIzaMockTunerKey123",
+                log_callback=lambda _: None,
+                client_factory=_FakeClient,
+                config_path=cfg,
+                preferred_model="deep",
+            )
+            assert prof_deep["source"] == "gemini-4-hydrogen", prof_deep
+
+            # 4. Offline local DSP fallback when no key exists
+            old_env = os.environ.pop("GEMINI_API_KEY", None)
+            try:
+                fallback_prof = request_gemini_live_tuning(
+                    tel,
+                    api_key="",
+                    log_callback=lambda _: None,
+                    config_path=tmp_dir / "missing.json",
+                )
+                assert fallback_prof["source"] == "local-dsp-fallback"
+            finally:
+                if old_env is not None:
+                    os.environ["GEMINI_API_KEY"] = old_env
+
+        print("[PASS] hms_gemini_tuner self-test passed.")
+        return True
+    except Exception as exc:
+        logger.exception("hms_gemini_tuner self-test failed")
+        print(f"[FAIL] hms_gemini_tuner self-test failed: {exc}")
+        return False
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description="HMS Gemini On-the-Fly Tuner (Stem Combiner & Master Mix WAV Controller)"
+        description="HMS Gemini 4 On-the-Fly Tuner (Stem Combiner & Master Mix WAV Controller)"
     )
+    parser.add_argument("--selftest", action="store_true", help="Run localized module self-tests")
     parser.add_argument(
         "--target",
         type=str,
-        required=True,
+        default="",
         help="Path to a stem folder (while combining stems) OR a Master Mix .wav file",
     )
     parser.add_argument("--dest", type=str, default=None, help="Optional destination root folder")
     parser.add_argument("--api-key", type=str, default="", help="Optional Gemini API Key (saves to config)")
     parser.add_argument("--no-reglue", action="store_true", help="Disable automatic post-render Master re-glue")
     args = parser.parse_args()
+
+    if args.selftest:
+        sys.exit(0 if run_selftest() else 1)
+
+    if not args.target:
+        parser.error("--target is required unless --selftest is specified")
 
     if args.api_key:
         load_or_save_gemini_key(args.api_key)
