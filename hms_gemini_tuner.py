@@ -322,9 +322,19 @@ def extract_audio_snippet_and_telemetry(target_path, clip_duration_sec=12.0, log
         preview_sr = None
         max_preview_frames = 0
 
-        for root, _, files in os.walk(norm_path):
+        scanned_wavs = 0
+        max_scan_wavs = 18
+        for root, dirs, files in os.walk(norm_path):
+            # Guard against accidentally scanning deep multi-song archive trees
+            rel_depth = os.path.relpath(root, norm_path).count(os.sep) if root != norm_path else 0
+            if rel_depth >= 2:
+                dirs[:] = []
+                continue
+            dirs[:] = [d for d in sorted(dirs) if d != "_HMS_Rollback_Vault"]
             parent_folder = os.path.basename(root)
             for fname in sorted(files):
+                if scanned_wavs >= max_scan_wavs:
+                    break
                 upper_f = fname.upper()
                 if not upper_f.endswith(".WAV"):
                     continue
@@ -335,6 +345,9 @@ def extract_audio_snippet_and_telemetry(target_path, clip_duration_sec=12.0, log
                     continue
 
                 wav_path = os.path.join(root, fname)
+                if not os.path.isfile(wav_path) or os.path.getsize(wav_path) <= 0:
+                    continue
+                scanned_wavs += 1
                 bus_cat = _classify_stem_bus(fname, parent_folder)
                 buf, sr = _read_wav_stereo_float32(wav_path)
                 metrics = _compute_buffer_metrics(buf, sr)

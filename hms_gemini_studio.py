@@ -587,6 +587,7 @@ def query_gemini_json_interactions(
     audio_mime_type: str = "audio/wav",
     system_instruction: str = "",
     previous_interaction_id: Optional[str] = None,
+    thinking_level: str = "low",
     models: Sequence[str] = GEMINI_FREE_TIER_MODELS,
     client_factory: Callable[[str], Any] = build_gemini_client,
     log_callback: Callable[[str], None] = print,
@@ -640,6 +641,15 @@ def query_gemini_json_interactions(
                 kwargs["system_instruction"] = system_instruction
             if previous_interaction_id:
                 kwargs["previous_interaction_id"] = previous_interaction_id
+            if thinking_level:
+                # Gemini 4 Hydrogen defaults to "high" (slow); "low" cuts latency dramatically.
+                # Flash-Lite 3.x models support "minimal" (not supported on Gemini 4).
+                eff_level = (
+                    thinking_level
+                    if model_name.startswith("gemini-4-")
+                    else ("minimal" if thinking_level == "low" else thinking_level)
+                )
+                kwargs["generation_config"] = {"thinking_level": eff_level}
 
             log_callback(
                 f"[RUN] Gemini Interactions API ({model_name}"
@@ -697,6 +707,9 @@ def verify_gemini_interactions_connection(
             interaction = client.interactions.create(
                 model=model_name,
                 input="Reply with only the word OK.",
+                generation_config={
+                    "thinking_level": "low" if model_name.startswith("gemini-4-") else "minimal"
+                },
                 store=False,
             )
             reply = (_extract_interaction_text(interaction) or "OK")[:30]
