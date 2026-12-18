@@ -204,6 +204,7 @@ class HMSWebDawBridge:
         self.gemini_tuner = None
         self.gemini_studio = None
         self.lyric_extractor = None
+        self.master_qc = None
         self.ai_bridge = None
         self.mp_mod = None
         self.batch_mod = None
@@ -224,6 +225,7 @@ class HMSWebDawBridge:
             ("gemini_tuner", "hms_gemini_tuner", False),
             ("gemini_studio", "hms_gemini_studio", False),
             ("lyric_extractor", "hms_lyric_extractor", False),
+            ("master_qc", "hms_master_qc", False),
             ("ai_bridge", "hms_ai_api_bridge", False),
             ("mp_mod", "hms_stem_engine", False),
             ("batch_mod", "hms_batch_master", False),
@@ -265,6 +267,7 @@ class HMSWebDawBridge:
                 "batch_engine_loaded": self.batch_mod is not None,
                 "gemini_studio_loaded": self.gemini_studio is not None,
                 "lyric_extractor_loaded": self.lyric_extractor is not None,
+                "master_qc_loaded": self.master_qc is not None,
                 "active_song_dir": self.active_song_dir,
                 "vst3_status": {k: bool(v) for k, v in vst3_map.items()},
                 "has_mvsep_token": bool(mv_tok),
@@ -1611,10 +1614,45 @@ def _attach_verify_api_keys_to_bridge():
             print(f"[ERROR] HMSWebDawBridge.extract_vocal_lyrics failed:\n{err}")
             return {"status": "error", "message": err}
 
+    def run_master_qc_gate(self, payload=None):
+        """Evaluate single master or EP Batch folder via Gemini Decisions API (gemini-decision-2)."""
+        import json as _json
+        import traceback as _tb
+        try:
+            if isinstance(payload, str):
+                payload = _json.loads(payload)
+            payload = payload or {}
+            mod = self.master_qc
+            if mod is None:
+                import hms_master_qc as mod
+                self.master_qc = mod
+            target_path = str(
+                payload.get("target_path")
+                or payload.get("song_dir")
+                or self.active_song_dir
+                or ACTIVE_SONG_DIR
+                or ""
+            ).strip()
+            log_cb = self._push_ui_log if hasattr(self, "_push_ui_log") else print
+            return mod.run_master_qc_gate(
+                target_path=target_path,
+                batch_mode=bool(payload.get("batch_mode", False)),
+                api_key=str(payload.get("gemini_api_key") or payload.get("api_key") or "").strip(),
+                save_report=bool(payload.get("save_report", True)),
+                update_batch_manifest=bool(payload.get("update_batch_manifest", True)),
+                offline_only=bool(payload.get("offline_only", False)),
+                log_callback=log_cb,
+            )
+        except Exception:
+            err = _tb.format_exc()
+            print(f"[ERROR] HMSWebDawBridge.run_master_qc_gate failed:\n{err}")
+            return {"status": "error", "message": err, "tracks": []}
+
     HMSWebDawBridge.generate_gemini_mix_advisor = generate_gemini_mix_advisor
     HMSWebDawBridge.chat_gemini_mix_coach = chat_gemini_mix_coach
     HMSWebDawBridge.reset_gemini_coach_session = reset_gemini_coach_session
     HMSWebDawBridge.extract_vocal_lyrics = extract_vocal_lyrics
+    HMSWebDawBridge.run_master_qc_gate = run_master_qc_gate
 
 
 _attach_verify_api_keys_to_bridge()
@@ -2276,6 +2314,9 @@ def run_selftest() -> bool:
 
             lyric_res = b.extract_vocal_lyrics({"target_path": str(stem_path), "offline_only": True})
             assert lyric_res.get("status") == "needs_key" and lyric_res.get("vocal_file")
+
+            qc_res = b.run_master_qc_gate({"target_path": str(stem_path), "batch_mode": False, "offline_only": True, "save_report": False})
+            assert qc_res.get("status") == "ok" and qc_res.get("overall_verdict") in ("PASS", "REVIEW", "FAIL")
 
         blocked = b.start_mvsep_separation({"sep_type": 26, "output_format": 1, "free_tier_safe": True})
         assert blocked.get("status") == "error" and "Free-Tier Safe Mode" in blocked.get("message", "")

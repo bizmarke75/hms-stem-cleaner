@@ -671,6 +671,9 @@ class _HMSRequestHandler(BaseHTTPRequestHandler):
         if clean_path == "/api/gemini/lyrics":
             self._send_json(200, b.extract_vocal_lyrics(req))
             return
+        if clean_path == "/api/gemini/qc":
+            self._send_json(200, b.run_master_qc_gate(req))
+            return
 
         # DSP cleanup & actions
         if clean_path in ("/api/run_action", "/api/clean"):
@@ -771,6 +774,7 @@ def run_selftest() -> bool:
             assert "HMS_EP_BATCH_PANEL_V1_START" in r_ui.text
             assert "HMS_GEMINI_MIX_COACH_V1_START" in r_ui.text
             assert "HMS_LYRIC_EXTRACTOR_V1_START" in r_ui.text
+            assert "HMS_MASTER_QC_GATE_V1_START" in r_ui.text
 
             r_list = requests.get(f"{base}/api/list_song_wavs", params={"song_dir": str(stem_dir)}, timeout=5)
             assert r_list.status_code == 200 and r_list.json().get("count") == 1
@@ -826,6 +830,13 @@ def run_selftest() -> bool:
                 timeout=5,
             )
             assert r_lyrics.status_code == 200 and r_lyrics.json().get("status") == "needs_key"
+
+            r_qc = requests.post(
+                f"{base}/api/gemini/qc",
+                json={"target_path": str(stem_dir), "batch_mode": False, "offline_only": True, "save_report": False},
+                timeout=5,
+            )
+            assert r_qc.status_code == 200 and r_qc.json().get("status") == "ok" and r_qc.json().get("overall_verdict") in ("PASS", "REVIEW", "FAIL")
 
             r_404 = requests.get(f"{base}/api/does-not-exist", timeout=5)
             assert r_404.status_code == 404
