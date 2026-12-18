@@ -574,11 +574,15 @@ def request_gemini_live_tuning(
             f"Telemetry & Baseline JSON: {json.dumps(telemetry_clean)}\n\n"
             "Tune the mix parameters on the fly so vocals sit naturally inside the band without "
             "slapback echo or harshness, and centered acoustic guitars or solos are never hollowed out.\n"
-            "Keep values within safe HMS boundaries: "
-            "bus_weights (Vocals 0.75..1.35, Rhythm 0.75..1.15, Music 0.65..1.10), "
-            "vocal_gate_db (-42.0..-22.0), mjuc_compress (8.0..26.0), mjuc_makeup (0.5..3.5), "
-            "chow_rhythm_drive (0.15..0.55), nova_music_pocket_db (-4.5..-1.0), "
-            "and suno_tags under 200 chars."
+            "Return strictly valid JSON with these exact keys:\n"
+            '  "mix_style": "acoustic" or "heavy",\n'
+            '  "bus_weights": {"Vocals": float (0.75..1.35), "Rhythm": float (0.75..1.15), "Music": float (0.65..1.10)},\n'
+            '  "vocal_gate_db": float (-42.0..-22.0),\n'
+            '  "vst_overrides": {"mjuc_compress": float (8.0..26.0), "mjuc_makeup": float (0.5..3.5), '
+            '"chow_rhythm_drive": float (0.15..0.55), "nova_music_pocket_db": float (-4.5..-1.0)},\n'
+            '  "needs_master_reglue": bool,\n'
+            '  "ai_notes": ["concise reason 1", "concise reason 2"],\n'
+            '  "suno_tags": "comma-separated Suno v6 style tags under 200 chars"'
         )
 
         audio_b64 = str(telemetry_payload.get("inline_audio_b64") or "")
