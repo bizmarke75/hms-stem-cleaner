@@ -202,6 +202,7 @@ class HMSWebDawBridge:
         self.hms_app = None
         self.json_mgr = None
         self.gemini_tuner = None
+        self.gemini_studio = None
         self.ai_bridge = None
         self.mp_mod = None
         self.batch_mod = None
@@ -220,6 +221,7 @@ class HMSWebDawBridge:
             ("hms_app", "hms_stem_cleaner_app", True),
             ("json_mgr", "hms_mix_json_manager", False),
             ("gemini_tuner", "hms_gemini_tuner", False),
+            ("gemini_studio", "hms_gemini_studio", False),
             ("ai_bridge", "hms_ai_api_bridge", False),
             ("mp_mod", "hms_stem_engine", False),
             ("batch_mod", "hms_batch_master", False),
@@ -259,6 +261,7 @@ class HMSWebDawBridge:
                 "multipass_loaded": self.mp_mod is not None,
                 "stem_engine_loaded": self.mp_mod is not None,
                 "batch_engine_loaded": self.batch_mod is not None,
+                "gemini_studio_loaded": self.gemini_studio is not None,
                 "active_song_dir": self.active_song_dir,
                 "vst3_status": {k: bool(v) for k, v in vst3_map.items()},
                 "has_mvsep_token": bool(mv_tok),
@@ -1487,6 +1490,87 @@ def _attach_verify_api_keys_to_bridge():
 
     HMSWebDawBridge.verify_api_keys = verify_api_keys
 
+    def generate_gemini_mix_advisor(self, payload=None):
+        """Generate a Gemini 4 multimodal Mix Critique, Suno v6 tags, and Coach session."""
+        import json as _json
+        import traceback as _tb
+        try:
+            if isinstance(payload, str):
+                payload = _json.loads(payload)
+            payload = payload or {}
+            studio = self.gemini_studio
+            if studio is None:
+                import hms_gemini_studio as studio
+                self.gemini_studio = studio
+            mix_payload = payload.get("mix_payload") if isinstance(payload.get("mix_payload"), dict) else {}
+            song_dir = str(
+                payload.get("song_dir")
+                or mix_payload.get("song_dir")
+                or self.active_song_dir
+                or ACTIVE_SONG_DIR
+                or ""
+            ).strip()
+            log_cb = self._push_ui_log if hasattr(self, "_push_ui_log") else print
+            return studio.create_mix_advisor_report(
+                song_dir=song_dir,
+                mix_payload=mix_payload,
+                api_key=str(payload.get("gemini_api_key") or payload.get("api_key") or "").strip(),
+                include_audio=bool(payload.get("include_audio", True)),
+                save_report=bool(payload.get("save_report", True)),
+                offline_only=bool(payload.get("offline_only", False)),
+                log_callback=log_cb,
+            )
+        except Exception:
+            err = _tb.format_exc()
+            print(f"[ERROR] HMSWebDawBridge.generate_gemini_mix_advisor failed:\n{err}")
+            return {"status": "error", "message": err}
+
+    def chat_gemini_mix_coach(self, payload=None):
+        """Send a stateful multi-turn follow-up message to the Gemini 4 Mix Coach."""
+        import json as _json
+        import traceback as _tb
+        try:
+            if isinstance(payload, str):
+                payload = _json.loads(payload)
+            payload = payload or {}
+            studio = self.gemini_studio
+            if studio is None:
+                import hms_gemini_studio as studio
+                self.gemini_studio = studio
+            mix_payload = payload.get("mix_payload") if isinstance(payload.get("mix_payload"), dict) else {}
+            log_cb = self._push_ui_log if hasattr(self, "_push_ui_log") else print
+            return studio.send_mix_coach_followup(
+                message=str(payload.get("message") or "").strip(),
+                session_id=str(payload.get("session_id") or "").strip(),
+                mix_payload=mix_payload,
+                api_key=str(payload.get("gemini_api_key") or payload.get("api_key") or "").strip(),
+                offline_only=bool(payload.get("offline_only", False)),
+                log_callback=log_cb,
+            )
+        except Exception:
+            err = _tb.format_exc()
+            print(f"[ERROR] HMSWebDawBridge.chat_gemini_mix_coach failed:\n{err}")
+            return {"status": "error", "message": err}
+
+    def reset_gemini_coach_session(self, payload=None):
+        """Clear an active Gemini 4 Mix Coach conversation session."""
+        import json as _json
+        try:
+            if isinstance(payload, str):
+                payload = _json.loads(payload)
+            payload = payload or {}
+            studio = self.gemini_studio
+            if studio is None:
+                import hms_gemini_studio as studio
+                self.gemini_studio = studio
+            return studio.reset_coach_session(str(payload.get("session_id") or "").strip())
+        except Exception as exc:
+            return {"status": "error", "message": str(exc)}
+
+    HMSWebDawBridge.generate_gemini_mix_advisor = generate_gemini_mix_advisor
+    HMSWebDawBridge.chat_gemini_mix_coach = chat_gemini_mix_coach
+    HMSWebDawBridge.reset_gemini_coach_session = reset_gemini_coach_session
+
 
 _attach_verify_api_keys_to_bridge()
 # === END_HMS_DAW_VERIFY_API_BRIDGE_PATCH ===
@@ -2127,6 +2211,23 @@ def run_selftest() -> bool:
             cred_res = b.save_credentials({"mvsep_api_token": "tok_test_123456", "gemini_api_key": "gem_test_123456", "config_path": str(tmp_cfg)})
             assert cred_res.get("status") == "ok" and tmp_cfg.is_file() and tmp_cfg.stat().st_size > 0
             assert not list(stem_path.glob("*.tmp"))
+
+            # Gemini 4 Live Mix Coach bridge check (offline-isolated)
+            adv_res = b.generate_gemini_mix_advisor({
+                "song_dir": str(stem_path),
+                "mix_payload": {"mix_style": "heavy", "vocal_gate_db": -33.0},
+                "include_audio": False,
+                "save_report": True,
+                "offline_only": True,
+            })
+            assert adv_res.get("status") == "ok" and adv_res.get("session_id")
+            coach_res = b.chat_gemini_mix_coach({
+                "session_id": adv_res["session_id"],
+                "message": "Fix low end mud",
+                "offline_only": True,
+            })
+            assert coach_res.get("status") == "ok" and coach_res.get("has_lever_changes") is True
+            assert b.reset_gemini_coach_session({"session_id": adv_res["session_id"]}).get("status") == "ok"
 
         blocked = b.start_mvsep_separation({"sep_type": 26, "output_format": 1, "free_tier_safe": True})
         assert blocked.get("status") == "error" and "Free-Tier Safe Mode" in blocked.get("message", "")
