@@ -263,12 +263,22 @@ def resolve_gemini_api_key(
     return ""
 
 
-def build_gemini_client(api_key: str, timeout_ms: int = 60_000) -> Any:
+def build_gemini_client(
+    api_key: str,
+    timeout_ms: int = 25_000,
+    max_attempts: int = 1,
+) -> Any:
     """Instantiate the official ``google.genai.Client`` for the Interactions API.
+
+    Configures a bounded per-request timeout and disables silent multi-attempt SDK
+    retries by default (``attempts=1``) so rate limits (HTTP 429) or stalled Deep
+    model calls fail over immediately to the next Free-Tier model in the chain
+    without hanging for minutes or burning daily quota.
 
     Parameters:
         api_key: Valid Google AI Studio Gemini API key.
-        timeout_ms: HTTP request timeout in milliseconds.
+        timeout_ms: HTTP request timeout in milliseconds (default 25,000 ms).
+        max_attempts: Total SDK attempts per request (default 1 = fail fast).
 
     Returns:
         Configured ``google.genai.Client`` instance.
@@ -277,8 +287,35 @@ def build_gemini_client(api_key: str, timeout_ms: int = 60_000) -> Any:
 
     return genai.Client(
         api_key=api_key,
-        http_options={"timeout": timeout_ms},
+        http_options={
+            "timeout": int(timeout_ms),
+            "retry_options": {"attempts": max(1, int(max_attempts))},
+        },
     )
+
+
+def _format_gemini_failover_notice(
+    model_name: str,
+    exc: Exception,
+    elapsed_sec: float,
+    next_model: str = "",
+) -> str:
+    """Format a concise, actionable log message when a Gemini model fails over."""
+    err_str = str(exc or "")
+    err_upper = err_str.upper()
+    if "429" in err_upper or "TOO_MANY_REQUESTS" in err_upper or "RATE LIMIT" in err_upper or "QUOTA" in err_upper:
+        reason = "Free-Tier rate/daily quota limit (HTTP 429)"
+    elif "TIMEOUT" in err_upper or "TIMED OUT" in err_upper or isinstance(exc, TimeoutError):
+        reason = f"timed out after {elapsed_sec:.1f}s"
+    elif "503" in err_upper or "UNAVAILABLE" in err_upper or "OVERLOADED" in err_upper:
+        reason = "service busy/unavailable (HTTP 503)"
+    else:
+        short_err = err_str.splitlines()[0][:140] if err_str else type(exc).__name__
+        reason = f"failed after {elapsed_sec:.1f}s ({short_err})"
+
+    if next_model:
+        return f"[INFO] {model_name} {reason} -> failing over immediately to {next_model}..."
+    return f"[INFO] {model_name} {reason}."
 
 
 def _extract_interaction_text(interaction: Any) -> str:
@@ -608,6 +645,7 @@ def query_gemini_json_interactions(
     system_instruction: str = "",
     previous_interaction_id: Optional[str] = None,
     thinking_level: str = "low",
+    request_timeout_sec: float = 25.0,
     models: Sequence[str] = GEMINI_FREE_TIER_MODELS,
     client_factory: Callable[[str], Any] = build_gemini_client,
     log_callback: Callable[[str], None] = print,
@@ -622,6 +660,8 @@ def query_gemini_json_interactions(
         audio_mime_type: Audio MIME type (default ``audio/wav``).
         system_instruction: Interaction-scoped system instruction (re-sent every turn).
         previous_interaction_id: Optional prior interaction ID for stateful multi-turn context.
+        thinking_level: Reasoning level (``low`` for Gemini 4, ``minimal`` for 3.x Flash-Lite).
+        request_timeout_sec: Wall-clock timeout budget in seconds per model attempt (default 25s).
         models: Ordered candidate models (defaults to Free-Tier Gemini 4 chain).
         client_factory: Factory returning a ``genai.Client`` (injectable for testing).
         log_callback: Status logger callback.
@@ -649,13 +689,16 @@ def query_gemini_json_interactions(
     # Intentionally omit deeply nested minItems/maxItems JSON grammars from response_format
     # because server-side grammar compilation adds 30-45s latency; Python validates & clamps below.
 
+    model_list = list(models)
     last_err = "No Gemini candidate models attempted."
-    for model_name in models:
+    for idx, model_name in enumerate(model_list):
+        t0 = time.perf_counter()
         try:
             kwargs: Dict[str, Any] = {
                 "model": model_name,
                 "input": input_payload,
                 "response_format": response_format,
+                "timeout": float(request_timeout_sec),
             }
             if system_instruction:
                 kwargs["system_instruction"] = system_instruction
@@ -674,14 +717,17 @@ def query_gemini_json_interactions(
             log_callback(
                 f"[RUN] Gemini Interactions API ({model_name}"
                 f"{', +audio' if audio_b64 else ''}"
-                f"{', stateful turn' if previous_interaction_id else ''})..."
+                f"{', stateful turn' if previous_interaction_id else ''}, "
+                f"timeout={int(request_timeout_sec)}s)..."
             )
             interaction = client.interactions.create(**kwargs)
+            elapsed_sec = time.perf_counter() - t0
             raw_text = _extract_interaction_text(interaction)
             if not raw_text:
                 raise RuntimeError(f"{model_name} returned empty output_text")
 
             parsed = _parse_json_object(raw_text)
+            log_callback(f"[INFO] Gemini response received from {model_name} in {elapsed_sec:.2f}s.")
             return {
                 "data": parsed,
                 "raw_text": raw_text,
@@ -689,13 +735,17 @@ def query_gemini_json_interactions(
                 "interaction_id": str(getattr(interaction, "id", "") or ""),
             }
         except Exception as exc:
+            elapsed_sec = time.perf_counter() - t0
             last_err = f"{model_name}: {exc}"
-            logger.warning("Gemini interaction attempt failed for %s: %s", model_name, exc)
+            logger.warning("Gemini interaction attempt failed for %s after %.2fs: %s", model_name, elapsed_sec, exc)
             err_upper = str(exc).upper()
-            if "401" in err_upper or "API_KEY_INVALID" in err_upper or "UNAUTHENTICATED" in err_upper:
-                break
-            # If previous_interaction_id is invalid/expired, don't loop across models with the stale ID
-            if previous_interaction_id and ("PREVIOUS_INTERACTION" in err_upper or "NOT_FOUND" in err_upper):
+            is_auth_err = "401" in err_upper or "API_KEY_INVALID" in err_upper or "UNAUTHENTICATED" in err_upper
+            is_stale_id = bool(
+                previous_interaction_id and ("PREVIOUS_INTERACTION" in err_upper or "NOT_FOUND" in err_upper)
+            )
+            next_model = "" if (is_auth_err or is_stale_id or idx + 1 >= len(model_list)) else model_list[idx + 1]
+            log_callback(_format_gemini_failover_notice(model_name, exc, elapsed_sec, next_model=next_model))
+            if is_auth_err or is_stale_id:
                 break
             continue
 
@@ -704,10 +754,15 @@ def query_gemini_json_interactions(
 
 def verify_gemini_interactions_connection(
     api_key: str,
-    models: Sequence[str] = GEMINI_FREE_TIER_MODELS,
+    models: Sequence[str] = GEMINI_FAST_FREE_TIER_MODELS,
     client_factory: Callable[[str], Any] = build_gemini_client,
 ) -> Dict[str, Any]:
-    """Perform a lightweight live handshake against the Gemini 4 Interactions API."""
+    """Perform a lightweight live handshake against the Gemini Interactions API.
+
+    Defaults to ``GEMINI_FAST_FREE_TIER_MODELS`` (``gemini-3.5-flash-lite`` first)
+    so startup API checks complete in <1s without consuming the 20 RPD Free-Tier
+    quota on ``gemini-4-hydrogen``.
+    """
     clean_key = (api_key or "").strip()
     if not clean_key or "YourActualKey" in clean_key or "PASTE_" in clean_key.upper():
         return {
@@ -730,6 +785,7 @@ def verify_gemini_interactions_connection(
                 generation_config={
                     "thinking_level": "low" if model_name.startswith("gemini-4-") else "minimal"
                 },
+                timeout=12.0,
                 store=False,
             )
             reply = (_extract_interaction_text(interaction) or "OK")[:30]
@@ -1202,9 +1258,37 @@ def run_selftest() -> bool:
             _write_test_wav(song_dir / "song_drums.wav")
             cfg_path = tmp_dir / "empty_cfg.json"
 
-            # 1. Verify handshake helper
+            # 1. Verify handshake helper defaults to Fast chain + fail-fast client config
             ping = verify_gemini_interactions_connection("AIzaTestMockKey123456", client_factory=_FakeClient)
-            assert ping["ok"] is True and ping["model"] == "gemini-4-hydrogen", ping
+            assert ping["ok"] is True and ping["model"] == "gemini-3.5-flash-lite", ping
+
+            real_client = build_gemini_client("AIzaTestMockKey123456")
+            sdk_cfg = real_client.interactions.sdk_configuration
+            assert sdk_cfg.timeout_ms == 25_000, sdk_cfg.timeout_ms
+            assert getattr(sdk_cfg.retry_config, "max_retries", None) == 0, sdk_cfg.retry_config
+
+            # 1b. Verify immediate 429 failover from gemini-4-hydrogen -> gemini-3.5-flash-lite
+            failover_logs: List[str] = []
+
+            class _RateLimitedInteractionsAPI:
+                def create(self, **kwargs: Any) -> _FakeInteraction:
+                    if kwargs.get("model") == "gemini-4-hydrogen":
+                        raise RuntimeError("HTTP 429 too_many_requests: limit 20 requests per day")
+                    return _FakeInteraction("int_failover", json.dumps({"ok": True}))
+
+            class _RateLimitedClient:
+                def __init__(self, _key: str) -> None:
+                    self.interactions = _RateLimitedInteractionsAPI()
+
+            fo_res = query_gemini_json_interactions(
+                prompt_text="Check mix",
+                api_key="AIzaTestMockKey123456",
+                models=GEMINI_FREE_TIER_MODELS,
+                client_factory=_RateLimitedClient,
+                log_callback=failover_logs.append,
+            )
+            assert fo_res["model"] == "gemini-3.5-flash-lite", fo_res
+            assert any("HTTP 429" in line and "gemini-3.5-flash-lite" in line for line in failover_logs), failover_logs
 
             # 2. Verify multimodal Turn 1 advisor + atomic report write
             advisor = create_mix_advisor_report(

@@ -432,6 +432,7 @@ class HMSWebDawBridge:
                 res = self.gemini_tuner.run_on_the_fly_gemini_mix_loop(
                     target_path=song_dir,
                     dest_root=dest_root,
+                    log_callback=self._push_ui_log if hasattr(self, "_push_ui_log") else print,
                     preferred_model=model_mode,
                 )
                 return {"status": "ok", "mode": "gemini_tune", "model_mode": model_mode, "result": res}
