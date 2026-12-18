@@ -1906,6 +1906,48 @@
       </section>
       <!-- HMS_LYRIC_EXTRACTOR_V1_END -->
 
+      <!-- Free-Tier Automated Master & EP Batch QC Gate (Gemini Decisions API) -->
+      <!-- HMS_MASTER_QC_GATE_V1_START -->
+      <section id="gemini-master-qc-section" class="rack-panel rounded-xl p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5 mb-3">
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <h3 class="font-mono font-bold text-xs text-amber-300">
+                <i class="fa-solid fa-shield-halved mr-1.5"></i>AUTOMATED MASTER &amp; EP BATCH QC GATE
+              </h3>
+              <span id="master-qc-badge" class="px-2 py-0.5 rounded bg-amber-950/70 border border-amber-500/40 text-amber-200 font-mono text-[10px]">
+                gemini-decision-2 • 0 Output Tokens • Free Tier
+              </span>
+            </div>
+            <p class="text-[11px] text-slate-400 font-mono mt-0.5">
+              Evaluates rendered masters or an entire EP batch in one parallel forward pass across vocal clarity, sibilance, diffusion bleed, low-end mud, primary fix bus, and 1–5 release readiness.
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <label class="flex items-center gap-1.5 text-[11px] font-mono text-slate-300 bg-[#090b10] px-2.5 py-1.5 rounded-lg border border-slate-800 cursor-pointer select-none">
+              <input id="master-qc-batch-chk" type="checkbox" class="accent-amber-400" />
+              <span>Scan Entire EP Batch Folder</span>
+            </label>
+            <button id="btn-run-master-qc" onclick="runMasterQcGateFromUI()" class="studio-btn px-3.5 py-1.5 rounded-lg bg-amber-600/30 hover:bg-amber-600/45 border border-amber-400/60 text-amber-200 font-mono font-bold text-xs">
+              <i class="fa-solid fa-clipboard-check mr-1"></i>Run Master QC Gate
+            </button>
+          </div>
+        </div>
+
+        <div id="master-qc-summary" class="mb-3 px-3 py-2 rounded-lg bg-[#090b10] border border-slate-800 font-mono text-xs text-slate-400">
+          Select a rendered Master WAV, song folder, or EP Batch output folder, then click <strong class="text-amber-300">Run Master QC Gate</strong>.
+        </div>
+
+        <div id="master-qc-results-grid" class="space-y-2.5 font-mono text-xs">
+          <!-- Track QC cards injected dynamically -->
+        </div>
+
+        <div id="master-qc-footer" class="text-[11px] font-mono text-slate-500 mt-2">
+          Saves <code class="text-slate-300">*_MASTER_QC_REPORT.json</code> atomically and automatically enriches <code class="text-slate-300">EP_BATCH_MANIFEST.json</code> when present.
+        </div>
+      </section>
+      <!-- HMS_MASTER_QC_GATE_V1_END -->
+
     </div>
     <!-- HMS_GEMINI_MIX_COACH_V1_END -->
 
@@ -5199,6 +5241,116 @@
         if (btn) {
           btn.disabled = false;
           btn.innerHTML = '<i class="fa-solid fa-closed-captioning mr-1"></i>Extract Synced Lyrics';
+        }
+      }
+    }
+
+    let masterQcBusy = false;
+
+    function formatQcVerdictBadge(verdict) {
+      if (verdict === 'PASS') {
+        return '<span class="px-2 py-0.5 rounded bg-emerald-950/80 border border-emerald-400/60 text-emerald-300 font-bold text-[10px]">PASS</span>';
+      }
+      if (verdict === 'FAIL') {
+        return '<span class="px-2 py-0.5 rounded bg-rose-950/80 border border-rose-400/60 text-rose-300 font-bold text-[10px]">FAIL</span>';
+      }
+      return '<span class="px-2 py-0.5 rounded bg-amber-950/80 border border-amber-400/60 text-amber-300 font-bold text-[10px]">REVIEW</span>';
+    }
+
+    function formatQcBusLabel(busCode) {
+      const map = {
+        none_release_ready: 'None (Release Ready)',
+        vocals_box: 'Green Vocal Box',
+        rhythm_box: 'Red Rhythm Box',
+        music_box: 'Blue Music Box'
+      };
+      return map[busCode] || String(busCode || 'n/a');
+    }
+
+    async function runMasterQcGateFromUI() {
+      if (masterQcBusy) return;
+      const btn = document.getElementById('btn-run-master-qc');
+      const badge = document.getElementById('master-qc-badge');
+      const summaryEl = document.getElementById('master-qc-summary');
+      const gridEl = document.getElementById('master-qc-results-grid');
+      const footerEl = document.getElementById('master-qc-footer');
+      const batchMode = Boolean(document.getElementById('master-qc-batch-chk')?.checked);
+      const geminiKeyInput = (document.getElementById('input-gemini-key')?.value || '').trim();
+      const mixPayload = buildCurrentMixPayload();
+      const targetPath = (mixPayload.song_dir || mixPayload.dest_root || '').trim();
+
+      masterQcBusy = true;
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i>Scoring Master QC...';
+      }
+      if (badge) badge.textContent = 'Running gemini-decision-2...';
+
+      try {
+        const res = await callGeminiStudioBackend('run_master_qc_gate', '/api/gemini/qc', {
+          target_path: targetPath,
+          batch_mode: batchMode,
+          gemini_api_key: geminiKeyInput,
+          save_report: true,
+          update_batch_manifest: true
+        });
+
+        if (!res || res.status !== 'ok') {
+          throw new Error((res && res.message) || 'Master QC Gate failed');
+        }
+
+        const counts = res.counts || { PASS: 0, REVIEW: 0, FAIL: 0 };
+        const srcLabel = (res.sources || []).join(', ') || 'local-dsp-qc';
+        if (badge) {
+          badge.textContent = `${srcLabel} • ${res.overall_verdict}`;
+        }
+        if (summaryEl) {
+          summaryEl.innerHTML = `${formatQcVerdictBadge(res.overall_verdict)} <span class="ml-2 text-slate-200">Avg Readiness: <strong class="text-amber-300">${res.average_score_5}/5.0</strong></span> • <span class="text-emerald-300">PASS: ${counts.PASS || 0}</span> • <span class="text-amber-300">REVIEW: ${counts.REVIEW || 0}</span> • <span class="text-rose-300">FAIL: ${counts.FAIL || 0}</span>`;
+        }
+        if (gridEl) {
+          gridEl.innerHTML = (res.tracks || []).map((t) => {
+            const c = t.checks || {};
+            const pct = (obj) => `${Math.round(((obj && obj.probability) || 0) * 100)}%`;
+            const reasonsHtml = (t.reasons || []).map((r) => `<li>${escapeGeminiHtml(r)}</li>`).join('');
+            return `
+              <div class="p-3 rounded-lg bg-[#090b10] border border-slate-800">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                  <div class="flex items-center gap-2">
+                    ${formatQcVerdictBadge(t.verdict)}
+                    <strong class="text-slate-100">${escapeGeminiHtml(t.track_name || 'Track')}</strong>
+                    <span class="text-[10px] text-slate-500">(${escapeGeminiHtml(t.source || '')})</span>
+                  </div>
+                  <div class="text-[11px]">
+                    Score: <strong class="text-amber-300">${t.release_score_5}/5.0</strong> • Priority Bus: <strong class="text-sky-300">${escapeGeminiHtml(formatQcBusLabel(t.primary_fix_bus))}</strong>
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] my-2">
+                  <div class="px-2 py-1 rounded bg-[#11151f] border border-slate-800">Vocal Clarity: <strong class="text-emerald-300">${pct(c.vocal_clarity)}</strong></div>
+                  <div class="px-2 py-1 rounded bg-[#11151f] border border-slate-800">Harshness Risk: <strong class="text-amber-300">${pct(c.harsh_sibilance)}</strong></div>
+                  <div class="px-2 py-1 rounded bg-[#11151f] border border-slate-800">Bleed Risk: <strong class="text-purple-300">${pct(c.diffusion_bleed)}</strong></div>
+                  <div class="px-2 py-1 rounded bg-[#11151f] border border-slate-800">Low-End Mud: <strong class="text-rose-300">${pct(c.low_end_mud)}</strong></div>
+                </div>
+                <ul class="list-disc pl-4 text-[11px] text-slate-400 space-y-0.5">${reasonsHtml}</ul>
+              </div>
+            `;
+          }).join('');
+        }
+        if (footerEl) {
+          const extras = [];
+          if (res.report_path) extras.push(`Saved report -> <code class="text-emerald-300">${escapeGeminiHtml(res.report_path)}</code>`);
+          if (res.manifest_updated) extras.push('<span class="text-amber-300">EP_BATCH_MANIFEST.json updated</span>');
+          footerEl.innerHTML = extras.join(' • ') || 'Master QC Gate complete.';
+        }
+        logConsole(`[SUCCESS] Master QC Gate (${srcLabel}): ${res.overall_verdict} (${res.average_score_5}/5.0 across ${(res.tracks || []).length} track(s)).`);
+      } catch (err) {
+        if (badge) badge.textContent = 'QC Gate Error';
+        if (summaryEl) summaryEl.textContent = `Master QC Gate failed: ${err.message || err}`;
+        logConsole(`[ERROR] Master QC Gate failed: ${err.message || err}`);
+      } finally {
+        masterQcBusy = false;
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="fa-solid fa-clipboard-check mr-1"></i>Run Master QC Gate';
         }
       }
     }
