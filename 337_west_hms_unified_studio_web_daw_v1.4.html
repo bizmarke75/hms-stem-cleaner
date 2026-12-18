@@ -1847,6 +1847,65 @@
         </div>
       </section>
 
+      <!-- Free-Tier Vocal Stem Lyric & Timing Extractor (Gemini Transcribe 1) -->
+      <!-- HMS_LYRIC_EXTRACTOR_V1_START -->
+      <section id="gemini-lyric-extractor-section" class="rack-panel rounded-xl p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5 mb-3">
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <h3 class="font-mono font-bold text-xs text-emerald-300">
+                <i class="fa-solid fa-microphone-lines mr-1.5"></i>VOCAL STEM LYRIC &amp; TIMING EXTRACTOR (LRC / SRT / REAPER CSV)
+              </h3>
+              <span id="lyric-extractor-badge" class="px-2 py-0.5 rounded bg-emerald-950/70 border border-emerald-500/40 text-emerald-200 font-mono text-[10px]">
+                gemini-transcribe-1 • Free Tier
+              </span>
+            </div>
+            <p class="text-[11px] text-slate-400 font-mono mt-0.5">
+              Auto-locates your song&apos;s <code class="text-emerald-300">Vocals</code> stem, extracts word-level timestamps &amp; lead/backing speaker tags, and atomically exports <code class="text-slate-300">.lrc</code>, <code class="text-slate-300">.srt</code>, and REAPER Regions CSV.
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <label class="flex items-center gap-1.5 text-[11px] font-mono text-slate-300 bg-[#090b10] px-2.5 py-1.5 rounded-lg border border-slate-800 cursor-pointer select-none">
+              <input id="lyric-diarize-chk" type="checkbox" checked class="accent-emerald-400" />
+              <span>Lead/Backing Diarization</span>
+            </label>
+            <select id="lyric-lang-select" class="bg-[#090b10] border border-slate-700 rounded-lg px-2 py-1.5 text-[11px] font-mono text-slate-200 focus:outline-none">
+              <option value="">Auto-Detect (93 langs)</option>
+              <option value="en-US">English (en-US)</option>
+              <option value="es-ES">Spanish (es-ES)</option>
+              <option value="de-DE">German (de-DE)</option>
+              <option value="fr-FR">French (fr-FR)</option>
+              <option value="ja-JP">Japanese (ja-JP)</option>
+            </select>
+            <button id="btn-extract-vocal-lyrics" onclick="extractVocalLyricsFromUI()" class="studio-btn px-3.5 py-1.5 rounded-lg bg-emerald-600/30 hover:bg-emerald-600/45 border border-emerald-400/60 text-emerald-200 font-mono font-bold text-xs">
+              <i class="fa-solid fa-closed-captioning mr-1"></i>Extract Synced Lyrics
+            </button>
+          </div>
+        </div>
+
+        <div id="lyric-extractor-stats" class="mb-2.5 px-3 py-2 rounded-lg bg-[#090b10] border border-slate-800 font-mono text-[11px] text-slate-400">
+          Select a song stems folder (or vocal WAV) and click <strong class="text-emerald-300">Extract Synced Lyrics</strong>.
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <div class="flex items-center gap-1 font-mono text-[10px]">
+            <button id="btn-lyric-tab-lrc" onclick="switchLyricPreviewTab('lrc')" class="px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold">LRC</button>
+            <button id="btn-lyric-tab-srt" onclick="switchLyricPreviewTab('srt')" class="px-2.5 py-1 rounded bg-slate-900 text-slate-400 border border-slate-700 hover:text-slate-200">SRT</button>
+            <button id="btn-lyric-tab-csv" onclick="switchLyricPreviewTab('csv')" class="px-2.5 py-1 rounded bg-slate-900 text-slate-400 border border-slate-700 hover:text-slate-200">REAPER CSV</button>
+          </div>
+          <button onclick="copyLyricPreview()" class="studio-btn px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono text-[10px]">
+            <i class="fa-solid fa-copy mr-1"></i>Copy Active Export
+          </button>
+        </div>
+
+        <textarea id="lyric-preview-box" rows="6" readonly placeholder="Synced LRC / SRT / REAPER Regions CSV output will appear here..." class="w-full bg-[#090b10] p-2.5 rounded-lg border border-slate-800 text-slate-200 font-mono text-xs focus:outline-none"></textarea>
+
+        <div id="lyric-exports-footer" class="text-[11px] font-mono text-slate-500 mt-2">
+          Exports save atomically inside your active song folder alongside your cleaned stems.
+        </div>
+      </section>
+      <!-- HMS_LYRIC_EXTRACTOR_V1_END -->
+
     </div>
     <!-- HMS_GEMINI_MIX_COACH_V1_END -->
 
@@ -5037,6 +5096,111 @@
       const badge = document.getElementById('gemini-coach-session-badge');
       if (badge) badge.textContent = 'Session: Idle';
       logConsole('[INFO] Reset Gemini 4 Mix Coach conversation session.');
+    }
+
+    let lyricExtractorState = {
+      activeTab: 'lrc',
+      lrc: '',
+      srt: '',
+      csv: '',
+      busy: false
+    };
+
+    function switchLyricPreviewTab(tab) {
+      lyricExtractorState.activeTab = tab;
+      const box = document.getElementById('lyric-preview-box');
+      if (box) {
+        box.value = tab === 'srt' ? lyricExtractorState.srt : (tab === 'csv' ? lyricExtractorState.csv : lyricExtractorState.lrc);
+      }
+      ['lrc', 'srt', 'csv'].forEach((k) => {
+        const b = document.getElementById(`btn-lyric-tab-${k}`);
+        if (!b) return;
+        b.className = k === tab
+          ? 'px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold'
+          : 'px-2.5 py-1 rounded bg-slate-900 text-slate-400 border border-slate-700 hover:text-slate-200';
+      });
+    }
+
+    function copyLyricPreview() {
+      const val = document.getElementById('lyric-preview-box')?.value || '';
+      if (!val) {
+        logConsole('[INFO] No lyric export text to copy yet.');
+        return;
+      }
+      navigator.clipboard?.writeText(val);
+      logConsole(`[SUCCESS] Copied ${lyricExtractorState.activeTab.toUpperCase()} lyric timing export to clipboard.`);
+    }
+
+    async function extractVocalLyricsFromUI() {
+      if (lyricExtractorState.busy) return;
+      const btn = document.getElementById('btn-extract-vocal-lyrics');
+      const badge = document.getElementById('lyric-extractor-badge');
+      const statsEl = document.getElementById('lyric-extractor-stats');
+      const footerEl = document.getElementById('lyric-exports-footer');
+      const diarize = Boolean(document.getElementById('lyric-diarize-chk')?.checked);
+      const langVal = (document.getElementById('lyric-lang-select')?.value || '').trim();
+      const geminiKeyInput = (document.getElementById('input-gemini-key')?.value || '').trim();
+      const mixPayload = buildCurrentMixPayload();
+      const targetPath = (mixPayload.song_dir || '').trim();
+
+      lyricExtractorState.busy = true;
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i>Transcribing Vocal Stem...';
+      }
+      if (badge) badge.textContent = 'Running gemini-transcribe-1...';
+
+      try {
+        const res = await callGeminiStudioBackend('extract_vocal_lyrics', '/api/gemini/lyrics', {
+          target_path: targetPath,
+          gemini_api_key: geminiKeyInput,
+          diarize,
+          language_codes: langVal ? [langVal] : [],
+          save_exports: true
+        });
+
+        if (!res || res.status === 'error') {
+          throw new Error((res && res.message) || 'Vocal lyric extraction failed');
+        }
+        if (res.status === 'needs_key') {
+          if (badge) badge.textContent = 'Gemini API Key Required';
+          if (statsEl) statsEl.textContent = res.message || 'Save a Free-Tier Gemini API key in the top API Vault.';
+          logConsole(`[INFO] ${res.message}`);
+          return;
+        }
+
+        lyricExtractorState.lrc = res.lrc_preview || '';
+        lyricExtractorState.srt = res.srt_preview || '';
+        lyricExtractorState.csv = res.reaper_csv_preview || '';
+        switchLyricPreviewTab(lyricExtractorState.activeTab || 'lrc');
+
+        const st = res.stats || {};
+        if (badge) badge.textContent = `${res.model_used || 'gemini-transcribe-1'} • OK`;
+        if (statsEl) {
+          statsEl.innerHTML = [
+            `<strong class="text-emerald-300">${escapeGeminiHtml(res.song_name || 'Vocal Stem')}</strong>`,
+            `Words: <span class="text-slate-200">${st.word_count ?? 0}</span>`,
+            `Lines: <span class="text-slate-200">${st.line_count ?? 0}</span>`,
+            `Speakers: <span class="text-purple-300">${st.speaker_count ?? 0}</span>`,
+            `Active Vocal: <span class="text-sky-300">${st.vocal_active_sec ?? 0}s</span>`,
+            `Cadence: <span class="text-amber-300">${st.vocal_density_wpm ?? 0} WPM</span>`
+          ].join(' • ');
+        }
+        if (footerEl && res.exports && res.exports.lrc) {
+          footerEl.innerHTML = `Saved atomically: <code class="text-emerald-300">${escapeGeminiHtml(res.exports.lrc)}</code> (+ .srt, REAPER .csv, .json)`;
+        }
+        logConsole(`[SUCCESS] Extracted synced vocal lyrics (${st.word_count ?? 0} words, ${st.line_count ?? 0} lines) via ${res.model_used || 'gemini-transcribe-1'}.`);
+      } catch (err) {
+        if (badge) badge.textContent = 'Transcribe Error';
+        if (statsEl) statsEl.textContent = `Lyric extraction failed: ${err.message || err}`;
+        logConsole(`[ERROR] Vocal lyric extraction failed: ${err.message || err}`);
+      } finally {
+        lyricExtractorState.busy = false;
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="fa-solid fa-closed-captioning mr-1"></i>Extract Synced Lyrics';
+        }
+      }
     }
 
 
