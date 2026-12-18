@@ -66,6 +66,9 @@ def resolve_and_stage_v1_5_html(repo_dir=HMS_REPO_DIR):
             "HMS_COLAB_DRIVE_BRIDGE_UI_V1_START",
             "HMS_EP_BATCH_PANEL_V1_START",
             "chk-v15_auto_lufs_enable",
+            "HMS_GEMINI_MIX_COACH_V1_START",
+            "HMS_LYRIC_EXTRACTOR_V1_START",
+            "HMS_MASTER_QC_GATE_V1_START",
         )
         missing_markers = [marker for marker in required_ui_markers if marker not in html_text]
         if missing_markers:
@@ -176,6 +179,9 @@ def rebuild_v1_5_onedir_bundle(
             "hms_dsp_v15_core",
             "hms_mix_json_manager",
             "hms_gemini_tuner",
+            "hms_gemini_studio",
+            "hms_lyric_extractor",
+            "hms_master_qc",
             "hms_ai_api_bridge",
             "hms_stem_engine",
             "hms_batch_master",
@@ -183,11 +189,19 @@ def rebuild_v1_5_onedir_bundle(
             "hms_mvsep_multipass",
             "hms_stem_picker_engine",
             "repair_telemetry_isolation_and_graphs_v141",
+            "google.genai",
             "requests",
         ):
             cmd.extend(["--hidden-import", mod])
 
-        for module_file in ("hms_stem_engine.py", "hms_batch_master.py", "repair_telemetry_isolation_and_graphs_v141.py"):
+        for module_file in (
+            "hms_stem_engine.py",
+            "hms_batch_master.py",
+            "hms_gemini_studio.py",
+            "hms_lyric_extractor.py",
+            "hms_master_qc.py",
+            "repair_telemetry_isolation_and_graphs_v141.py",
+        ):
             source_path = os.path.join(norm_repo, module_file)
             if not os.path.isfile(source_path):
                 raise FileNotFoundError(f"Required runtime module is missing: {source_path}")
@@ -199,7 +213,7 @@ def rebuild_v1_5_onedir_bundle(
             cmd.extend(["--exclude-module", excluded_mod])
         print(f"[INFO] Excluding optional ML/plotting modules: {', '.join(PYINSTALLER_EXCLUDED_MODULES)}")
 
-        for pkg in ("webview", "pedalboard", "numpy"):
+        for pkg in ("webview", "pedalboard", "numpy", "google.genai"):
             cmd.extend(["--collect-all", pkg])
 
         if importlib.util.find_spec("soundfile") is not None:
@@ -247,7 +261,14 @@ def run_selftest() -> bool:
     try:
         staged = resolve_and_stage_v1_5_html(HMS_REPO_DIR)
         assert len(staged) == 1 and os.path.basename(staged[0]) == CURRENT_UI_HTML_NAME, staged
-        for req_file in ("hms_stem_engine.py", "hms_batch_master.py", "repair_telemetry_isolation_and_graphs_v141.py"):
+        for req_file in (
+            "hms_stem_engine.py",
+            "hms_batch_master.py",
+            "hms_gemini_studio.py",
+            "hms_lyric_extractor.py",
+            "hms_master_qc.py",
+            "repair_telemetry_isolation_and_graphs_v141.py",
+        ):
             full = os.path.join(HMS_REPO_DIR, req_file)
             assert os.path.isfile(full) and os.path.getsize(full) > 0, f"Missing/empty runtime module: {full}"
         for excluded in ("torch", "onnxruntime", "audio_separator", "llvmlite", "matplotlib"):

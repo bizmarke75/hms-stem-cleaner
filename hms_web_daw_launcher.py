@@ -46,7 +46,7 @@ HMS_REPO_DIR = _HMS_PATHS.get("bundle_dir") or (
 if os.path.isdir(HMS_REPO_DIR) and HMS_REPO_DIR not in sys.path:
     sys.path.insert(0, HMS_REPO_DIR)
 
-APP_VERSION = "1.7.0"
+APP_VERSION = "1.8.0"
 V14_HTML_NAME = "337_west_hms_unified_studio_web_daw_v1.4.html"
 LEGACY_HTML_NAME = "hms_web_daw.html"
 ACTIVE_SONG_DIR = ""
@@ -192,8 +192,9 @@ def resolve_v1_4_ui_html(override_path=None):
 # ==============================================================================
 class HMSWebDawBridge:
     """
-    Self-contained v1.7.0 bridge connecting the Web-DAW UI to HMS Stem Cleaner,
-    JSON Mix Presets, Gemini Tuner, and Free-Tier Safe MVSep Multi-Pass Queue.
+    Self-contained v1.8.0 bridge connecting the Web-DAW UI to HMS Stem Cleaner,
+    JSON Mix Presets, Gemini 4 Studio Suite (Coach, Tuner, Lyrics, QC Gate),
+    and Free-Tier Safe MVSep Multi-Pass Queue.
     """
 
     def __init__(self, repo_dir=HMS_REPO_DIR):
