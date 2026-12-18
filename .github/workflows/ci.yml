@@ -1,0 +1,75 @@
+name: Windows CI Verification
+
+on:
+  push:
+    branches:
+      - main
+      - "feat/**"
+      - "fix/**"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-windows:
+    name: Selftests, JS Syntax & Zero-Byte Gate
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "requirements.txt"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Run module --selftest suite
+        env:
+          NO_PROXY: "127.0.0.1,localhost"
+        run: |
+          $modules = @(
+            "hms_runtime_paths.py",
+            "hms_wav_telemetry.py",
+            "hms_stem_engine.py",
+            "hms_batch_master.py",
+            "hms_gemini_studio.py",
+            "hms_gemini_tuner.py",
+            "hms_lyric_extractor.py",
+            "hms_master_qc.py",
+            "hms_ai_api_bridge.py",
+            "hms_web_daw_launcher.py",
+            "launch_chrome_web_daw.py",
+            "fix_v1_4_html_and_rebuild.py",
+            "build_v1_4_windows_installer.py"
+          )
+          foreach ($mod in $modules) {
+            Write-Host "=== Running $mod --selftest ==="
+            python -u $mod --selftest
+            if ($LASTEXITCODE -ne 0) {
+              throw "Selftest failed for $mod (exit code $LASTEXITCODE)"
+            }
+          }
+
+      - name: Validate inline Web-DAW JavaScript syntax
+        run: |
+          python -c "import re, subprocess, sys, pathlib; html = pathlib.Path('337_west_hms_unified_studio_web_daw_v1.4.html').read_text(encoding='utf-8'); scripts = re.findall(r'<script(?:\s[^>]*)?>([\s\S]*?)</script>', html); errs = 0; [errs := errs + (0 if subprocess.run(['node', '--check'], input=s, text=True, capture_output=True).returncode == 0 else (print('JS ERR block', i, subprocess.run(['node', '--check'], input=s, text=True, capture_output=True).stderr) or 1)) for i, s in enumerate(scripts) if s.strip()]; print('SCRIPT_BLOCKS:', len(scripts), 'JS_SYNTAX_ERRORS:', errs); sys.exit(1 if errs else 0)"
+
+      - name: Zero-byte & JSON integrity gate
+        run: |
+          python -c "import json, subprocess, sys, pathlib; json.loads(pathlib.Path('status_ledger.json').read_text(encoding='utf-8')); files = subprocess.check_output(['git', 'ls-files'], text=True).splitlines(); bad = [f for f in files if f.endswith(('.py', '.html', '.json')) and (not pathlib.Path(f).exists() or pathlib.Path(f).stat().st_size == 0)]; print('TRACKED_CHECKED:', len([f for f in files if f.endswith(('.py', '.html', '.json'))]), 'ZERO_BYTE:', bad); sys.exit(1 if bad else 0)"

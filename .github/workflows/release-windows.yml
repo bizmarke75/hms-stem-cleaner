@@ -1,0 +1,147 @@
+name: Build & Release Windows Installer
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish GitHub Release (only applies if tag matches APP_VERSION)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-release:
+    name: PyInstaller --onedir + Inno Setup Installer
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "requirements.txt"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Resolve & verify APP_VERSION parity
+        id: ver
+        run: |
+          $version = python -c "import build_v1_4_windows_installer as b, hms_web_daw_launcher as w; assert b.APP_VERSION == w.APP_VERSION, f'Mismatch: {b.APP_VERSION} != {w.APP_VERSION}'; print(b.APP_VERSION)"
+          $version = $version.Trim()
+          $tag = "v$version"
+          if ("${{ github.ref_type }}" -eq "tag" -and "${{ github.ref_name }}" -ne $tag) {
+            throw "Git tag '${{ github.ref_name }}' does not match APP_VERSION '$tag'!"
+          }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Verified release version: $tag"
+
+      - name: Run pre-release verification gate
+        env:
+          NO_PROXY: "127.0.0.1,localhost"
+        run: |
+          $modules = @(
+            "hms_runtime_paths.py",
+            "hms_wav_telemetry.py",
+            "hms_stem_engine.py",
+            "hms_batch_master.py",
+            "hms_gemini_studio.py",
+            "hms_gemini_tuner.py",
+            "hms_lyric_extractor.py",
+            "hms_master_qc.py",
+            "hms_ai_api_bridge.py",
+            "hms_web_daw_launcher.py",
+            "launch_chrome_web_daw.py",
+            "fix_v1_4_html_and_rebuild.py",
+            "build_v1_4_windows_installer.py"
+          )
+          foreach ($mod in $modules) {
+            python -u $mod --selftest
+            if ($LASTEXITCODE -ne 0) { throw "Selftest failed: $mod" }
+          }
+          python -c "import re, subprocess, sys, pathlib; html = pathlib.Path('337_west_hms_unified_studio_web_daw_v1.4.html').read_text(encoding='utf-8'); scripts = re.findall(r'<script(?:\s[^>]*)?>([\s\S]*?)</script>', html); errs = sum(1 for s in scripts if s.strip() and subprocess.run(['node', '--check'], input=s, text=True, capture_output=True).returncode != 0); sys.exit(1 if errs else 0)"
+
+      - name: Ensure Inno Setup 6 (ISCC.exe) is available
+        run: |
+          $iscc = @(
+            (Get-Command ISCC -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source),
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+            "C:\Program Files\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+
+          if (-not $iscc) {
+            Write-Host "Installing Inno Setup 6 via Chocolatey..."
+            choco install innosetup -y --no-progress
+          } else {
+            Write-Host "Found ISCC.exe at: $iscc"
+          }
+
+      - name: Build lean PyInstaller --onedir bundle
+        run: |
+          python -u fix_v1_4_html_and_rebuild.py
+
+      - name: Compile Admin Windows Installer via Inno Setup
+        run: |
+          python -u build_v1_4_windows_installer.py
+
+      - name: Package Portable ZIP and SHA256SUMS.txt
+        run: |
+          $ver = "${{ steps.ver.outputs.version }}"
+          $assetsDir = "release_assets"
+          New-Item -ItemType Directory -Force -Path $assetsDir | Out-Null
+
+          $setupSrc = "installer_out\HMS_Studio_Suite_v${ver}_Setup.exe"
+          if (-not (Test-Path $setupSrc)) { throw "Missing compiled installer: $setupSrc" }
+          Copy-Item $setupSrc "$assetsDir\HMS_Studio_Suite_v${ver}_Setup.exe"
+
+          $zipOut = "$assetsDir\HMS_Studio_Suite_v${ver}_Portable.zip"
+          Compress-Archive -Path "dist\HMS_Studio_Suite" -DestinationPath $zipOut -Force
+
+          $hashes = Get-ChildItem -Path $assetsDir -File | Sort-Object Name | ForEach-Object {
+            $h = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$h  $($_.Name)"
+          }
+          $hashes | Out-File -FilePath "$assetsDir\SHA256SUMS.txt" -Encoding ascii
+          Get-Content "$assetsDir\SHA256SUMS.txt"
+
+      - name: Upload workflow build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: HMS_Studio_Suite_v${{ steps.ver.outputs.version }}_Windows
+          path: release_assets/*
+          retention-days: 30
+
+      - name: Extract release notes from CHANGELOG.md
+        if: github.ref_type == 'tag' || inputs.publish_release == true
+        run: |
+          python -c "import re, pathlib; ver='${{ steps.ver.outputs.version }}'; txt=pathlib.Path('CHANGELOG.md').read_text(encoding='utf-8'); m=re.search(rf'(?ms)^## \[{re.escape(ver)}\].*?(?=^## \[|\Z)', txt); notes=(m.group(0).strip() if m else f'HMS Unified Studio Suite v{ver} Windows Release'); pathlib.Path('release_notes.md').write_text(notes + '\n', encoding='utf-8')"
+
+      - name: Create or update GitHub Release
+        if: github.ref_type == 'tag' || inputs.publish_release == true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ steps.ver.outputs.tag }}"
+          $title = "HMS Unified Studio Suite $tag"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release edit $tag --title $title --notes-file release_notes.md
+            gh release upload $tag release_assets/* --clobber
+          } else {
+            gh release create $tag release_assets/* --title $title --notes-file release_notes.md
+          }

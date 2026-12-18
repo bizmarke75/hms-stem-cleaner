@@ -356,7 +356,14 @@ def run_selftest() -> bool:
             internal.mkdir(parents=True)
             (bundle / f"{APP_EXE_BASENAME}.exe").write_bytes(b"MZ-stub")
             shutil.copy2(src_html, internal / CURRENT_UI_HTML_NAME)
-            for mod in ("hms_stem_engine.py", "hms_batch_master.py", "repair_telemetry_isolation_and_graphs_v141.py"):
+            for mod in (
+                "hms_stem_engine.py",
+                "hms_batch_master.py",
+                "hms_gemini_studio.py",
+                "hms_lyric_extractor.py",
+                "hms_master_qc.py",
+                "repair_telemetry_isolation_and_graphs_v141.py",
+            ):
                 (internal / mod).write_text("# stub\n", encoding="utf-8")
 
             info = validate_bundle_and_find_iscc(str(fake_repo))
