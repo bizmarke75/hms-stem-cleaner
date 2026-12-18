@@ -2471,60 +2471,78 @@
 
     async function browseNativeFolder(target) {
 
-      if (!hasPythonBridge()) {
-
-        logConsole(`[ERROR] Native Explorer picker for "${target}" requires launching via python hms_web_daw_launcher.py.`);
-
-        return;
-
-      }
-
       try {
 
         let res;
 
-        if (target === 'mvsep_audio') {
-
-          res = await window.pywebview.api.browse_master_audio();
-
-        } else {
-
-          res = await window.pywebview.api.browse_output_folder();
-
-        }
-
-        if (res && res.status === 'ok' && res.path) {
+        if (hasPythonBridge()) {
 
           if (target === 'mvsep_audio') {
 
-            document.getElementById('mvsep-file-path').value = res.path;
+            res = await window.pywebview.api.browse_master_audio();
 
-            logConsole(`[SUCCESS] Selected Master Audio File -> ${res.path}`);
+          } else {
+
+            res = await window.pywebview.api.browse_output_folder();
+
+          }
+
+        } else {
+
+          const apiBase = (window.location && window.location.origin && window.location.origin.startsWith('http'))
+            ? window.location.origin
+            : 'http://127.0.0.1:8765';
+          const endpoint = target === 'mvsep_audio' ? '/api/browse_song' : '/api/browse_folder';
+          const title = target === 'dest'
+            ? 'Select Export Destination Root Folder'
+            : 'Select Song Stems Folder';
+          const resp = await fetch(`${apiBase}${endpoint}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title })
+          });
+          res = await resp.json();
+
+        }
+
+        const pickedPath = res && (res.path || res.file_path || res.folder_path || res.dir_path || '');
+
+        if (res && res.status === 'ok' && pickedPath) {
+
+          if (target === 'mvsep_audio') {
+
+            document.getElementById('mvsep-file-path').value = pickedPath;
+
+            logConsole(`[SUCCESS] Selected Master Audio File -> ${pickedPath}`);
 
           } else if (target === 'source') {
 
-            document.getElementById('input-source-dir').value = res.path;
+            document.getElementById('input-source-dir').value = pickedPath;
             const settings = pendingImportedMixSettings
               ? { ...(res.saved_mix || {}), ...pendingImportedMixSettings }
               : res.saved_mix;
             if (settings) applyMixSettings(settings, { source: 'folder' });
             pendingImportedMixSettings = null;
-            await refreshStemConsole(res.path, settings?.stem_overrides);
+            await refreshStemConsole(pickedPath, settings?.stem_overrides);
             if (typeof window.hmsSyncActiveSongDirFromConsole === 'function') {
-              window.hmsSyncActiveSongDirFromConsole(res.path);
+              window.hmsSyncActiveSongDirFromConsole(pickedPath);
             }
 
-            logConsole(`[SUCCESS] Selected Console Source Song Dir -> ${res.path}`);
+            logConsole(`[SUCCESS] Selected Console Source Song Dir -> ${pickedPath}`);
 
           } else if (target === 'dest') {
 
-            document.getElementById('input-dest-dir').value = res.path;
+            document.getElementById('input-dest-dir').value = pickedPath;
 
-            document.getElementById('mvsep-dest-root').value = res.path;
+            document.getElementById('mvsep-dest-root').value = pickedPath;
 
-            logConsole(`[SUCCESS] Synced Export Destination Root -> ${res.path}`);
+            logConsole(`[SUCCESS] Synced Export Destination Root -> ${pickedPath}`);
 
           }
+
+        } else if (res && res.status === 'error') {
+
+          logConsole(`[ERROR] Native file dialog failed: ${res.message || 'Unknown picker error'}`);
 
         }
 
