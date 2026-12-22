@@ -1405,9 +1405,11 @@ def render_master_mixdown(
         _v15_track1_active = False
 
         # [v1.5.0 Track 1] Function 2: Pre-Glue Sub-145 Hz Bass Mono & Low-End Weight Recovery
+        _master_eq_enable = bool(_v15_ovr.get("v19_master_eq_enable", False))
         try:
             from hms_dsp_v15_core import (
                 apply_auto_target_lufs,
+                apply_master_finishing_eq,
                 apply_sub_bass_mono_and_weight,
                 apply_true_peak_limiter,
             )
@@ -1448,6 +1450,21 @@ def render_master_mixdown(
 
         print("[RUN] Rendering Master Stereo Buffer through Master Bus Chain...")
         master_finished = np.ascontiguousarray(master_chain(master_raw, target_sr), dtype=np.float32)
+
+        # [v1.9.0 Track 6A] Optional 5-Band Master Finishing EQ + Tone Tilt (pre-LUFS, pre-Limiter)
+        if _v15_track1_active and _master_eq_enable:
+            try:
+                _eq_nx2, _eq_stats = apply_master_finishing_eq(
+                    stereo_audio=np.ascontiguousarray(master_finished[:2, :].T, dtype=np.float32),
+                    sample_rate=int(target_sr),
+                    eq_params=_v15_ovr,
+                    enabled=True,
+                )
+                master_finished = np.ascontiguousarray(_eq_nx2.T, dtype=np.float32)
+                result["v19_master_eq_stats"] = _eq_stats
+            except Exception:
+                print("[ERROR] [Track 6A] Master Finishing EQ failed — continuing to LUFS/limiter:")
+                print(traceback.format_exc())
 
         # [v1.7.0 Track 5B] Optional In-Memory Auto-Target LUFS directly before 4x True-Peak Limiter
         if _v15_track1_active and _auto_lufs_enable:
