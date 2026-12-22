@@ -69,6 +69,8 @@ def resolve_and_stage_v1_5_html(repo_dir=HMS_REPO_DIR):
             "HMS_GEMINI_MIX_COACH_V1_START",
             "HMS_LYRIC_EXTRACTOR_V1_START",
             "HMS_MASTER_QC_GATE_V1_START",
+            "HMS_V19_MASTER_EQ_UI_START",
+            "chk-v19_master_eq_enable",
         )
         missing_markers = [marker for marker in required_ui_markers if marker not in html_text]
         if missing_markers:

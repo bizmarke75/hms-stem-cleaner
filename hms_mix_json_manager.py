@@ -76,28 +76,86 @@ DEFAULT_MIX_PRESET = {
         "v15_vocal_rider_range_db": 4.0,
         "v15_auto_lufs_enable": False,
         "v15_target_lufs": -16.0,
+        "v19_master_eq_enable": False,
+        "v19_master_eq_preset": "flat",
+        "v19_eq_low_db": 0.0,
+        "v19_eq_mud_db": 0.0,
+        "v19_eq_presence_db": 0.0,
+        "v19_eq_bite_db": 0.0,
+        "v19_eq_air_db": 0.0,
+        "v19_eq_tilt_db": 0.0,
+        "v19_eq_match_strength": 75.0,
     },
+}
+
+_V19_EQ_BAND_KEYS = (
+    "v19_eq_low_db",
+    "v19_eq_mud_db",
+    "v19_eq_presence_db",
+    "v19_eq_bite_db",
+    "v19_eq_air_db",
+)
+
+_V19_EQ_PRESET_NAMES = {
+    "flat",
+    "industrial_metal",
+    "acoustic_rock",
+    "dark_synth_pop",
+    "hiphop_sub",
+    "warm_vintage",
+    "custom",
+    "matched_slot_a",
 }
 
 
 def _normalize_vst_overrides(raw_overrides):
-    """Merge and type-preserve vst_overrides (including boolean v15_auto_lufs_enable)."""
+    """Merge and type-preserve vst_overrides (booleans, preset strings, and clamped floats)."""
     merged = dict(DEFAULT_MIX_PRESET["vst_overrides"])
     if not isinstance(raw_overrides, dict):
         return merged
     for k, v in raw_overrides.items():
         if v is None:
             continue
-        if k == "v15_auto_lufs_enable" or isinstance(v, bool):
+        if k in ("v15_auto_lufs_enable", "v19_master_eq_enable") or isinstance(v, bool):
             merged[k] = bool(v)
+        elif k == "v19_master_eq_preset":
+            preset_val = str(v).strip().lower()
+            merged[k] = preset_val if preset_val in _V19_EQ_PRESET_NAMES else "flat"
         elif k == "v15_target_lufs":
-            val = float(v)
-            if math.isfinite(val):
-                merged[k] = round(max(-20.0, min(-10.0, val)), 2)
+            try:
+                val = float(v)
+                if math.isfinite(val):
+                    merged[k] = round(max(-20.0, min(-10.0, val)), 2)
+            except (TypeError, ValueError):
+                continue
+        elif k in _V19_EQ_BAND_KEYS:
+            try:
+                val = float(v)
+                if math.isfinite(val):
+                    merged[k] = round(max(-6.0, min(6.0, val)), 2)
+            except (TypeError, ValueError):
+                continue
+        elif k == "v19_eq_tilt_db":
+            try:
+                val = float(v)
+                if math.isfinite(val):
+                    merged[k] = round(max(-3.0, min(3.0, val)), 2)
+            except (TypeError, ValueError):
+                continue
+        elif k == "v19_eq_match_strength":
+            try:
+                val = float(v)
+                if math.isfinite(val):
+                    merged[k] = round(max(0.0, min(100.0, val)), 1)
+            except (TypeError, ValueError):
+                continue
         else:
-            val = float(v)
-            if math.isfinite(val):
-                merged[k] = round(val, 3)
+            try:
+                val = float(v)
+                if math.isfinite(val):
+                    merged[k] = round(val, 3)
+            except (TypeError, ValueError):
+                continue
     return merged
 
 
@@ -262,6 +320,12 @@ def run_selftest() -> bool:
                     "v15_vocal_rider_range_db": 3.8,
                     "v15_auto_lufs_enable": True,
                     "v15_target_lufs": -14.5,
+                    "v19_master_eq_enable": True,
+                    "v19_master_eq_preset": "industrial_metal",
+                    "v19_eq_low_db": 9.9,
+                    "v19_eq_mud_db": -2.2,
+                    "v19_eq_tilt_db": -8.0,
+                    "v19_eq_match_strength": 150.0,
                 },
             )
             loaded_dict = load_song_mix_json(tmp_dir)
@@ -272,6 +336,12 @@ def run_selftest() -> bool:
             assert loaded_dict["vst_overrides"]["v15_vocal_rider_range_db"] == 3.8, "Vocal rider setting mismatch!"
             assert loaded_dict["vst_overrides"]["v15_auto_lufs_enable"] is True
             assert loaded_dict["vst_overrides"]["v15_target_lufs"] == -14.5
+            assert loaded_dict["vst_overrides"]["v19_master_eq_enable"] is True
+            assert loaded_dict["vst_overrides"]["v19_master_eq_preset"] == "industrial_metal"
+            assert loaded_dict["vst_overrides"]["v19_eq_low_db"] == 6.0
+            assert loaded_dict["vst_overrides"]["v19_eq_mud_db"] == -2.2
+            assert loaded_dict["vst_overrides"]["v19_eq_tilt_db"] == -3.0
+            assert loaded_dict["vst_overrides"]["v19_eq_match_strength"] == 100.0
             assert loaded_dict["stem_overrides"] == {}, "Missing legacy stem settings should be neutral."
             saved_path = save_song_mix_json(
                 song_dir=tmp_dir,

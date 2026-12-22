@@ -124,6 +124,25 @@ ADVISOR_RESPONSE_SCHEMA: Dict[str, Any] = {
                         "v15_vocal_rider_range_db": {"type": "number"},
                         "v15_sub_xover_hz": {"type": "number"},
                         "v15_sub_weight_db": {"type": "number"},
+                        "v19_master_eq_enable": {"type": "boolean"},
+                        "v19_master_eq_preset": {
+                            "type": "string",
+                            "enum": [
+                                "flat",
+                                "industrial_metal",
+                                "acoustic_rock",
+                                "dark_synth_pop",
+                                "hiphop_sub",
+                                "warm_vintage",
+                                "custom",
+                            ],
+                        },
+                        "v19_eq_low_db": {"type": "number"},
+                        "v19_eq_mud_db": {"type": "number"},
+                        "v19_eq_presence_db": {"type": "number"},
+                        "v19_eq_bite_db": {"type": "number"},
+                        "v19_eq_air_db": {"type": "number"},
+                        "v19_eq_tilt_db": {"type": "number"},
                     },
                     "required": [
                         "nova_music_pocket_db",
@@ -186,6 +205,14 @@ COACH_REPLY_SCHEMA: Dict[str, Any] = {
                         "v15_vocal_rider_range_db": {"type": "number"},
                         "v15_sub_xover_hz": {"type": "number"},
                         "v15_sub_weight_db": {"type": "number"},
+                        "v19_master_eq_enable": {"type": "boolean"},
+                        "v19_master_eq_preset": {"type": "string"},
+                        "v19_eq_low_db": {"type": "number"},
+                        "v19_eq_mud_db": {"type": "number"},
+                        "v19_eq_presence_db": {"type": "number"},
+                        "v19_eq_bite_db": {"type": "number"},
+                        "v19_eq_air_db": {"type": "number"},
+                        "v19_eq_tilt_db": {"type": "number"},
                     },
                 },
             },
@@ -469,6 +496,21 @@ def sanitize_suggested_mix_settings(
                 2,
                 fallback=1.1,
             ),
+            "v19_master_eq_enable": bool(
+                vst.get("v19_master_eq_enable", base_vst.get("v19_master_eq_enable", False))
+            ),
+            "v19_master_eq_preset": (
+                str(vst.get("v19_master_eq_preset") or base_vst.get("v19_master_eq_preset") or "flat").strip().lower()
+                if str(vst.get("v19_master_eq_preset") or base_vst.get("v19_master_eq_preset") or "flat").strip().lower()
+                in {"flat", "industrial_metal", "acoustic_rock", "dark_synth_pop", "hiphop_sub", "warm_vintage", "custom", "matched_slot_a"}
+                else "flat"
+            ),
+            "v19_eq_low_db": _clamp(vst.get("v19_eq_low_db", base_vst.get("v19_eq_low_db", 0.0)), -4.5, 4.5, 1, fallback=0.0),
+            "v19_eq_mud_db": _clamp(vst.get("v19_eq_mud_db", base_vst.get("v19_eq_mud_db", 0.0)), -4.5, 4.5, 1, fallback=0.0),
+            "v19_eq_presence_db": _clamp(vst.get("v19_eq_presence_db", base_vst.get("v19_eq_presence_db", 0.0)), -4.5, 4.5, 1, fallback=0.0),
+            "v19_eq_bite_db": _clamp(vst.get("v19_eq_bite_db", base_vst.get("v19_eq_bite_db", 0.0)), -4.5, 4.5, 1, fallback=0.0),
+            "v19_eq_air_db": _clamp(vst.get("v19_eq_air_db", base_vst.get("v19_eq_air_db", 0.0)), -4.5, 4.5, 1, fallback=0.0),
+            "v19_eq_tilt_db": _clamp(vst.get("v19_eq_tilt_db", base_vst.get("v19_eq_tilt_db", 0.0)), -2.5, 2.5, 1, fallback=0.0),
         },
     }
 
@@ -872,7 +914,7 @@ def create_mix_advisor_report(
             '  "mix_style" ("heavy" or "acoustic"),\n'
             '  "mix_notes" (array of 3-5 concise bullets tied to HMS controls: Vocal Gate, De-Esser, Vocal Rider, MJUCjr, CHOWTape, Sub-Bass Mono/Weight, TDR Nova pocket, Master Ceiling),\n'
             '  "suno_tags" (comma-separated Suno v6 Custom Mode style tags <240 chars),\n'
-            '  "suggested_mix_settings" (object with mix_style, vocal_gate_db, master_ceiling_db, bus_weights:{Vocals,Rhythm,Music}, vst_overrides:{nova_music_pocket_db,mjuc_compress,mjuc_makeup,rhythm_tape_drive,v15_deesser_max_reduction_db,v15_vocal_rider_range_db,v15_sub_xover_hz,v15_sub_weight_db}).'
+            '  "suggested_mix_settings" (object with mix_style, vocal_gate_db, master_ceiling_db, bus_weights:{Vocals,Rhythm,Music}, vst_overrides:{nova_music_pocket_db,mjuc_compress,mjuc_makeup,rhythm_tape_drive,v15_deesser_max_reduction_db,v15_vocal_rider_range_db,v15_sub_xover_hz,v15_sub_weight_db,v19_master_eq_enable,v19_master_eq_preset,v19_eq_low_db,v19_eq_mud_db,v19_eq_presence_db,v19_eq_bite_db,v19_eq_air_db,v19_eq_tilt_db}).'
         )
         try:
             ai_res = query_gemini_json_interactions(
@@ -1207,6 +1249,11 @@ def run_selftest() -> bool:
                                         "mjuc_makeup": 2.0,
                                         "rhythm_tape_drive": 0.38,
                                         "v15_deesser_max_reduction_db": 6.5,
+                                        "v19_master_eq_enable": True,
+                                        "v19_master_eq_preset": "industrial_metal",
+                                        "v19_eq_low_db": 12.0,  # clamped to +4.5
+                                        "v19_eq_mud_db": -2.0,
+                                        "v19_eq_tilt_db": -9.0,  # clamped to -2.5
                                     },
                                 },
                             }
@@ -1331,6 +1378,10 @@ def run_selftest() -> bool:
             sug = followup["suggested_mix_settings"]
             assert sug["vocal_gate_db"] == -42.0, sug
             assert sug["bus_weights"]["Vocals"] == 1.35, sug
+            assert sug["vst_overrides"]["v19_master_eq_enable"] is True, sug
+            assert sug["vst_overrides"]["v19_master_eq_preset"] == "industrial_metal", sug
+            assert sug["vst_overrides"]["v19_eq_low_db"] == 4.5, sug
+            assert sug["vst_overrides"]["v19_eq_tilt_db"] == -2.5, sug
             turn2_call = recorded_calls[-1]
             assert turn2_call["previous_interaction_id"] == "int_turn_1"
             assert turn2_call["system_instruction"] == MIX_COACH_SYSTEM_INSTRUCTION

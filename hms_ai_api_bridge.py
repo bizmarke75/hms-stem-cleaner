@@ -523,6 +523,9 @@ class _HMSRequestHandler(BaseHTTPRequestHandler):
         if clean_path == "/api/batch/status":
             self._send_json(200, b.get_ep_batch_status())
             return
+        if clean_path == "/api/eq/presets":
+            self._send_json(200, b.get_master_eq_presets())
+            return
         if clean_path == "/api/mvsep/status":
             self._send_json(200, b.get_mvsep_job_status())
             return
@@ -673,6 +676,11 @@ class _HMSRequestHandler(BaseHTTPRequestHandler):
             return
         if clean_path == "/api/gemini/qc":
             self._send_json(200, b.run_master_qc_gate(req))
+            return
+
+        # Track 6 (v1.9.0): Master Finishing EQ Reference Match route
+        if clean_path == "/api/eq/match-reference":
+            self._send_json(200, b.match_reference_eq(req))
             return
 
         # DSP cleanup & actions
@@ -837,6 +845,11 @@ def run_selftest() -> bool:
                 timeout=5,
             )
             assert r_qc.status_code == 200 and r_qc.json().get("status") == "ok" and r_qc.json().get("overall_verdict") in ("PASS", "REVIEW", "FAIL")
+
+            r_eq_p = requests.get(f"{base}/api/eq/presets", timeout=5)
+            assert r_eq_p.status_code == 200 and r_eq_p.json().get("status") == "ok" and "acoustic_rock" in r_eq_p.json().get("presets", {})
+            r_eq_m = requests.post(f"{base}/api/eq/match-reference", json={}, timeout=5)
+            assert r_eq_m.status_code == 200 and r_eq_m.json().get("status") == "error"
 
             r_404 = requests.get(f"{base}/api/does-not-exist", timeout=5)
             assert r_404.status_code == 404
