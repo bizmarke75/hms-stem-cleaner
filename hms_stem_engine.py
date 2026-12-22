@@ -72,6 +72,8 @@ COLAB_SPLIT_MODES: Tuple[str, ...] = (
 )
 COLAB_DEFAULT_SPLIT_MODE = COLAB_SPLIT_MODES[0]
 COLAB_ALLOWED_SAMPLE_RATES: Tuple[int, ...] = (44100, 48000)
+COLAB_ALLOWED_BIT_DEPTHS: Tuple[int, ...] = (16, 24, 32)
+COLAB_DEFAULT_BIT_DEPTH: int = 24
 COLAB_POLL_INTERVAL_SECONDS: float = 5.0
 COLAB_MAX_POLL_SECONDS: float = 45.0 * 60.0
 _COLAB_CONFIG_LOCK = threading.Lock()
@@ -349,6 +351,42 @@ def default_destination_dir(source_file: os.PathLike[str] | str) -> str:
     source = Path(os.fspath(source_file)).resolve()
     safe_name = _sanitize_song_folder_stem(source.stem)
     return str(source.parent / f"{safe_name}_Stems")
+
+
+def resolve_raw_stems_subdir(
+    dest_dir: Optional[os.PathLike[str] | str],
+    source_file: os.PathLike[str] | str,
+) -> Tuple[Path, Path]:
+    """Resolve the per-song folder and nested ``<song_name>_stems`` subfolder for a split.
+
+    Given a user-selected destination root ``dest_dir``, creates a song folder named
+    after the original audio file (``<dest_dir>/<song_name>``) for the original WAV
+    and places all raw split stems inside ``<dest_dir>/<song_name>/<song_name>_stems``.
+    Prevents double-nesting if ``dest_dir`` already points to ``<song_name>`` or
+    ``<song_name>_stems``.
+
+    Args:
+        dest_dir: Optional user-chosen destination root directory.
+        source_file: Path to the source audio file being split.
+
+    Returns:
+        Tuple ``(song_folder_dir, raw_stems_dir)`` of resolved ``Path`` objects.
+    """
+    source = Path(os.fspath(source_file)).resolve()
+    song_name = _sanitize_song_folder_stem(source.stem)
+    raw_dest_text = str(dest_dir or "").strip().strip('"').strip("'")
+    if raw_dest_text:
+        base_dest = Path(os.path.abspath(raw_dest_text))
+        lower_name = base_dest.name.lower()
+        song_lower = song_name.lower()
+        if lower_name in (f"{song_lower}_stems", f"{song_lower}_raw_stems"):
+            return base_dest.parent, base_dest
+        if lower_name == song_lower:
+            return base_dest, base_dest / f"{song_name}_stems"
+        song_folder = base_dest / song_name
+        return song_folder, song_folder / f"{song_name}_stems"
+    song_folder = source.parent / song_name
+    return song_folder, song_folder / f"{song_name}_stems"
 
 
 # ==============================================================================
@@ -1790,6 +1828,12 @@ def load_colab_bridge_config(
         sample_rate = 44100
     if sample_rate not in COLAB_ALLOWED_SAMPLE_RATES:
         sample_rate = 44100
+    try:
+        bit_depth = int(stored.get("colab_bit_depth", COLAB_DEFAULT_BIT_DEPTH))
+    except (TypeError, ValueError):
+        bit_depth = COLAB_DEFAULT_BIT_DEPTH
+    if bit_depth not in COLAB_ALLOWED_BIT_DEPTHS:
+        bit_depth = COLAB_DEFAULT_BIT_DEPTH
     open_on_split = bool(stored.get("colab_open_notebook_on_split", True))
 
     return {
@@ -1797,10 +1841,12 @@ def load_colab_bridge_config(
         "notebook_url": notebook_url,
         "split_mode": split_mode,
         "sample_rate": sample_rate,
+        "bit_depth": bit_depth,
         "open_notebook_on_split": open_on_split,
         "bridge_root_exists": os.path.isdir(bridge_root),
         "split_modes": list(COLAB_SPLIT_MODES),
         "sample_rates": list(COLAB_ALLOWED_SAMPLE_RATES),
+        "bit_depths": list(COLAB_ALLOWED_BIT_DEPTHS),
         "config_path": str(cfg_file),
     }
 
@@ -1810,6 +1856,7 @@ def save_colab_bridge_config(
     notebook_url: Optional[str] = None,
     split_mode: Optional[str] = None,
     sample_rate: Optional[int] = None,
+    bit_depth: Optional[int] = None,
     open_notebook_on_split: Optional[bool] = None,
     config_path: Optional[os.PathLike[str] | str] = None,
     log_callback: Callable[[str], None] = print,
@@ -1847,6 +1894,13 @@ def save_colab_bridge_config(
                     "status": "error",
                     "message": f"Unsupported Colab sample_rate: {sr_int}. Allowed: {list(COLAB_ALLOWED_SAMPLE_RATES)}",
                 }
+        if bit_depth is not None:
+            bd_int = int(bit_depth)
+            if bd_int not in COLAB_ALLOWED_BIT_DEPTHS:
+                return {
+                    "status": "error",
+                    "message": f"Unsupported Colab bit_depth: {bd_int}. Allowed: {list(COLAB_ALLOWED_BIT_DEPTHS)}",
+                }
         if notebook_url is not None:
             clean_url = str(notebook_url).strip()
             if clean_url and not (clean_url.startswith("https://") or clean_url.startswith("http://")):
@@ -1870,6 +1924,8 @@ def save_colab_bridge_config(
                 existing["colab_split_mode"] = str(split_mode).strip()
             if sample_rate is not None:
                 existing["colab_sample_rate"] = int(sample_rate)
+            if bit_depth is not None:
+                existing["colab_bit_depth"] = int(bit_depth)
             if open_notebook_on_split is not None:
                 existing["colab_open_notebook_on_split"] = bool(open_notebook_on_split)
 
@@ -1915,6 +1971,7 @@ def stage_colab_bridge_job(
     bridge_root: os.PathLike[str] | str,
     split_mode: str = COLAB_DEFAULT_SPLIT_MODE,
     sample_rate: int = 44100,
+    bit_depth: int = COLAB_DEFAULT_BIT_DEPTH,
     log_callback: Callable[[str], None] = print,
 ) -> Dict[str, Any]:
     """Atomically stage source audio and ``<song_name>_job_request.json`` into ``<bridge_root>\\Inbox\\``.
@@ -1964,6 +2021,12 @@ def stage_colab_bridge_job(
                 "status": "error",
                 "message": f"Unsupported sample rate {sr_int}. Choose 44100 or 48000.",
             }
+        bd_int = int(bit_depth)
+        if bd_int not in COLAB_ALLOWED_BIT_DEPTHS:
+            return {
+                "status": "error",
+                "message": f"Unsupported WAV bit depth {bd_int}. Choose 16, 24, or 32.",
+            }
 
         folders = ensure_colab_bridge_folders(bridge_root)
         staged_filename = sanitize_windows_filename(src.name, fallback_name=f"hms_track{ext}")
@@ -1979,6 +2042,7 @@ def stage_colab_bridge_job(
             "source_file": staged_filename,
             "split_mode": clean_mode,
             "sample_rate": sr_int,
+            "bit_depth": bd_int,
             "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
         committed_req = atomic_write_bytes(
@@ -2306,6 +2370,145 @@ def handoff_colab_stems_to_local(
         logger.exception("handoff_colab_stems_to_local failed (%s -> %s)", drive_stems_dir, local_dest_dir)
         log_callback(f"[ERROR] Colab local handoff failed:\n{err}")
         return {"status": "error", "message": err}
+
+
+def _resolve_collision_safe_path(target_dir: Path, filename: str) -> Path:
+    """Return a non-colliding file path inside ``target_dir`` (appending ``_v2``, ``_v3``, ... if needed)."""
+    candidate = target_dir / filename
+    if not candidate.exists():
+        return candidate
+    stem = candidate.stem
+    suffix = candidate.suffix
+    version = 2
+    while True:
+        alt = target_dir / f"{stem}_v{version}{suffix}"
+        if not alt.exists():
+            return alt
+        version += 1
+
+
+def _find_colab_done_audio_file(
+    done_dir: Path,
+    staged_filename: str,
+    song_name: Optional[str] = None,
+) -> Optional[Path]:
+    """Locate the original source audio file inside ``<bridge_root>\\Done\\``."""
+    if not done_dir.is_dir():
+        return None
+    clean_name = str(staged_filename or "").strip()
+    if clean_name:
+        exact = done_dir / clean_name
+        if exact.is_file() and exact.stat().st_size > 0:
+            return exact
+
+    wanted_lower = clean_name.lower()
+    sanitized_target = _sanitize_song_folder_stem(song_name or Path(clean_name).stem).lower() if (song_name or clean_name) else ""
+    candidates: List[Path] = []
+    for entry in sorted(done_dir.iterdir()):
+        if not entry.is_file() or entry.suffix.lower() not in COLAB_BRIDGE_AUDIO_EXTENSIONS:
+            continue
+        if entry.stat().st_size <= 0:
+            continue
+        if wanted_lower and entry.name.lower() == wanted_lower:
+            return entry
+        if sanitized_target and _sanitize_song_folder_stem(entry.stem).lower() == sanitized_target:
+            candidates.append(entry)
+    if candidates:
+        return max(candidates, key=lambda p: p.stat().st_mtime)
+    return None
+
+
+def move_colab_done_audio_to_dest(
+    bridge_root: os.PathLike[str] | str,
+    staged_filename: str,
+    straight_dest_dir: os.PathLike[str] | str,
+    song_name: Optional[str] = None,
+    cancel_event: Optional[threading.Event] = None,
+    wait_seconds: float = 3.0,
+    poll_interval_seconds: float = 0.25,
+    log_callback: Callable[[str], None] = print,
+) -> Dict[str, Any]:
+    """Move the completed original audio file from ``<bridge_root>\\Done\\`` into ``straight_dest_dir``.
+
+    Performs an atomic copy + byte-size verification into ``straight_dest_dir`` before
+    removing the source file from ``Done\\`` so zero-byte or partial moves cannot occur.
+
+    Args:
+        bridge_root: Google Drive bridge root containing ``Done\\``.
+        staged_filename: Filename originally staged in ``Inbox\\`` (and moved to ``Done\\`` by Colab).
+        straight_dest_dir: Local straight destination folder (parent of the raw stems subfolder).
+        song_name: Optional sanitized song title for fallback matching inside ``Done\\``.
+        cancel_event: Optional event checked while waiting briefly for Drive sync.
+        wait_seconds: Brief wait budget for Google Drive Desktop to finish syncing ``Done\\``.
+        poll_interval_seconds: Interval between ``Done\\`` checks while waiting.
+        log_callback: Log sink receiving ``[INFO]``/``[SUCCESS]``/``[ERROR]`` updates.
+
+    Returns:
+        Dictionary with ``status`` (``"ok"``, ``"not_found"``, or ``"error"``),
+        ``moved`` bool, and ``dest_path`` when moved.
+    """
+    try:
+        dest_ok, dest_norm_or_err = validate_local_handoff_destination(straight_dest_dir, bridge_root=bridge_root)
+        if not dest_ok:
+            log_callback(f"[ERROR] Cannot move Done audio into destination: {dest_norm_or_err}")
+            return {"status": "error", "moved": False, "message": dest_norm_or_err}
+
+        done_dir = Path(os.path.abspath(str(bridge_root).strip())) / "Done"
+        deadline = time.monotonic() + max(0.0, float(wait_seconds))
+        interval = max(0.05, float(poll_interval_seconds))
+        found: Optional[Path] = None
+        while True:
+            found = _find_colab_done_audio_file(done_dir, staged_filename, song_name=song_name)
+            if found is not None:
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or (cancel_event is not None and cancel_event.is_set()):
+                break
+            sleep_for = min(interval, remaining)
+            if cancel_event is not None:
+                if cancel_event.wait(timeout=sleep_for):
+                    break
+            else:
+                time.sleep(sleep_for)
+
+        if found is None:
+            msg = f"Original audio '{staged_filename}' not found in Colab Done box ({done_dir}); skipping move."
+            log_callback(f"[INFO] {msg}")
+            return {"status": "not_found", "moved": False, "message": msg, "dest_path": ""}
+
+        expected_size = found.stat().st_size
+        target_dir = Path(dest_norm_or_err)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        dest_path = _resolve_collision_safe_path(target_dir, found.name)
+        committed = atomic_copy_file(found, dest_path)
+        if not committed.is_file() or committed.stat().st_size != expected_size:
+            raise IOError(f"Done audio move verification failed for {committed}")
+
+        try:
+            found.unlink()
+        except OSError as rm_exc:
+            logger.warning("Copied Done audio to %s but could not remove source %s: %s", committed, found, rm_exc)
+            log_callback(f"[INFO] Copied original WAV -> {committed} (could not remove Drive Done copy: {rm_exc})")
+            return {
+                "status": "ok",
+                "moved": False,
+                "copied": True,
+                "source_path": str(found),
+                "dest_path": str(committed),
+            }
+
+        log_callback(f"[SUCCESS] Moved original WAV from Done box -> {committed}")
+        return {
+            "status": "ok",
+            "moved": True,
+            "source_path": str(found),
+            "dest_path": str(committed),
+        }
+    except Exception:
+        err = traceback.format_exc()
+        logger.exception("move_colab_done_audio_to_dest failed (%s -> %s)", staged_filename, straight_dest_dir)
+        log_callback(f"[ERROR] Failed moving original WAV from Done box:\n{err}")
+        return {"status": "error", "moved": False, "message": err, "dest_path": ""}
 
 
 # ==============================================================================
@@ -2805,18 +3008,22 @@ class SequentialMVSepQueueRunner:
         local_dest_dir: Optional[str] = None,
         split_mode: str = COLAB_DEFAULT_SPLIT_MODE,
         sample_rate: int = 44100,
+        bit_depth: int = COLAB_DEFAULT_BIT_DEPTH,
         notebook_url: str = COLAB_NOTEBOOK_DEFAULT_URL,
         open_notebook: bool = False,
         poll_interval_seconds: float = COLAB_POLL_INTERVAL_SECONDS,
         timeout_seconds: float = COLAB_MAX_POLL_SECONDS,
         browser_opener: Optional[Callable[[str], Any]] = None,
+        done_wait_seconds: float = 3.0,
     ) -> Dict[str, Any]:
         """Run an end-to-end Colab Drive Bridge split on a background thread using the shared job lock.
 
         Stages the audio + ``job_request.json`` into ``<bridge_root>\\Inbox\\``,
         optionally opens the Colab notebook in the default browser, polls
         ``<bridge_root>\\Stems\\<song_name>_Stems\\<song_name>_COLAB_SPLIT_MANIFEST.json``,
-        and atomically copies verified stems to ``local_dest_dir`` on ``C:\\``.
+        atomically copies verified stems into ``<dest_dir>\\<song_name>_Raw_Stems\\``,
+        and moves the completed original WAV from ``<bridge_root>\\Done\\`` into
+        ``<dest_dir>\\``.
 
         Returns:
             Status dict ``{"status": "ok"|"error", ...}``.
@@ -2844,9 +3051,22 @@ class SequentialMVSepQueueRunner:
             return {"status": "error", "message": f"Invalid sample rate: {sample_rate}"}
         if sr_int not in COLAB_ALLOWED_SAMPLE_RATES:
             return {"status": "error", "message": f"Unsupported sample rate {sr_int}. Choose 44100 or 48000."}
+        try:
+            bd_int = int(bit_depth)
+        except (TypeError, ValueError):
+            return {"status": "error", "message": f"Invalid WAV bit depth: {bit_depth}"}
+        if bd_int not in COLAB_ALLOWED_BIT_DEPTHS:
+            return {"status": "error", "message": f"Unsupported WAV bit depth {bd_int}. Choose 16, 24, or 32."}
 
-        target_local = str(local_dest_dir or default_destination_dir(raw_src)).strip()
-        dest_ok, dest_norm_or_err = validate_local_handoff_destination(target_local, bridge_root=clean_bridge_root)
+        straight_dest_path, raw_stems_path = resolve_raw_stems_subdir(local_dest_dir, raw_src)
+        straight_ok, straight_norm_or_err = validate_local_handoff_destination(
+            straight_dest_path, bridge_root=clean_bridge_root
+        )
+        if not straight_ok:
+            return {"status": "error", "message": straight_norm_or_err}
+        dest_ok, dest_norm_or_err = validate_local_handoff_destination(
+            raw_stems_path, bridge_root=clean_bridge_root
+        )
         if not dest_ok:
             return {"status": "error", "message": dest_norm_or_err}
 
@@ -2866,6 +3086,8 @@ class SequentialMVSepQueueRunner:
                 "total_passes": 3,
                 "current_pass_label": "Staging audio & job request to Google Drive Inbox",
                 "song_workspace_dir": dest_norm_or_err,
+                "straight_dest_dir": straight_norm_or_err,
+                "moved_done_audio_path": "",
                 "last_job_hash": "",
                 "pass_hashes": [],
                 "selected_stems": [],
@@ -2881,6 +3103,7 @@ class SequentialMVSepQueueRunner:
                     bridge_root=clean_bridge_root,
                     split_mode=clean_mode,
                     sample_rate=sr_int,
+                    bit_depth=bd_int,
                     log_callback=self._log,
                 )
                 if staged.get("status") != "ok":
@@ -2915,10 +3138,10 @@ class SequentialMVSepQueueRunner:
                         return
                     raise RuntimeError(polled.get("error", "Colab split manifest polling failed."))
 
-                # Stage 3/3: Atomic read-only copy from Google Drive -> local C:\ workspace
+                # Stage 3/3: Atomic read-only copy from Google Drive -> local raw stems subfolder
                 with self._state_lock:
                     self._state["current_pass_index"] = 3
-                    self._state["current_pass_label"] = "Copying verified stems atomically to local workspace"
+                    self._state["current_pass_label"] = "Copying verified raw stems & moving Done WAV to destination"
 
                 handoff = handoff_colab_stems_to_local(
                     drive_stems_dir=polled["stems_dir"],
@@ -2931,11 +3154,23 @@ class SequentialMVSepQueueRunner:
                 if handoff.get("status") != "ok":
                     raise RuntimeError(handoff.get("message", "Local stem handoff failed."))
 
+                done_move = move_colab_done_audio_to_dest(
+                    bridge_root=clean_bridge_root,
+                    staged_filename=staged["source_file"],
+                    straight_dest_dir=straight_norm_or_err,
+                    song_name=staged["song_name"],
+                    cancel_event=self._cancel_event,
+                    wait_seconds=done_wait_seconds,
+                    log_callback=self._log,
+                )
+
                 with self._state_lock:
                     self._state["song_workspace_dir"] = handoff["local_stem_dir"]
+                    self._state["straight_dest_dir"] = straight_norm_or_err
+                    self._state["moved_done_audio_path"] = str(done_move.get("dest_path") or "")
                     self._state["current_pass_label"] = "Complete (Colab Drive Bridge)"
                 self._log(
-                    f"[SUCCESS] Colab Drive Bridge split ready locally ({handoff['stem_count']} stems) -> {handoff['local_stem_dir']}"
+                    f"[SUCCESS] Colab Drive Bridge raw stems ready ({handoff['stem_count']} stems) -> {handoff['local_stem_dir']}"
                 )
             except Exception as exc:
                 err_tb = traceback.format_exc()
@@ -2955,6 +3190,7 @@ class SequentialMVSepQueueRunner:
             "engine_mode": "colab_drive_bridge",
             "bridge_root": clean_bridge_root,
             "local_dest_dir": dest_norm_or_err,
+            "straight_dest_dir": straight_norm_or_err,
             "message": f"Colab Drive Bridge job started -> {clean_bridge_root}\\Inbox",
         }
 
@@ -3276,11 +3512,36 @@ def run_selftest() -> bool:
                 stems_out_dir, manifest_file, drive_root / "bad_local", bridge_root=drive_root, log_callback=lambda _: None
             )["status"] == "error"
             local_out = tmp_path / "local_c_stems"
+            straight_d, raw_d = resolve_raw_stems_subdir(local_out, source_file)
+            assert straight_d == (local_out / "song").resolve() and raw_d == (local_out / "song" / "song_stems").resolve()
+            # Prevent double-nesting if dest is already the song folder or ends with _stems
+            s2, r2 = resolve_raw_stems_subdir(straight_d, source_file)
+            assert s2 == straight_d and r2 == raw_d
+            s3, r3 = resolve_raw_stems_subdir(raw_d, source_file)
+            assert s3 == straight_d and r3 == raw_d
+
             handoff_res = handoff_colab_stems_to_local(
-                stems_out_dir, manifest_file, local_out, bridge_root=drive_root, source_audio_path=source_file, log_callback=lambda _: None
+                stems_out_dir, manifest_file, raw_d, bridge_root=drive_root, source_audio_path=source_file, log_callback=lambda _: None
             )
             assert handoff_res["status"] == "ok" and handoff_res["stem_count"] == 2, handoff_res
-            assert (local_out / manifest_file.name).is_file()
+            assert (raw_d / manifest_file.name).is_file()
+            assert (stems_out_dir / "song_vocals.wav").is_file()
+
+            # Simulate Colab moving original WAV to Done/ -> HMS moves it to straight dest folder
+            done_wav = drive_root / "Done" / staged_job["source_file"]
+            atomic_write_bytes(done_wav, b"RIFForiginal_mix_audio_payload")
+            move_res = move_colab_done_audio_to_dest(
+                bridge_root=drive_root,
+                staged_filename=staged_job["source_file"],
+                straight_dest_dir=straight_d,
+                song_name=staged_job["song_name"],
+                wait_seconds=0.0,
+                log_callback=lambda _: None,
+            )
+            assert move_res["status"] == "ok" and move_res["moved"] is True, move_res
+            assert Path(move_res["dest_path"]).parent.resolve() == straight_d
+            assert Path(move_res["dest_path"]).is_file()
+            assert not done_wav.exists()
             assert (stems_out_dir / "song_vocals.wav").is_file()
 
         print("[SUCCESS] hms_stem_engine self-test PASSED 100%.")

@@ -792,25 +792,49 @@ def run_on_the_fly_gemini_mix_loop(
         if hasattr(hms, "HMS_MIX_STYLE_ACTIVE"):
             hms.HMS_MIX_STYLE_ACTIVE = profile["mix_style"]
 
-        log_callback(
-            f"[RUN] Executing HMS Stem Cleanup with Gemini Live Levers (Style={profile['mix_style'].upper()})..."
+        has_clean_bus_stems = any(
+            os.path.isdir(os.path.join(norm_target, b))
+            and any(fn.upper().endswith("_CLEAN.WAV") for fn in os.listdir(os.path.join(norm_target, b)))
+            for b in ("Vocals", "Rhythm", "Music")
         )
-        res = hms.execute_stem_cleanup(
-            source_dir=norm_target,
-            dest_root=dest_root,
-            dry_run=False,
-            move_source_files=False,
-            render_master=True,
-            vocal_gate_db=profile["vocal_gate_db"],
-            bus_weights=profile["bus_weights"],
-            vst_overrides=profile["vst_overrides"],
-        )
-        master_wav = res.get("master_wav_path")
-        dest_song_dir = res.get("dest_song_dir") or norm_target
-        summary["master_wav_path"] = master_wav
+        if has_clean_bus_stems:
+            log_callback(
+                f"[RUN] Cleaned bus stems already present in {norm_target}; re-gluing sequential master in-place (Style={profile['mix_style'].upper()})..."
+            )
+            vst_status = hms.resolve_vst3_binary_path()
+            res = hms.render_master_mixdown(
+                dest_song_dir=norm_target,
+                song_name=summary["song_name"],
+                vst3_status=vst_status,
+                bus_weights=profile["bus_weights"],
+                vocal_gate_db=profile["vocal_gate_db"],
+                vst_overrides=profile["vst_overrides"],
+                write_glued_buses=False,
+            )
+            master_wav = res.get("master_wav_path")
+            dest_song_dir = norm_target
+            summary["master_wav_path"] = master_wav
+            summary["reglued"] = True
+        else:
+            log_callback(
+                f"[RUN] Executing HMS Stem Cleanup with Gemini Live Levers (Style={profile['mix_style'].upper()})..."
+            )
+            res = hms.execute_stem_cleanup(
+                source_dir=norm_target,
+                dest_root=dest_root,
+                dry_run=False,
+                move_source_files=False,
+                render_master=True,
+                vocal_gate_db=profile["vocal_gate_db"],
+                bus_weights=profile["bus_weights"],
+                vst_overrides=profile["vst_overrides"],
+            )
+            master_wav = res.get("master_wav_path")
+            dest_song_dir = res.get("dest_song_dir") or norm_target
+            summary["master_wav_path"] = master_wav
 
         # Closed-Loop Post-Render Audit on the freshly combined Master WAV
-        if auto_reglue_master and master_wav and os.path.isfile(master_wav):
+        if auto_reglue_master and not has_clean_bus_stems and master_wav and os.path.isfile(master_wav):
             log_callback("[RUN] Performing Post-Combine Gemini Audit on rendered Master Mix WAV...")
             post_tel = extract_audio_snippet_and_telemetry(master_wav, log_callback=log_callback)
             post_prof = request_gemini_live_tuning(
@@ -830,6 +854,7 @@ def run_on_the_fly_gemini_mix_loop(
                     song_name=res.get("song_name", summary["song_name"]),
                     vst3_status=vst_status,
                     bus_weights=post_prof["bus_weights"],
+                    write_glued_buses=False,
                 )
                 summary["master_wav_path"] = reglue_res.get("master_wav_path", master_wav)
                 summary["tuning_profile"] = post_prof
@@ -869,6 +894,7 @@ def run_on_the_fly_gemini_mix_loop(
                 song_name=summary["song_name"],
                 vst3_status=vst_status,
                 bus_weights=profile["bus_weights"],
+                write_glued_buses=False,
             )
             summary["master_wav_path"] = reglue_res.get("master_wav_path", norm_target)
             summary["reglued"] = True
