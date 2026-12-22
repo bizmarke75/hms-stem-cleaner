@@ -1,7 +1,7 @@
 {
   "project": "HMS Stem Cleaner & HMS Unified Studio Suite",
   "owner": "Charles Pinkerton Sr. / 337 West Productions",
-  "version": "v1.8.0",
+  "version": "v2.0.0",
   "entries": [
     {
       "id": "FIX-141-01",
@@ -15,7 +15,7 @@
       "live_sync": {
         "source": "OK",
         "exe": "Stale",
-        "git": "Unpushed"
+        "git": "Synced"
       }
     },
     {
@@ -30,7 +30,7 @@
       "live_sync": {
         "source": "OK",
         "exe": "Stale",
-        "git": "Synced"
+        "git": "Uncommitted"
       }
     },
     {
@@ -45,7 +45,7 @@
       "live_sync": {
         "source": "OK",
         "exe": "Stale",
-        "git": "Unpushed"
+        "git": "Synced"
       }
     },
     {
@@ -61,7 +61,7 @@
       "live_sync": {
         "source": "OK",
         "exe": "Stale, v1.7.0",
-        "git": "Unpushed, Synced"
+        "git": "Uncommitted, Synced"
       }
     },
     {
@@ -193,7 +193,7 @@
       "live_sync": {
         "source": "OK",
         "exe": "Stale",
-        "git": "Unpushed"
+        "git": "Synced, Uncommitted"
       }
     },
     {
@@ -211,7 +211,7 @@
       "live_sync": {
         "source": "OK",
         "exe": "Stale, BundledOnly",
-        "git": "Unpushed, Synced"
+        "git": "Synced, Uncommitted"
       }
     },
     {
@@ -230,7 +230,7 @@
       "live_sync": {
         "source": "OK",
         "exe": "Stale, BundledOnly, v1.7.0",
-        "git": "Unpushed, Synced"
+        "git": "Synced, Uncommitted"
       }
     },
     {
@@ -264,7 +264,7 @@
       "live_sync": {
         "source": "OK",
         "exe": "Stale, BundledOnly",
-        "git": "Synced, Unpushed, Uncommitted"
+        "git": "Uncommitted, Synced"
       }
     },
     {
@@ -288,7 +288,7 @@
       "live_sync": {
         "source": "OK",
         "exe": "v1.7.0, Stale, BundledOnly",
-        "git": "Synced, Unpushed, Uncommitted"
+        "git": "Synced, Uncommitted"
       }
     },
     {
@@ -306,7 +306,7 @@
       "live_sync": {
         "source": "OK",
         "exe": "v1.7.0, Stale",
-        "git": "Synced, Unpushed"
+        "git": "Synced, Uncommitted"
       }
     },
     {
@@ -329,7 +329,7 @@
       "live_sync": {
         "source": "OK",
         "exe": "v1.7.0, Stale, BundledOnly",
-        "git": "Synced, Unpushed"
+        "git": "Synced, Uncommitted"
       }
     },
     {
@@ -354,7 +354,7 @@
       "live_sync": {
         "source": "OK",
         "exe": "Stale, BundledOnly",
-        "git": "Synced, Unpushed, Untracked"
+        "git": "Synced, Uncommitted, Untracked"
       }
     },
     {
@@ -371,7 +371,7 @@
       "live_sync": {
         "source": "OK",
         "exe": "BundledOnly, Stale",
-        "git": "Synced, Unpushed"
+        "git": "Synced"
       }
     },
     {
@@ -393,7 +393,7 @@
       "live_sync": {
         "source": "OK",
         "exe": "Stale, BundledOnly",
-        "git": "Synced, Unpushed"
+        "git": "Synced, Uncommitted"
       }
     },
     {
@@ -410,12 +410,12 @@
         "test_v2_studio_ui_and_fast_remaster.py"
       ],
       "description": "HMS Studio v2 Clean Default UI (with 1-click Classic v1.8 fallback), unified Sound Profiles, -14.5 LUFS Auto-Target default, 1-click Match Reference (Slot A), honest Live EQ Preview auto-OFF on Slot B render, Fast Re-Master Pre-EQ RAM Cache (~3-5s), and Launch_HMS_Source.bat",
-      "status": "VERIFIED",
-      "updated_at": "2026-12-21 23:59",
+      "status": "PUSHED",
+      "updated_at": "2026-12-22 00:15",
       "live_sync": {
         "source": "OK",
-        "exe": "BundledOnly, Stale",
-        "git": "Unpushed, Synced, Untracked"
+        "exe": "Stale",
+        "git": "Synced, Uncommitted, Untracked"
       }
     },
     {
@@ -428,12 +428,12 @@
         "hms_gemini_tuner.py"
       ],
       "description": "Gemini fail-fast 25s timeout / 0 SDK retries, Master QC Gate UI schema fix + inline Tab 1 scorecard, flattened analyze_wav_lufs() telemetry keys, and balanced per-bus *_CLEAN.wav stem scan",
-      "status": "VERIFIED",
-      "updated_at": "2026-12-21 23:59",
+      "status": "PUSHED",
+      "updated_at": "2026-12-22 00:15",
       "live_sync": {
         "source": "OK",
-        "exe": "Stale, BundledOnly",
-        "git": "Synced, Unpushed"
+        "exe": "Stale",
+        "git": "Synced, Uncommitted"
       }
     }
   ]

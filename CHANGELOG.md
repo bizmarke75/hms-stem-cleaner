@@ -1,6 +1,6 @@
 # Changelog — HMS Unified Studio Suite
 
-## [Unreleased — Track 6 & HMS Studio v2] - 2026-12-21
+## [2.0.0] - 2026-12-22
 ### Added
 - **HMS Studio v2 Streamlined UI (`hms_studio_v2.html`):** Built a clean, focused default Web-DAW UI (~820 lines vs. ~10,900 lines in Classic v1.8) with unified **Sound Profiles** (setting both cleanup mix style and 5-band Master EQ), an honest A/B deck with a single **Live EQ Preview (`OFF` / `ON`)** toggle that auto-disables when a baked master loads into Slot B, 1-click **Match Reference (Slot A)** (LUFS + 5-band EQ), default Auto-Target LUFS (`-14.5 LUFS`), inline **Master QC Gate** scorecard, collapsible Pro Mixer / Per-Stem drawer, modal API Vault, and a 1-click **Classic v1.8** switcher (`--classic` / `GET /classic`).
 - **Track 6 — 5-Band Master Finishing EQ, Genre Presets & Reference Spectral Matcher (`hms_dsp_v15_core.py`, `hms_stem_cleaner_app.py`, `hms_mix_json_manager.py`, `hms_gemini_studio.py`):** Added exact RBJ Audio EQ Cookbook biquads (`65 Hz` Low Shelf, `280 Hz` Mud, `2.2 kHz` Presence, `5.0 kHz` Bite, `11 kHz` Air Shelf, `1 kHz` Warm↔Bright Tone Tilt) matching Web Audio `BiquadFilterNode` 1-to-1, 6 genre presets, loudness-invariant 5-band Reference WAV EQ matching (`GET /api/eq/presets`, `POST /api/eq/match-reference`), live Web Audio EQ preview, and Studio-clamped Gemini EQ recommendations.

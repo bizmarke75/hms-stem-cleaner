@@ -1,8 +1,8 @@
 # HMS Stem Cleaner & Headless VST3 Master Engine — Engineering Notebook
 **Owner:** Charles Pinkerton Sr. / 337 West Productions
-**Last Updated:** 2026-12-21
-**Current Product Version:** `v1.8.0` (+ Track 6 Master Finishing EQ, **HMS Studio v2** default UI, and Fast Re-Master RAM Cache on `main`)
-**Packaging Note:** PyInstaller `--onedir` spec and Inno Setup builder target `v1.8.0` and bundle both `hms_studio_v2.html` (default) and `337_west_hms_unified_studio_web_daw_v1.4.html` (Classic v1.8 fallback) alongside `hms_gemini_studio.py`, `hms_lyric_extractor.py`, `hms_master_qc.py`, and `google.genai`. The portable app remains a folder-based PyInstaller `--onedir` build, not a single-file EXE.
+**Last Updated:** 2026-12-22
+**Current Product Version:** `v2.0.0` (**HMS Studio v2** Default UI, Track 6 Master Finishing EQ & Fast Re-Master RAM Cache)
+**Packaging Note:** PyInstaller `--onedir` spec and Inno Setup builder target `v2.0.0` (`2.0.0.0`) and bundle both `hms_studio_v2.html` (default) and `337_west_hms_unified_studio_web_daw_v1.4.html` (Classic v1.8 fallback) alongside `hms_gemini_studio.py`, `hms_lyric_extractor.py`, `hms_master_qc.py`, and `google.genai`. The portable app remains a folder-based PyInstaller `--onedir` build, not a single-file EXE.
 **Historical Scope:** Sections 1–7 describe the original v1.0-era architecture; later sections record subsequent releases and changes.
 **Local Repository Path:** `C:\github\projects\hms-stem-cleaner`
 **GitHub Remote URL:** `https://github.com/bizmarke75/hms-stem-cleaner`

@@ -1,6 +1,6 @@
 @echo off
 setlocal
-title HMS Unified Studio Suite v1.8.0 (Source Mode)
+title HMS Unified Studio Suite v2.0.0 (Source Mode)
 
 :: Resolve repo root (supports running from repo OR copied to Desktop/Start Menu)
 set "REPO_DIR=%~dp0"
@@ -55,12 +55,12 @@ echo [SOURCE] Python : %PY_EXE% %PY_EXTRA%
 :: Optional Chrome source mode: Launch_HMS_Source.bat --chrome
 if /i "%~1"=="--chrome" goto :launch_chrome
 
-echo [LAUNCH] Starting HMS Unified Studio Suite v1.8.0 (Desktop Source Mode)...
+echo [LAUNCH] Starting HMS Unified Studio Suite v2.0.0 (Desktop Source Mode)...
 "%PY_EXE%" %PY_EXTRA% -u "%REPO_DIR%hms_web_daw_launcher.py" %*
 goto :check_err
 
 :launch_chrome
-echo [LAUNCH] Starting HMS Unified Studio Suite v1.8.0 (Chrome Web-DAW :8765)...
+echo [LAUNCH] Starting HMS Unified Studio Suite v2.0.0 (Chrome Web-DAW :8765)...
 "%PY_EXE%" %PY_EXTRA% -u "%REPO_DIR%launch_chrome_web_daw.py" %2 %3 %4 %5 %6 %7 %8 %9
 
 :check_err
