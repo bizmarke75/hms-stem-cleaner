@@ -1,0 +1,1877 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>337 West Productions — HMS Studio v2</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" />
+  <style>
+    :root { color-scheme: dark; }
+    body {
+      background: radial-gradient(circle at top left, #0e1628 0%, #07090f 55%, #05070c 100%);
+      color: #e2e8f0;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    .studio-card {
+      background: linear-gradient(160deg, rgba(16, 23, 38, 0.94), rgba(9, 13, 22, 0.96));
+      border: 1px solid rgba(51, 65, 85, 0.65);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+    }
+    .studio-range {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: #1e293b;
+      outline: none;
+    }
+    .studio-range::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 15px;
+      height: 15px;
+      border-radius: 999px;
+      background: #22d3ee;
+      border: 2px solid #082f49;
+      cursor: pointer;
+      box-shadow: 0 0 10px rgba(34, 211, 238, 0.55);
+    }
+    .tab-btn-active {
+      background: rgba(34, 211, 238, 0.14);
+      color: #67e8f9;
+      border-color: rgba(34, 211, 238, 0.5);
+    }
+    .tab-btn-idle {
+      background: transparent;
+      color: #94a3b8;
+      border-color: transparent;
+    }
+    .tab-btn-idle:hover { color: #f8fafc; background: rgba(30, 41, 59, 0.55); }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #070a12; }
+    ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 4px; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+  <!-- HMS_STUDIO_V2_UI_START -->
+
+  <!-- TOP NAVIGATION BAR -->
+  <header class="sticky top-0 z-30 border-b border-slate-800/90 bg-[#070a12]/95 backdrop-blur px-4 py-2.5">
+    <div class="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-500/30 to-emerald-500/20 border border-cyan-400/50 flex items-center justify-center text-cyan-300 font-mono font-bold text-xs">
+          337
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="font-mono font-bold text-sm tracking-wide text-slate-100">HMS STUDIO <span class="text-cyan-400">v2</span></h1>
+            <span id="bridge-mode-badge" class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-mono text-[10px]">CONNECTING</span>
+          </div>
+          <p class="text-[10px] font-mono text-slate-500">Clean 4-Step Stem Mastering &amp; Reference Tone Suite</p>
+        </div>
+      </div>
+
+      <!-- 4 CLEAN TABS -->
+      <nav class="flex items-center gap-1 bg-[#0b101d] p-1 rounded-xl border border-slate-800">
+        <button id="nav-tab-studio" onclick="switchTab('studio')" class="tab-btn-active px-3 py-1.5 rounded-lg border font-mono text-xs font-semibold transition">
+          <i class="fa-solid fa-sliders mr-1.5"></i>1. Studio
+        </button>
+        <button id="nav-tab-split" onclick="switchTab('split')" class="tab-btn-idle px-3 py-1.5 rounded-lg border font-mono text-xs font-semibold transition">
+          <i class="fa-solid fa-scissors mr-1.5"></i>2. Split Stems
+        </button>
+        <button id="nav-tab-ai" onclick="switchTab('ai')" class="tab-btn-idle px-3 py-1.5 rounded-lg border font-mono text-xs font-semibold transition">
+          <i class="fa-solid fa-wand-magic-sparkles mr-1.5"></i>3. AI &amp; Lyrics
+        </button>
+        <button id="nav-tab-batch" onclick="switchTab('batch')" class="tab-btn-idle px-3 py-1.5 rounded-lg border font-mono text-xs font-semibold transition">
+          <i class="fa-solid fa-layer-group mr-1.5"></i>4. EP &amp; Telemetry
+        </button>
+      </nav>
+
+      <!-- API VAULT + CLASSIC FALLBACK -->
+      <div class="flex items-center gap-2">
+        <button type="button" onclick="openVaultModal()" class="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#0d1424] hover:bg-slate-800 border border-slate-700/80 font-mono text-[11px] text-slate-200 transition" title="Configure & Test Gemini and MVSep API Keys">
+          <span id="dot-gemini" class="w-2 h-2 rounded-full bg-slate-500"></span><span>Gemini</span>
+          <span class="text-slate-600">|</span>
+          <span id="dot-mvsep" class="w-2 h-2 rounded-full bg-slate-500"></span><span>MVSep</span>
+          <i class="fa-solid fa-key text-slate-400 text-[10px]"></i>
+        </button>
+        <button type="button" id="btn-switch-classic" onclick="switchToClassicUi()" class="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-400 hover:text-slate-200 font-mono text-[11px] transition" title="Switch back to the Classic v1.8 multi-rack console">
+          <i class="fa-solid fa-arrow-up-right-from-square mr-1"></i>Classic v1.8
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN WORKSPACE -->
+  <main class="flex-1 max-w-[1440px] w-full mx-auto px-4 py-4 flex flex-col gap-4 pb-16">
+
+    <!-- ACTIVE SONG STRIP (SHARED ACROSS ALL TABS) -->
+    <section class="studio-card rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3 flex-1 min-w-[280px]">
+        <span class="text-[11px] font-mono font-bold text-cyan-300 uppercase tracking-wider shrink-0">Active Song</span>
+        <input id="input-song-dir" type="text" placeholder="Click Browse to pick a song stems folder (raw or cleaned)..."
+          onchange="onSongDirEdited(this.value)"
+          class="flex-1 bg-[#070a12] border border-slate-700/80 rounded-lg px-3 py-1.5 font-mono text-xs text-slate-100 focus:border-cyan-400 focus:outline-none" />
+        <button type="button" onclick="browseSongDir()" class="px-3 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/50 text-cyan-200 font-mono text-xs font-semibold shrink-0">
+          <i class="fa-solid fa-folder-open mr-1"></i>Browse
+        </button>
+      </div>
+      <div class="flex items-center gap-2">
+        <span id="song-state-pill" class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 font-mono text-[11px] text-slate-400">
+          No song selected
+        </span>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- TAB 1: STUDIO (CLEAN 4-STEP MASTERING WORKFLOW)                     -->
+    <!-- =================================================================== -->
+    <div id="panel-studio" class="flex flex-col gap-4">
+
+      <!-- CARD 1: HONEST A/B AUDITION DECK -->
+      <section class="studio-card rounded-2xl p-4">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+          <div class="flex items-center gap-2">
+            <span class="w-6 h-6 rounded-full bg-cyan-500/20 border border-cyan-400/50 text-cyan-300 font-mono text-xs font-bold flex items-center justify-center">1</span>
+            <h2 class="font-mono font-bold text-xs tracking-wider text-slate-200 uppercase">Honest A / B Audition Deck</h2>
+            <span id="deck-playback-note" class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 font-mono text-[10px] text-slate-400">
+              Pure File Playback (No Hidden Browser DSP)
+            </span>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <label class="px-2.5 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-200 font-mono text-[11px] cursor-pointer">
+              <i class="fa-solid fa-upload mr-1"></i>Load Slot A (Ref / Orig)
+              <input id="file-slot-a" type="file" accept="audio/*" class="hidden" onchange="loadSlotFromFileInput(event, 'A')" />
+            </label>
+            <label class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 font-mono text-[11px] cursor-pointer">
+              <i class="fa-solid fa-upload mr-1"></i>Load Slot B (Master)
+              <input id="file-slot-b" type="file" accept="audio/*" class="hidden" onchange="loadSlotFromFileInput(event, 'B')" />
+            </label>
+            <button type="button" id="btn-live-eq-preview" onclick="toggleLiveEqPreview()"
+              class="px-3 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-300 font-mono text-[11px] font-semibold transition"
+              title="Preview the 5-Band EQ sliders live on the currently playing slot. Automatically turns OFF when a freshly rendered master loads into Slot B so you never double-EQ.">
+              <i class="fa-solid fa-headphones mr-1"></i>Live EQ Preview: OFF
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-center">
+          <div class="lg:col-span-4 flex items-center gap-2">
+            <button type="button" id="btn-play-pause" onclick="togglePlayPause()"
+              class="w-11 h-11 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 flex items-center justify-center text-base font-bold shrink-0 shadow-[0_0_20px_rgba(34,211,238,0.3)] transition">
+              <i id="icon-play-pause" class="fa-solid fa-play"></i>
+            </button>
+            <div class="grid grid-cols-2 gap-1.5 flex-1">
+              <button type="button" id="btn-slot-a" onclick="selectSlot('A')"
+                class="px-3 py-2 rounded-xl border border-sky-500/40 bg-sky-950/30 text-left font-mono transition">
+                <div class="text-[10px] text-sky-300 font-bold">SLOT A · REF / ORIG</div>
+                <div id="label-slot-a" class="text-[11px] text-slate-300 truncate">No file loaded</div>
+              </button>
+              <button type="button" id="btn-slot-b" onclick="selectSlot('B')"
+                class="px-3 py-2 rounded-xl border border-emerald-400/60 bg-emerald-950/35 text-left font-mono transition">
+                <div class="text-[10px] text-emerald-300 font-bold">SLOT B · MASTER</div>
+                <div id="label-slot-b" class="text-[11px] text-slate-300 truncate">No file loaded</div>
+              </button>
+            </div>
+          </div>
+
+          <div class="lg:col-span-8 bg-[#070a12] rounded-xl border border-slate-800 px-3 py-2">
+            <canvas id="canvas-waveform" height="58" onclick="scrubWaveform(event)" class="w-full h-[58px] block cursor-pointer"></canvas>
+            <div class="flex items-center justify-between text-[10px] font-mono text-slate-400 mt-1">
+              <span id="time-current">0:00</span>
+              <span id="deck-active-slot-info" class="text-cyan-300">Active: Slot B</span>
+              <span id="time-total">0:00</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- CARD 2: TARGET SOUND (UNIFIED PROFILE + MATCH REFERENCE + AI + 5-BAND EQ) -->
+      <section class="studio-card rounded-2xl p-4">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+          <div class="flex items-center gap-2">
+            <span class="w-6 h-6 rounded-full bg-cyan-500/20 border border-cyan-400/50 text-cyan-300 font-mono text-xs font-bold flex items-center justify-center">2</span>
+            <h2 class="font-mono font-bold text-xs tracking-wider text-slate-200 uppercase">Target Sound &amp; Master Finishing EQ</h2>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="select-sound-profile" onchange="applySoundProfile(this.value)"
+              class="bg-[#070a12] border border-cyan-500/50 rounded-lg px-3 py-1.5 font-mono text-xs text-cyan-100 focus:outline-none"
+              title="One unified Sound Profile sets both Cleanup Mix Style and Master EQ Curve">
+              <option value="industrial_metal">Sound Profile: Industrial / Alt-Metal</option>
+              <option value="acoustic_rock">Sound Profile: Acoustic / Dynamic Rock</option>
+              <option value="dark_synth_pop">Sound Profile: Modern Dark Synth / Pop</option>
+              <option value="hiphop_sub">Sound Profile: Hip-Hop / Sub-Heavy</option>
+              <option value="warm_vintage">Sound Profile: Warm Analog / Vintage</option>
+              <option value="flat" selected>Sound Profile: Flat / Transparent</option>
+              <option value="matched_slot_a">Sound Profile: Matched Reference (Slot A)</option>
+              <option value="custom">Sound Profile: Custom Curve</option>
+            </select>
+
+            <button type="button" id="btn-match-reference" onclick="matchReferenceSlotA()"
+              class="px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/60 text-sky-100 font-mono text-xs font-bold transition"
+              title="Match both Target LUFS and 5-Band EQ tonal balance to the reference track in Slot A">
+              <i class="fa-solid fa-wand-magic-sparkles mr-1"></i>Match Reference (Slot A)
+            </button>
+
+            <div class="flex items-center gap-1.5 bg-[#070a12] px-2.5 py-1.5 rounded-lg border border-slate-700/80" title="EQ Match Strength (0-100%)">
+              <span class="font-mono text-[10px] text-slate-400">STR</span>
+              <input id="slider-match-strength" type="range" min="0" max="100" step="5" value="75" class="w-16 accent-sky-400"
+                oninput="setParam('v19_eq_match_strength', this.value)" />
+              <span id="val-v19_eq_match_strength" class="font-mono text-[11px] text-sky-300 w-8 text-right">75%</span>
+            </div>
+
+            <button type="button" onclick="applySoundProfile('flat')" class="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 font-mono text-[11px] text-slate-300">
+              Reset Flat
+            </button>
+          </div>
+        </div>
+
+        <!-- UNIFIED AI MIX ENGINEER BAR -->
+        <div class="mb-3 p-2.5 rounded-xl bg-purple-950/20 border border-purple-500/30 flex flex-wrap items-center gap-2">
+          <span class="font-mono text-[11px] font-bold text-purple-300 shrink-0"><i class="fa-solid fa-sparkles mr-1"></i>AI Engineer</span>
+          <input id="input-ai-goal" type="text" placeholder="Optional tweak (e.g. 'warmer low end, pull vocals up slightly, tame harsh highs') or leave blank to auto-dial..."
+            onkeydown="if(event.key==='Enter') runUnifiedAiDial()"
+            class="flex-1 min-w-[220px] bg-[#070a12] border border-purple-500/30 rounded-lg px-3 py-1.5 font-mono text-xs text-slate-100 focus:border-purple-400 focus:outline-none" />
+          <select id="select-ai-speed" class="bg-[#070a12] border border-purple-500/35 rounded-lg px-2 py-1.5 font-mono text-[11px] text-purple-200">
+            <option value="fast" selected>Fast (3.5 Flash-Lite)</option>
+            <option value="deep">Deep (Gemini 4 Hydrogen)</option>
+          </select>
+          <button type="button" id="btn-ai-dial" onclick="runUnifiedAiDial()"
+            class="px-3 py-1.5 rounded-lg bg-purple-600/30 hover:bg-purple-600/45 border border-purple-400/60 text-purple-100 font-mono text-xs font-bold transition">
+            Auto-Dial Mix
+          </button>
+        </div>
+        <div id="ai-dial-result" class="hidden mb-3 p-3 rounded-xl bg-[#0a0f1c] border border-purple-500/35 font-mono text-xs text-slate-200">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+            <span id="ai-dial-summary" class="text-purple-200 font-semibold"></span>
+            <button type="button" onclick="applyPendingAiSuggestion()" class="px-3 py-1 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/60 text-emerald-200 text-[11px] font-bold">
+              <i class="fa-solid fa-check mr-1"></i>Apply AI Mix &amp; EQ
+            </button>
+          </div>
+          <ul id="ai-dial-bullets" class="list-disc pl-5 text-[11px] text-slate-300 space-y-0.5"></ul>
+        </div>
+
+        <!-- EQ CURVE + TARGET LUFS -->
+        <div class="grid grid-cols-1 xl:grid-cols-12 gap-3 mb-3">
+          <div class="xl:col-span-9 rounded-xl border border-cyan-500/25 bg-[#070a12] p-2.5">
+            <canvas id="canvas-eq-curve" height="92" class="w-full h-[92px] block"></canvas>
+            <div class="flex justify-between text-[9px] font-mono text-slate-500 mt-1 px-1">
+              <span>20 Hz</span><span>65 Hz Low</span><span>280 Hz Mud</span><span>1 kHz Tilt</span><span>2.2 kHz Pres</span><span>5 kHz Bite</span><span>11 kHz Air</span><span>20 kHz</span>
+            </div>
+          </div>
+
+          <div class="xl:col-span-3 rounded-xl border border-emerald-500/30 bg-emerald-950/15 p-3 flex flex-col justify-between">
+            <div class="flex items-center justify-between gap-2">
+              <label class="flex items-center gap-2 font-mono text-[11px] font-bold text-emerald-200 cursor-pointer">
+                <input id="chk-auto-lufs" type="checkbox" checked class="accent-emerald-400 rounded" onchange="setParam('v15_auto_lufs_enable', this.checked)" />
+                <span>AUTO-TARGET LUFS</span>
+              </label>
+              <span id="val-v15_target_lufs" class="font-mono text-xs font-bold text-emerald-300 bg-[#070a12] px-2 py-0.5 rounded border border-emerald-500/35">-14.5 LUFS</span>
+            </div>
+            <div class="my-2">
+              <input id="slider-v15_target_lufs" type="range" min="-20" max="-10" step="0.1" value="-14.5" class="studio-range"
+                oninput="setParam('v15_target_lufs', this.value)" ondblclick="setParam('v15_target_lufs', -14.5)" />
+              <div class="flex justify-between font-mono text-[9px] text-slate-500 mt-1">
+                <span>-20 Dynamic</span><span>-14.5 Default</span><span>-10 Loud</span>
+              </div>
+            </div>
+            <div class="flex items-center justify-between font-mono text-[10px] text-slate-400">
+              <span>4x Limiter Ceiling:</span>
+              <span id="val-ceiling-mini" class="text-slate-200">-0.3 dBTP</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 6 CLEAN EQ SLIDERS -->
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+          <div class="bg-[#080d18] p-2.5 rounded-xl border border-rose-500/25">
+            <div class="flex justify-between mb-1.5 font-mono text-[10px]"><span class="text-rose-200 font-bold">LOW 65Hz</span><span id="val-v19_eq_low_db" class="text-rose-200">+0.0 dB</span></div>
+            <input id="slider-v19_eq_low_db" type="range" min="-6" max="6" step="0.1" value="0" class="studio-range" oninput="setParam('v19_eq_low_db', this.value)" ondblclick="setParam('v19_eq_low_db', 0)" />
+          </div>
+          <div class="bg-[#080d18] p-2.5 rounded-xl border border-amber-500/25">
+            <div class="flex justify-between mb-1.5 font-mono text-[10px]"><span class="text-amber-200 font-bold">MUD 280Hz</span><span id="val-v19_eq_mud_db" class="text-amber-200">+0.0 dB</span></div>
+            <input id="slider-v19_eq_mud_db" type="range" min="-6" max="6" step="0.1" value="0" class="studio-range" oninput="setParam('v19_eq_mud_db', this.value)" ondblclick="setParam('v19_eq_mud_db', 0)" />
+          </div>
+          <div class="bg-[#080d18] p-2.5 rounded-xl border border-emerald-500/25">
+            <div class="flex justify-between mb-1.5 font-mono text-[10px]"><span class="text-emerald-200 font-bold">PRES 2.2k</span><span id="val-v19_eq_presence_db" class="text-emerald-200">+0.0 dB</span></div>
+            <input id="slider-v19_eq_presence_db" type="range" min="-6" max="6" step="0.1" value="0" class="studio-range" oninput="setParam('v19_eq_presence_db', this.value)" ondblclick="setParam('v19_eq_presence_db', 0)" />
+          </div>
+          <div class="bg-[#080d18] p-2.5 rounded-xl border border-sky-500/25">
+            <div class="flex justify-between mb-1.5 font-mono text-[10px]"><span class="text-sky-200 font-bold">BITE 5.0k</span><span id="val-v19_eq_bite_db" class="text-sky-200">+0.0 dB</span></div>
+            <input id="slider-v19_eq_bite_db" type="range" min="-6" max="6" step="0.1" value="0" class="studio-range" oninput="setParam('v19_eq_bite_db', this.value)" ondblclick="setParam('v19_eq_bite_db', 0)" />
+          </div>
+          <div class="bg-[#080d18] p-2.5 rounded-xl border border-cyan-500/25">
+            <div class="flex justify-between mb-1.5 font-mono text-[10px]"><span class="text-cyan-200 font-bold">AIR 11kHz</span><span id="val-v19_eq_air_db" class="text-cyan-200">+0.0 dB</span></div>
+            <input id="slider-v19_eq_air_db" type="range" min="-6" max="6" step="0.1" value="0" class="studio-range" oninput="setParam('v19_eq_air_db', this.value)" ondblclick="setParam('v19_eq_air_db', 0)" />
+          </div>
+          <div class="bg-[#080d18] p-2.5 rounded-xl border border-purple-500/30">
+            <div class="flex justify-between mb-1.5 font-mono text-[10px]"><span class="text-purple-200 font-bold">TILT W&harr;B</span><span id="val-v19_eq_tilt_db" class="text-purple-200">+0.0 dB</span></div>
+            <input id="slider-v19_eq_tilt_db" type="range" min="-3" max="3" step="0.1" value="0" class="studio-range" oninput="setParam('v19_eq_tilt_db', this.value)" ondblclick="setParam('v19_eq_tilt_db', 0)" />
+          </div>
+        </div>
+        <div class="mt-2 flex flex-wrap items-center justify-between font-mono text-[10px] text-slate-400">
+          <span id="match-status-note">Pick a Sound Profile, drag any EQ slider, or click Match Reference (Slot A).</span>
+          <span>Double-click any slider to reset</span>
+        </div>
+      </section>
+
+      <!-- CARD 3: RENDER & FINISH -->
+      <section class="studio-card rounded-2xl p-4">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+          <div class="flex items-center gap-2">
+            <span class="w-6 h-6 rounded-full bg-cyan-500/20 border border-cyan-400/50 text-cyan-300 font-mono text-xs font-bold flex items-center justify-center">3</span>
+            <h2 class="font-mono font-bold text-xs tracking-wider text-slate-200 uppercase">Render &amp; Finish Master</h2>
+            <span id="render-cache-badge" class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 font-mono text-[10px] text-slate-400">
+              Fast Re-Master Cache: Cold
+            </span>
+          </div>
+          <div class="flex flex-wrap items-center gap-3 font-mono text-[11px] text-slate-300">
+            <label class="flex items-center gap-1.5 cursor-pointer">
+              <input id="chk-auto-slot-b" type="checkbox" checked class="accent-cyan-400 rounded" />
+              <span>Auto-Load Master &rarr; Slot B (turns Preview OFF)</span>
+            </label>
+            <label class="flex items-center gap-1.5 cursor-pointer">
+              <input id="chk-auto-qc" type="checkbox" class="accent-emerald-400 rounded" />
+              <span>Auto QC</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <button type="button" id="btn-fast-remaster" onclick="runRenderAction('glue_only')"
+            class="py-3 px-4 rounded-xl bg-gradient-to-r from-cyan-600/35 to-sky-600/35 hover:from-cyan-500/45 hover:to-sky-500/45 border border-cyan-400/60 text-cyan-100 font-mono font-bold text-xs flex flex-col items-center justify-center gap-0.5 transition">
+            <span class="text-sm"><i class="fa-solid fa-bolt mr-1.5 text-cyan-300"></i>FAST RE-MASTER</span>
+            <span class="text-[10px] font-normal text-cyan-200/80">Apply EQ + LUFS + 4x Limiter (~3s cached)</span>
+          </button>
+
+          <button type="button" id="btn-full-clean" onclick="runRenderAction('live_clean')"
+            class="py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-600/30 to-teal-700/30 hover:from-emerald-500/40 hover:to-teal-600/40 border border-emerald-400/50 text-emerald-100 font-mono font-bold text-xs flex flex-col items-center justify-center gap-0.5 transition">
+            <span class="text-sm"><i class="fa-solid fa-broom mr-1.5 text-emerald-300"></i>FULL CLEAN + MASTER</span>
+            <span class="text-[10px] font-normal text-emerald-200/80">Clean Raw Stems via VST3 + Master</span>
+          </button>
+
+          <button type="button" id="btn-quick-qc" onclick="runMasterQcFromStudio()"
+            class="py-3 px-4 rounded-xl bg-indigo-950/50 hover:bg-indigo-900/50 border border-indigo-400/45 text-indigo-100 font-mono font-bold text-xs flex flex-col items-center justify-center gap-0.5 transition">
+            <span class="text-sm"><i class="fa-solid fa-shield-check mr-1.5 text-indigo-300"></i>MASTER QC GATE</span>
+            <span id="inline-qc-badge" class="text-[10px] font-normal text-indigo-200/80">gemini-decision-2 (0 output tokens)</span>
+          </button>
+
+          <button type="button" onclick="runRenderAction('rollback')"
+            class="py-3 px-4 rounded-xl bg-rose-950/40 hover:bg-rose-900/45 border border-rose-500/40 text-rose-200 font-mono font-bold text-xs flex flex-col items-center justify-center gap-0.5 transition">
+            <span class="text-sm"><i class="fa-solid fa-clock-rotate-left mr-1.5 text-rose-400"></i>ROLLBACK VAULT</span>
+            <span class="text-[10px] font-normal text-rose-300/75">Restore Pre-Clean Snapshot</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- COLLAPSIBLE PRO MIXER & PER-STEM DRAWER (CLOSED BY DEFAULT) -->
+      <details id="pro-mixer-drawer" class="studio-card rounded-2xl">
+        <summary class="cursor-pointer list-none px-4 py-3 flex items-center justify-between font-mono text-xs font-bold text-slate-300 hover:text-white">
+          <span><i class="fa-solid fa-screwdriver-wrench mr-2 text-amber-400"></i>Pro Mixer, VST3 Overrides, Per-Stem Console &amp; Mix Presets</span>
+          <span class="text-[10px] font-normal text-slate-500">Click to expand advanced surgical controls</span>
+        </summary>
+        <div class="px-4 pb-4 pt-2 border-t border-slate-800 flex flex-col gap-4">
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <!-- BUS WEIGHTS -->
+            <div class="bg-[#080d18] p-3 rounded-xl border border-slate-800 space-y-2.5">
+              <div class="font-mono text-[11px] font-bold text-cyan-300">BUS WEIGHTS</div>
+              <div>
+                <div class="flex justify-between font-mono text-[10px] mb-1"><span class="text-emerald-300">Vocals</span><span id="val-vocals_weight">1.08x</span></div>
+                <input id="slider-vocals_weight" type="range" min="0.4" max="1.6" step="0.01" value="1.08" class="studio-range" oninput="setParam('vocals_weight', this.value)" ondblclick="setParam('vocals_weight', 1.08)" />
+              </div>
+              <div>
+                <div class="flex justify-between font-mono text-[10px] mb-1"><span class="text-rose-300">Rhythm</span><span id="val-rhythm_weight">1.04x</span></div>
+                <input id="slider-rhythm_weight" type="range" min="0.4" max="1.6" step="0.01" value="1.04" class="studio-range" oninput="setParam('rhythm_weight', this.value)" ondblclick="setParam('rhythm_weight', 1.04)" />
+              </div>
+              <div>
+                <div class="flex justify-between font-mono text-[10px] mb-1"><span class="text-sky-300">Music</span><span id="val-music_weight">0.90x</span></div>
+                <input id="slider-music_weight" type="range" min="0.4" max="1.6" step="0.01" value="0.90" class="studio-range" oninput="setParam('music_weight', this.value)" ondblclick="setParam('music_weight', 0.90)" />
+              </div>
+            </div>
+
+            <!-- VOCAL & TRACK 2 -->
+            <div class="bg-[#080d18] p-3 rounded-xl border border-slate-800 space-y-2.5">
+              <div class="font-mono text-[11px] font-bold text-emerald-300">VOCAL BOX &amp; TRACK 2 DSP</div>
+              <div>
+                <div class="flex justify-between font-mono text-[10px] mb-1"><span>Vocal Gate</span><span id="val-vocal_gate_db">-33.0 dB</span></div>
+                <input id="slider-vocal_gate_db" type="range" min="-48" max="-18" step="0.5" value="-33" class="studio-range" oninput="setParam('vocal_gate_db', this.value)" />
+              </div>
+              <div>
+                <div class="flex justify-between font-mono text-[10px] mb-1"><span>Vocal De-Esser (5.5-8.5k)</span><span id="val-v15_deesser_max_reduction_db">4.0 dB</span></div>
+                <input id="slider-v15_deesser_max_reduction_db" type="range" min="0" max="12" step="0.5" value="4" class="studio-range" oninput="setParam('v15_deesser_max_reduction_db', this.value)" />
+              </div>
+              <div>
+                <div class="flex justify-between font-mono text-[10px] mb-1"><span>Dynamic Vocal Rider</span><span id="val-v15_vocal_rider_range_db">&plusmn;4.0 dB</span></div>
+                <input id="slider-v15_vocal_rider_range_db" type="range" min="0" max="9" step="0.5" value="4" class="studio-range" oninput="setParam('v15_vocal_rider_range_db', this.value)" />
+              </div>
+            </div>
+
+            <!-- VST3 & MASTER CEILING -->
+            <div class="bg-[#080d18] p-3 rounded-xl border border-slate-800 space-y-2.5">
+              <div class="font-mono text-[11px] font-bold text-amber-300">VST3, SUB-BASS &amp; CEILING</div>
+              <div>
+                <div class="flex justify-between font-mono text-[10px] mb-1"><span>TDR Nova 2.5k Pocket</span><span id="val-nova_music_pocket_db">-2.5 dB</span></div>
+                <input id="slider-nova_music_pocket_db" type="range" min="-6" max="0" step="0.1" value="-2.5" class="studio-range" oninput="setParam('nova_music_pocket_db', this.value)" />
+              </div>
+              <div>
+                <div class="flex justify-between font-mono text-[10px] mb-1"><span>CHOWTape Rhythm Drive</span><span id="val-rhythm_tape_drive">0.35</span></div>
+                <input id="slider-rhythm_tape_drive" type="range" min="0" max="1" step="0.01" value="0.35" class="studio-range" oninput="setParam('rhythm_tape_drive', this.value)" />
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <div class="flex justify-between font-mono text-[10px] mb-1"><span>Sub Xover</span><span id="val-v15_sub_xover_hz">145 Hz</span></div>
+                  <input id="slider-v15_sub_xover_hz" type="range" min="60" max="250" step="1" value="145" class="studio-range" oninput="setParam('v15_sub_xover_hz', this.value)" />
+                </div>
+                <div>
+                  <div class="flex justify-between font-mono text-[10px] mb-1"><span>Sub Weight</span><span id="val-v15_sub_weight_db">+1.1 dB</span></div>
+                  <input id="slider-v15_sub_weight_db" type="range" min="-3" max="3" step="0.1" value="1.1" class="studio-range" oninput="setParam('v15_sub_weight_db', this.value)" />
+                </div>
+              </div>
+              <div>
+                <div class="flex justify-between font-mono text-[10px] mb-1"><span>4x True-Peak Ceiling</span><span id="val-master_ceiling_db">-0.3 dBTP</span></div>
+                <input id="slider-master_ceiling_db" type="range" min="-2" max="-0.1" step="0.1" value="-0.3" class="studio-range" oninput="setParam('master_ceiling_db', this.value)" />
+              </div>
+            </div>
+          </div>
+
+          <!-- PRESETS + PER-STEM CONSOLE -->
+          <div class="flex flex-wrap items-center justify-between gap-2 bg-[#080d18] p-2.5 rounded-xl border border-slate-800">
+            <div class="flex flex-wrap items-center gap-2">
+              <select id="select-saved-preset" class="bg-[#070a12] border border-slate-700 rounded-lg px-2.5 py-1 font-mono text-xs text-slate-200">
+                <option value="">Saved Local Presets...</option>
+              </select>
+              <button type="button" onclick="loadNamedPreset()" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 font-mono text-[11px] text-slate-200">Load</button>
+              <input id="input-new-preset-name" type="text" placeholder="Preset name" class="bg-[#070a12] border border-slate-700 rounded-lg px-2.5 py-1 font-mono text-xs text-slate-200 w-36" />
+              <button type="button" onclick="saveNamedPreset()" class="px-2.5 py-1 rounded-lg bg-cyan-600/30 hover:bg-cyan-600/45 border border-cyan-500/40 font-mono text-[11px] text-cyan-100">Save Preset</button>
+            </div>
+            <button type="button" onclick="refreshPerStemList()" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 font-mono text-[11px] text-cyan-200">
+              <i class="fa-solid fa-rotate mr-1"></i>Refresh Stems
+            </button>
+          </div>
+          <div id="per-stem-list" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2 font-mono text-xs text-slate-400">
+            Select a song folder to inspect individual stems.
+          </div>
+        </div>
+      </details>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- TAB 2: SPLIT STEMS (MVSEP / COLAB T4 / LOCAL OFFLINE)               -->
+    <!-- =================================================================== -->
+    <!-- HMS_UNIFIED_STEM_CONSOLE_V1_START -->
+    <div id="panel-split" class="hidden flex-col gap-4">
+      <section class="studio-card rounded-2xl p-4 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="font-mono font-bold text-sm text-cyan-200">Unified Stem Separation Console</h2>
+            <p class="font-mono text-[11px] text-slate-400">Split a full mix into stems via MVSep Cloud (Free-Tier Safe), Colab T4 Drive Bridge, or Local Offline — then auto-sync directly to Studio.</p>
+          </div>
+          <span id="split-status-badge" class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 font-mono text-[11px] text-slate-300">Idle</span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div class="flex gap-2">
+            <input id="split-audio-path" type="text" placeholder="Full song audio file (.wav, .mp3, .flac)..." class="flex-1 bg-[#070a12] border border-slate-700 rounded-lg px-3 py-1.5 font-mono text-xs text-slate-100" />
+            <button type="button" onclick="browseSplitAudio()" class="px-3 py-1.5 rounded-lg bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 font-mono text-xs">Browse Audio</button>
+          </div>
+          <div class="flex gap-2">
+            <input id="split-dest-dir" type="text" placeholder="Destination folder for separated stems..." class="flex-1 bg-[#070a12] border border-slate-700 rounded-lg px-3 py-1.5 font-mono text-xs text-slate-100" />
+            <button type="button" onclick="browseSplitDest()" class="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-600 text-slate-200 font-mono text-xs">Browse Dest</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div>
+            <label class="block font-mono text-[10px] text-slate-400 mb-1">SEPARATION ENGINE</label>
+            <select id="split-engine-mode" class="w-full bg-[#070a12] border border-slate-700 rounded-lg px-3 py-1.5 font-mono text-xs text-slate-100">
+              <option value="mvsep" selected>MVSep Cloud (Free-Tier Safe)</option>
+              <option value="colab">Colab Drive Bridge (T4 GPU)</option>
+              <option value="local">Local Offline (audio-separator)</option>
+              <option value="auto">Auto Fallback (MVSep &rarr; Local)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block font-mono text-[10px] text-slate-400 mb-1">OUTPUT FORMAT</label>
+            <select id="split-output-format" class="w-full bg-[#070a12] border border-slate-700 rounded-lg px-3 py-1.5 font-mono text-xs text-slate-100">
+              <option value="1" selected>WAV (16-bit, Free-Tier Safe)</option>
+              <option value="0">MP3 (320 kbps)</option>
+              <option value="2">FLAC (16-bit)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block font-mono text-[10px] text-slate-400 mb-1">KEEP STEMS</label>
+            <div class="flex flex-wrap gap-2 pt-1 font-mono text-xs text-slate-200">
+              <label class="flex items-center gap-1"><input type="checkbox" class="split-stem-chk accent-cyan-400" value="vocals" checked />Vocals</label>
+              <label class="flex items-center gap-1"><input type="checkbox" class="split-stem-chk accent-cyan-400" value="drums" checked />Drums</label>
+              <label class="flex items-center gap-1"><input type="checkbox" class="split-stem-chk accent-cyan-400" value="bass" checked />Bass</label>
+              <label class="flex items-center gap-1"><input type="checkbox" class="split-stem-chk accent-cyan-400" value="guitar" checked />Guitar</label>
+              <label class="flex items-center gap-1"><input type="checkbox" class="split-stem-chk accent-cyan-400" value="other" checked />Other</label>
+            </div>
+          </div>
+        </div>
+
+        <div class="p-3 rounded-xl bg-[#080d18] border border-slate-800 flex flex-wrap items-center gap-2">
+          <span class="font-mono text-[11px] text-amber-300 font-bold">Colab Drive Root:</span>
+          <input id="colab-bridge-root" type="text" placeholder="G:\My Drive\HMS_Audio" class="flex-1 min-w-[200px] bg-[#070a12] border border-slate-700 rounded-lg px-2.5 py-1 font-mono text-xs text-slate-200" />
+          <button type="button" onclick="saveColabRoot()" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 font-mono text-[11px] text-slate-200">Save Root</button>
+          <button type="button" onclick="openColabNotebook()" class="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 font-mono text-[11px] text-amber-200">Open Colab</button>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3">
+          <button type="button" id="btn-start-split" onclick="startStemSplit()" class="px-5 py-2.5 rounded-xl bg-cyan-500/25 hover:bg-cyan-500/40 border border-cyan-400/60 text-cyan-100 font-mono text-xs font-bold">
+            <i class="fa-solid fa-play mr-1.5"></i>Start Stem Split
+          </button>
+          <button type="button" onclick="cancelStemSplit()" class="px-4 py-2.5 rounded-xl bg-rose-950/50 hover:bg-rose-900/50 border border-rose-500/40 text-rose-200 font-mono text-xs">
+            Cancel
+          </button>
+          <div class="flex-1 min-w-[200px] bg-[#070a12] rounded-full h-2.5 border border-slate-800 overflow-hidden">
+            <div id="split-progress-bar" class="h-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all" style="width: 0%;"></div>
+          </div>
+          <span id="split-progress-text" class="font-mono text-xs text-slate-400">0%</span>
+        </div>
+      </section>
+    </div>
+    <!-- HMS_UNIFIED_STEM_CONSOLE_V1_END -->
+
+    <!-- =================================================================== -->
+    <!-- TAB 3: AI COACH, SUNO TAGS, LYRICS & QC GATE                        -->
+    <!-- =================================================================== -->
+    <div id="panel-ai" class="hidden flex-col gap-4">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <!-- HMS_GEMINI_MIX_COACH_V1_START -->
+        <!-- STATEFUL GEMINI MIX COACH -->
+        <section class="studio-card rounded-2xl p-4 flex flex-col gap-3">
+          <div class="flex items-center justify-between">
+            <h2 class="font-mono font-bold text-sm text-purple-200"><i class="fa-solid fa-comments mr-1.5"></i>Stateful Gemini Mix Coach</h2>
+            <button type="button" onclick="resetCoachChat()" class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 font-mono text-[10px] text-slate-300">Reset Session</button>
+          </div>
+          <div id="coach-chat-log" class="h-64 overflow-y-auto bg-[#070a12] rounded-xl border border-slate-800 p-3 space-y-2 font-mono text-xs text-slate-300">
+            <div class="text-slate-500">Ask follow-up mix questions or generate a fresh report from Tab 1.</div>
+          </div>
+          <div class="flex gap-2">
+            <input id="coach-chat-input" type="text" placeholder="Ask Gemini Coach (e.g. 'how do I clear chorus mud without thinning guitars?')..."
+              onkeydown="if(event.key==='Enter') sendCoachChat()"
+              class="flex-1 bg-[#070a12] border border-slate-700 rounded-lg px-3 py-1.5 font-mono text-xs text-slate-100" />
+            <button type="button" onclick="sendCoachChat()" class="px-4 py-1.5 rounded-lg bg-purple-600/35 hover:bg-purple-600/50 border border-purple-400/50 text-purple-100 font-mono text-xs font-bold">Send</button>
+          </div>
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <span class="font-mono text-[10px] text-slate-400">SUNO v6 STYLE TAGS</span>
+              <button type="button" onclick="copyTextById('suno-tags-out')" class="font-mono text-[10px] text-cyan-300 hover:underline">Copy</button>
+            </div>
+            <textarea id="suno-tags-out" rows="2" readonly class="w-full bg-[#070a12] border border-slate-800 rounded-lg p-2 font-mono text-xs text-emerald-200" placeholder="Generated Suno v6 tags appear here..."></textarea>
+          </div>
+        </section>
+
+        <!-- HMS_LYRIC_EXTRACTOR_V1_START -->
+        <!-- LYRIC EXTRACTOR + MASTER QC -->
+        <section class="studio-card rounded-2xl p-4 flex flex-col gap-3">
+          <div class="flex items-center justify-between">
+            <h2 class="font-mono font-bold text-sm text-emerald-200"><i class="fa-solid fa-microphone-lines mr-1.5"></i>Vocal Stem Lyric &amp; Timing Extractor</h2>
+            <button type="button" id="btn-extract-lyrics" onclick="extractLyrics()" class="px-3 py-1.5 rounded-lg bg-emerald-600/30 hover:bg-emerald-600/45 border border-emerald-400/50 text-emerald-100 font-mono text-xs font-bold">
+              Extract Synced Lyrics
+            </button>
+          </div>
+          <div class="flex items-center justify-between font-mono text-[11px] text-slate-300">
+            <div class="flex gap-1.5">
+              <button type="button" onclick="showLyricTab('lrc')" class="px-2 py-0.5 rounded bg-slate-800 text-cyan-200">LRC</button>
+              <button type="button" onclick="showLyricTab('srt')" class="px-2 py-0.5 rounded bg-slate-800 text-slate-300">SRT</button>
+              <button type="button" onclick="showLyricTab('csv')" class="px-2 py-0.5 rounded bg-slate-800 text-slate-300">REAPER CSV</button>
+            </div>
+            <label class="flex items-center gap-1.5"><input id="chk-lyrics-diarize" type="checkbox" checked class="accent-emerald-400" />Diarize Lead/Backing</label>
+          </div>
+          <textarea id="lyrics-preview-out" rows="9" readonly class="w-full bg-[#070a12] border border-slate-800 rounded-xl p-2.5 font-mono text-xs text-slate-200" placeholder="Auto-saves .lrc, .srt, and REAPER .csv into your active song folder..."></textarea>
+          <!-- HMS_MASTER_QC_GATE_V1_START -->
+          <div id="qc-detail-card" class="p-3 rounded-xl bg-[#080d18] border border-indigo-500/35 font-mono text-xs text-slate-300">
+            <div class="flex items-center justify-between mb-1">
+              <span class="font-bold text-indigo-200">Master QC Gate (gemini-decision-2)</span>
+              <button type="button" onclick="runMasterQcFromStudio()" class="px-2.5 py-1 rounded bg-indigo-500/25 border border-indigo-400/50 text-indigo-100 text-[11px]">Run QC</button>
+            </div>
+            <div id="qc-detail-body" class="text-[11px] text-slate-400">Run QC on your active master or EP folder to get calibrated PASS / REVIEW / FAIL verdicts.</div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- TAB 4: EP BATCH EXPORTER & A/B TELEMETRY                            -->
+    <!-- =================================================================== -->
+    <!-- HMS_EP_BATCH_PANEL_V1_START -->
+    <div id="panel-batch" class="hidden flex-col gap-4">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <section class="studio-card rounded-2xl p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="font-mono font-bold text-sm text-amber-200"><i class="fa-solid fa-layer-group mr-1.5"></i>EP Batch Mastering &amp; Multi-Format Export</h2>
+            <span id="batch-status-pill" class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 font-mono text-[10px] text-slate-300">Idle</span>
+          </div>
+          <div class="flex gap-2">
+            <input id="batch-folder-input" type="text" placeholder="Folder containing EP song folders or WAV masters..." class="flex-1 bg-[#070a12] border border-slate-700 rounded-lg px-3 py-1.5 font-mono text-xs text-slate-100" />
+            <button type="button" onclick="scanBatchFolder()" class="px-3 py-1.5 rounded-lg bg-amber-500/20 border border-amber-400/50 text-amber-200 font-mono text-xs">Scan</button>
+          </div>
+          <div class="grid grid-cols-2 gap-3 font-mono text-xs">
+            <label class="block">Target LUFS
+              <input id="batch-target-lufs" type="number" step="0.5" min="-20" max="-10" value="-14.5" class="mt-1 w-full bg-[#070a12] border border-slate-700 rounded-lg px-2.5 py-1 text-slate-100" />
+            </label>
+            <label class="block">True-Peak Ceiling (dBTP)
+              <input id="batch-ceiling-dbtp" type="number" step="0.1" min="-2" max="-0.1" value="-0.5" class="mt-1 w-full bg-[#070a12] border border-slate-700 rounded-lg px-2.5 py-1 text-slate-100" />
+            </label>
+          </div>
+          <div class="flex flex-wrap items-center gap-4 font-mono text-xs text-slate-200">
+            <label class="flex items-center gap-1.5"><input id="batch-fmt-wav" type="checkbox" checked class="accent-amber-400" />24-bit WAV</label>
+            <label class="flex items-center gap-1.5"><input id="batch-fmt-flac" type="checkbox" checked class="accent-amber-400" />24-bit FLAC</label>
+            <label class="flex items-center gap-1.5"><input id="batch-fmt-mp3" type="checkbox" checked class="accent-amber-400" />320k MP3</label>
+          </div>
+          <div id="batch-queue-summary" class="p-2.5 rounded-xl bg-[#070a12] border border-slate-800 font-mono text-xs text-slate-400">Scan a folder to queue tracks.</div>
+          <div class="flex gap-2">
+            <button type="button" onclick="startEpBatch()" class="px-4 py-2 rounded-xl bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400/60 text-amber-100 font-mono text-xs font-bold">Start EP Batch</button>
+            <button type="button" onclick="cancelEpBatch()" class="px-3 py-2 rounded-xl bg-rose-950/50 border border-rose-500/40 text-rose-200 font-mono text-xs">Cancel</button>
+          </div>
+        </section>
+
+        <!-- A/B TELEMETRY COMPARISON -->
+        <section class="studio-card rounded-2xl p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="font-mono font-bold text-sm text-sky-200"><i class="fa-solid fa-chart-line mr-1.5"></i>A / B WAV Telemetry Comparison</h2>
+            <div class="flex gap-2">
+              <button type="button" onclick="scanTelemetrySlot('A')" class="px-2.5 py-1 rounded-lg bg-sky-500/20 border border-sky-400/50 text-sky-200 font-mono text-[11px]">Scan Slot A</button>
+              <button type="button" onclick="scanTelemetrySlot('B')" class="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 font-mono text-[11px]">Scan Slot B</button>
+            </div>
+          </div>
+          <div class="overflow-x-auto bg-[#070a12] rounded-xl border border-slate-800 p-3 font-mono text-xs">
+            <table class="w-full text-left">
+              <thead class="text-slate-400 border-b border-slate-800">
+                <tr><th class="py-1.5">Metric</th><th class="py-1.5 text-sky-300">Slot A (Ref)</th><th class="py-1.5 text-emerald-300">Slot B (Master)</th><th class="py-1.5 text-cyan-300">Delta (B - A)</th></tr>
+              </thead>
+              <tbody id="telemetry-table-body" class="divide-y divide-slate-800/70 text-slate-200">
+                <tr><td colspan="4" class="py-4 text-center text-slate-500">Click Scan Slot A / Scan Slot B to compare loudness, peak, spectral balance, width, and phase.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
+    <!-- HMS_EP_BATCH_PANEL_V1_END -->
+  </main>
+
+  <!-- API VAULT MODAL -->
+  <div id="vault-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="studio-card rounded-2xl max-w-md w-full p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="font-mono font-bold text-sm text-cyan-200"><i class="fa-solid fa-key mr-1.5"></i>Studio API Vault</h3>
+        <button type="button" onclick="closeVaultModal()" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="space-y-3 font-mono text-xs">
+        <label class="block text-slate-300">Gemini API Key (Google AI Studio Free Tier)
+          <input id="vault-gemini-key" type="password" placeholder="AIza..." class="mt-1 w-full bg-[#070a12] border border-slate-700 rounded-lg px-3 py-1.5 text-slate-100" />
+        </label>
+        <label class="block text-slate-300">MVSep API Token
+          <input id="vault-mvsep-key" type="password" placeholder="MVSep token..." class="mt-1 w-full bg-[#070a12] border border-slate-700 rounded-lg px-3 py-1.5 text-slate-100" />
+        </label>
+      </div>
+      <div id="vault-status-text" class="font-mono text-[11px] text-slate-400">Stored locally in ~/.mvsep_hms_config.json</div>
+      <div class="flex justify-end gap-2">
+        <button type="button" onclick="verifyApiVault()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 font-mono text-xs text-slate-200">Test APIs</button>
+        <button type="button" onclick="saveApiVault()" class="px-4 py-1.5 rounded-lg bg-cyan-500/25 hover:bg-cyan-500/40 border border-cyan-400/60 font-mono text-xs font-bold text-cyan-100">Save Keys</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- COLLAPSIBLE LIVE LOG FOOTER -->
+  <footer class="fixed bottom-0 inset-x-0 z-30 border-t border-slate-800 bg-[#060910]/95 backdrop-blur">
+    <div class="max-w-[1440px] mx-auto px-4">
+      <div class="flex items-center justify-between py-1.5 cursor-pointer" onclick="toggleLogDrawer()">
+        <div class="flex items-center gap-2 min-w-0 font-mono text-[11px]">
+          <span class="text-cyan-400 font-bold shrink-0">LOG</span>
+          <span id="log-latest-line" class="text-slate-300 truncate">Ready — HMS Studio v2 initialized.</span>
+        </div>
+        <span id="log-drawer-chevron" class="font-mono text-[10px] text-slate-400 shrink-0 ml-3">Show Log &#9650;</span>
+      </div>
+      <pre id="log-drawer-box" class="hidden h-44 overflow-y-auto border-t border-slate-800 py-2 font-mono text-[11px] text-slate-300 whitespace-pre-wrap"></pre>
+    </div>
+  </footer>
+
+  <!-- HMS_STUDIO_V2_UI_END -->
+
+  <script>
+    // =========================================================================
+    // HMS STUDIO v2 — CLEAN UNIFIED ENGINE & BRIDGE ADAPTER
+    // =========================================================================
+    const SOUND_PROFILES = {
+      flat:             { label: 'Flat / Transparent',        mix_style: 'heavy',    enable_eq: false, v19_eq_low_db: 0.0, v19_eq_mud_db: 0.0,  v19_eq_presence_db: 0.0, v19_eq_bite_db: 0.0,  v19_eq_air_db: 0.0,  v19_eq_tilt_db: 0.0 },
+      industrial_metal: { label: 'Industrial / Alt-Metal',    mix_style: 'heavy',    enable_eq: true,  v19_eq_low_db: 1.5, v19_eq_mud_db: -2.2, v19_eq_presence_db: 1.2, v19_eq_bite_db: 1.6,  v19_eq_air_db: 0.8,  v19_eq_tilt_db: 0.3 },
+      acoustic_rock:    { label: 'Acoustic / Dynamic Rock',   mix_style: 'acoustic', enable_eq: true,  v19_eq_low_db: 0.8, v19_eq_mud_db: -1.0, v19_eq_presence_db: 0.8, v19_eq_bite_db: 0.5,  v19_eq_air_db: 1.6,  v19_eq_tilt_db: 0.2 },
+      dark_synth_pop:   { label: 'Modern Dark Synth / Pop',   mix_style: 'heavy',    enable_eq: true,  v19_eq_low_db: 2.2, v19_eq_mud_db: -1.8, v19_eq_presence_db: 0.6, v19_eq_bite_db: 1.0,  v19_eq_air_db: 2.2,  v19_eq_tilt_db: 0.5 },
+      hiphop_sub:       { label: 'Hip-Hop / Sub-Heavy',       mix_style: 'heavy',    enable_eq: true,  v19_eq_low_db: 2.8, v19_eq_mud_db: -1.5, v19_eq_presence_db: 1.5, v19_eq_bite_db: 0.8,  v19_eq_air_db: 1.8,  v19_eq_tilt_db: 0.0 },
+      warm_vintage:     { label: 'Warm Analog / Vintage',     mix_style: 'acoustic', enable_eq: true,  v19_eq_low_db: 1.4, v19_eq_mud_db: 0.4,  v19_eq_presence_db: 0.5, v19_eq_bite_db: -1.2, v19_eq_air_db: -1.4, v19_eq_tilt_db: -0.8 }
+    };
+    const EQ_BAND_KEYS = ['v19_eq_low_db', 'v19_eq_mud_db', 'v19_eq_presence_db', 'v19_eq_bite_db', 'v19_eq_air_db'];
+
+    const state = {
+      song_dir: '',
+      mix_style: 'heavy',
+      vocals_weight: 1.08,
+      rhythm_weight: 1.04,
+      music_weight: 0.90,
+      vocal_gate_db: -33.0,
+      nova_music_pocket_db: -2.5,
+      mjuc_compress: 18.0,
+      mjuc_makeup: 1.5,
+      rhythm_tape_drive: 0.35,
+      master_ceiling_db: -0.3,
+      v15_sub_xover_hz: 145.0,
+      v15_sub_weight_db: 1.1,
+      v15_deesser_max_reduction_db: 4.0,
+      v15_vocal_rider_range_db: 4.0,
+      v15_auto_lufs_enable: true,
+      v15_target_lufs: -14.5,
+      v19_master_eq_enable: false,
+      v19_master_eq_preset: 'flat',
+      v19_eq_low_db: 0.0,
+      v19_eq_mud_db: 0.0,
+      v19_eq_presence_db: 0.0,
+      v19_eq_bite_db: 0.0,
+      v19_eq_air_db: 0.0,
+      v19_eq_tilt_db: 0.0,
+      v19_eq_match_strength: 75.0,
+      stem_overrides: {},
+      liveEqPreview: false,
+      activeSlot: 'B',
+      coachSessionId: '',
+      pendingAiSettings: null,
+      lyricsCache: { lrc: '', srt: '', csv: '' },
+      telemetry: { A: null, B: null },
+      batchTracks: []
+    };
+
+    let applyingProfile = false;
+    let splitPollTimer = null;
+    let batchPollTimer = null;
+
+    // Unified PyWebView + REST (:8765) API helper
+    function hasPyBridge() {
+      return Boolean(window.pywebview && window.pywebview.api);
+    }
+    function apiOrigin() {
+      return (window.location && window.location.origin && window.location.origin.startsWith('http'))
+        ? window.location.origin
+        : 'http://127.0.0.1:8765';
+    }
+    async function apiCall(pyMethod, restPath, payload = null, httpMethod = 'POST') {
+      if (hasPyBridge() && typeof window.pywebview.api[pyMethod] === 'function') {
+        return payload === null
+          ? await window.pywebview.api[pyMethod]()
+          : await window.pywebview.api[pyMethod](payload);
+      }
+      const opts = { method: httpMethod, headers: { 'Content-Type': 'application/json' } };
+      if (httpMethod !== 'GET' && payload !== null) opts.body = JSON.stringify(payload);
+      const resp = await fetch(`${apiOrigin()}${restPath}`, opts);
+      return await resp.json();
+    }
+
+    // Logger (also receives backend _push_ui_log calls!)
+    function logLine(msg) {
+      const text = String(msg || '').trim();
+      if (!text) return;
+      const latest = document.getElementById('log-latest-line');
+      if (latest) latest.textContent = text;
+      const box = document.getElementById('log-drawer-box');
+      if (box) {
+        box.textContent += (box.textContent ? '\n' : '') + `[${new Date().toLocaleTimeString()}] ${text}`;
+        box.scrollTop = box.scrollHeight;
+      }
+    }
+    window.logConsole = logLine;
+
+    function toggleLogDrawer() {
+      const box = document.getElementById('log-drawer-box');
+      const chev = document.getElementById('log-drawer-chevron');
+      if (!box) return;
+      const hidden = box.classList.toggle('hidden');
+      if (chev) chev.innerHTML = hidden ? 'Show Log &#9650;' : 'Hide Log &#9660;';
+    }
+
+    function switchTab(name) {
+      ['studio', 'split', 'ai', 'batch'].forEach((t) => {
+        const p = document.getElementById(`panel-${t}`);
+        const b = document.getElementById(`nav-tab-${t}`);
+        if (p) { p.classList.toggle('hidden', t !== name); p.classList.toggle('flex', t === name); }
+        if (b) { b.className = `${t === name ? 'tab-btn-active' : 'tab-btn-idle'} px-3 py-1.5 rounded-lg border font-mono text-xs font-semibold transition`; }
+      });
+      if (name === 'studio') setTimeout(() => { drawEqCurve(); drawWaveform(); }, 30);
+    }
+
+    async function switchToClassicUi() {
+      if (hasPyBridge() && typeof window.pywebview.api.switch_ui_mode === 'function') {
+        const res = await window.pywebview.api.switch_ui_mode('classic');
+        if (res && res.status === 'ok') return;
+      }
+      window.location.href = `${apiOrigin()}/classic`;
+    }
+
+    // =========================================================================
+    // HONEST A/B WEB AUDIO ENGINE + SINGLE LIVE EQ PREVIEW SWITCH
+    // =========================================================================
+    const deck = { A: null, B: null };
+    const audioEl = new Audio();
+    audioEl.crossOrigin = 'anonymous';
+    let audioCtx = null;
+    let mediaSrc = null;
+    let eqNodes = null;
+    let isPlaying = false;
+    let rafWave = null;
+
+    function ensureAudioGraph() {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new AC();
+        mediaSrc = audioCtx.createMediaElementSource(audioEl);
+        const mk = (type, freq, q) => {
+          const n = audioCtx.createBiquadFilter();
+          n.type = type; n.frequency.value = freq;
+          if (q !== undefined) n.Q.value = q;
+          n.gain.value = 0;
+          return n;
+        };
+        eqNodes = {
+          low: mk('lowshelf', 65),
+          mud: mk('peaking', 280, 1.1),
+          presence: mk('peaking', 2200, 1.0),
+          bite: mk('peaking', 5000, 1.2),
+          air: mk('highshelf', 11000),
+          tiltLow: mk('lowshelf', 1000),
+          tiltHigh: mk('highshelf', 1000)
+        };
+        mediaSrc.connect(eqNodes.low);
+        eqNodes.low.connect(eqNodes.mud);
+        eqNodes.mud.connect(eqNodes.presence);
+        eqNodes.presence.connect(eqNodes.bite);
+        eqNodes.bite.connect(eqNodes.air);
+        eqNodes.air.connect(eqNodes.tiltLow);
+        eqNodes.tiltLow.connect(eqNodes.tiltHigh);
+        eqNodes.tiltHigh.connect(audioCtx.destination);
+      }
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      syncLiveEqNodes();
+    }
+
+    function syncLiveEqNodes() {
+      const btn = document.getElementById('btn-live-eq-preview');
+      const note = document.getElementById('deck-playback-note');
+      const active = Boolean(state.liveEqPreview);
+      if (btn) {
+        btn.innerHTML = `<i class="fa-solid fa-headphones mr-1"></i>Live EQ Preview: ${active ? 'ON' : 'OFF'}`;
+        btn.className = active
+          ? 'px-3 py-1 rounded-lg bg-cyan-500/25 border border-cyan-400 text-cyan-100 font-mono text-[11px] font-bold transition shadow-[0_0_12px_rgba(34,211,238,0.25)]'
+          : 'px-3 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-300 font-mono text-[11px] font-semibold transition';
+      }
+      if (note) {
+        note.textContent = active
+          ? 'Live EQ Preview ON — hearing sliders in real time (auto-offs on Render)'
+          : 'Pure File Playback (Zero Double-EQ)';
+        note.className = active
+          ? 'px-2 py-0.5 rounded bg-cyan-950/70 border border-cyan-400/50 font-mono text-[10px] text-cyan-200'
+          : 'px-2 py-0.5 rounded bg-slate-900 border border-slate-700 font-mono text-[10px] text-slate-400';
+      }
+      if (!audioCtx || !eqNodes) return;
+      const now = audioCtx.currentTime;
+      const apply = (node, g) => node.gain.setTargetAtTime(active ? Number(g || 0) : 0, now, 0.015);
+      apply(eqNodes.low, state.v19_eq_low_db);
+      apply(eqNodes.mud, state.v19_eq_mud_db);
+      apply(eqNodes.presence, state.v19_eq_presence_db);
+      apply(eqNodes.bite, state.v19_eq_bite_db);
+      apply(eqNodes.air, state.v19_eq_air_db);
+      const tilt = Number(state.v19_eq_tilt_db || 0);
+      apply(eqNodes.tiltLow, -tilt);
+      apply(eqNodes.tiltHigh, tilt);
+    }
+
+    function setLiveEqPreview(on, reason = '') {
+      state.liveEqPreview = Boolean(on);
+      syncLiveEqNodes();
+      drawEqCurve();
+      if (reason) logLine(`[INFO] ${reason}`);
+    }
+
+    function toggleLiveEqPreview() {
+      setLiveEqPreview(!state.liveEqPreview, state.liveEqPreview ? 'Live EQ Preview OFF (pure file playback).' : 'Live EQ Preview ON (auditioning 5-Band EQ sliders live).');
+    }
+
+    function fmtTime(sec) {
+      if (!Number.isFinite(sec) || sec < 0) return '0:00';
+      const m = Math.floor(sec / 60);
+      const s = Math.floor(sec % 60);
+      return `${m}:${String(s).padStart(2, '0')}`;
+    }
+
+    function buildPeaks(audioBuffer, bars = 180) {
+      const ch = audioBuffer.getChannelData(0);
+      const step = Math.max(1, Math.floor(ch.length / bars));
+      const peaks = new Float32Array(bars);
+      for (let i = 0; i < bars; i++) {
+        let max = 0;
+        const start = i * step;
+        for (let j = 0; j < step && start + j < ch.length; j += Math.max(1, Math.floor(step / 64))) {
+          const v = Math.abs(ch[start + j]);
+          if (v > max) max = v;
+        }
+        peaks[i] = max;
+      }
+      return peaks;
+    }
+
+    async function loadSlotFile(file, slot, pathOverride = '') {
+      const prev = deck[slot];
+      const url = URL.createObjectURL(file);
+      const entry = { file, url, path: pathOverride || file.path || '', name: file.name, audioBuffer: null, peaks: null };
+      deck[slot] = entry;
+      if (prev && prev.url) URL.revokeObjectURL(prev.url);
+      const lbl = document.getElementById(`label-slot-${slot.toLowerCase()}`);
+      if (lbl) lbl.textContent = file.name;
+      selectSlot(slot, false);
+      try {
+        ensureAudioGraph();
+        const buf = await audioCtx.decodeAudioData(await file.arrayBuffer());
+        if (deck[slot] === entry) {
+          entry.audioBuffer = buf;
+          entry.peaks = buildPeaks(buf);
+          drawWaveform();
+        }
+      } catch (err) {
+        logLine(`[INFO] Waveform decode note (${slot}): ${err.message || err}`);
+      }
+    }
+
+    async function loadSlotFromFileInput(evt, slot) {
+      const file = evt.target.files && evt.target.files[0];
+      if (!file) return;
+      evt.target.value = '';
+      await loadSlotFile(file, slot);
+      logLine(`[SUCCESS] Loaded "${file.name}" into Slot ${slot}.`);
+    }
+
+    async function loadDiskWavIntoSlot(wavPath, slot) {
+      let file = null;
+      if (hasPyBridge() && typeof window.pywebview.api.read_audio_file_data === 'function') {
+        const res = await window.pywebview.api.read_audio_file_data(wavPath);
+        if (!res || res.status !== 'ok') throw new Error((res && res.message) || 'Failed reading WAV');
+        const bytes = Uint8Array.from(atob(res.data), (c) => c.charCodeAt(0));
+        file = new File([bytes], res.name, { type: 'audio/wav' });
+      } else {
+        const resp = await fetch(`${apiOrigin()}/api/stream_wav?path=${encodeURIComponent(wavPath)}`);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const blob = await resp.blob();
+        const name = String(wavPath).split(/[\\/]/).pop() || 'MASTER_MIX.wav';
+        file = new File([blob], name, { type: 'audio/wav' });
+      }
+      await loadSlotFile(file, slot, wavPath);
+    }
+
+    function selectSlot(slot, keepPlay = true) {
+      const target = deck[slot];
+      state.activeSlot = slot;
+      const btnA = document.getElementById('btn-slot-a');
+      const btnB = document.getElementById('btn-slot-b');
+      if (btnA) btnA.className = slot === 'A'
+        ? 'px-3 py-2 rounded-xl border-2 border-sky-400 bg-sky-950/55 text-left font-mono transition shadow-[0_0_14px_rgba(56,189,248,0.2)]'
+        : 'px-3 py-2 rounded-xl border border-slate-800 bg-[#080d18] text-left font-mono transition opacity-75 hover:opacity-100';
+      if (btnB) btnB.className = slot === 'B'
+        ? 'px-3 py-2 rounded-xl border-2 border-emerald-400 bg-emerald-950/55 text-left font-mono transition shadow-[0_0_14px_rgba(16,185,129,0.2)]'
+        : 'px-3 py-2 rounded-xl border border-slate-800 bg-[#080d18] text-left font-mono transition opacity-75 hover:opacity-100';
+      const info = document.getElementById('deck-active-slot-info');
+      if (info) info.textContent = `Active: Slot ${slot}${target ? ' · ' + target.name : ''}`;
+
+      if (!target) { drawWaveform(); return; }
+      const wasPlaying = keepPlay && isPlaying;
+      const prevTime = audioEl.currentTime || 0;
+      audioEl.src = target.url;
+      audioEl.load();
+      audioEl.addEventListener('loadedmetadata', () => {
+        if (prevTime > 0 && audioEl.duration > prevTime + 0.1) audioEl.currentTime = prevTime;
+        const tot = document.getElementById('time-total');
+        if (tot) tot.textContent = fmtTime(audioEl.duration);
+        if (wasPlaying) {
+          ensureAudioGraph();
+          audioEl.play().catch(() => {});
+        }
+        drawWaveform();
+      }, { once: true });
+    }
+
+    function togglePlayPause() {
+      const active = deck[state.activeSlot];
+      if (!active) { logLine('[INFO] Load an audio file into Slot A or Slot B first.'); return; }
+      ensureAudioGraph();
+      if (!audioEl.src) selectSlot(state.activeSlot, false);
+      if (audioEl.paused) {
+        audioEl.play().then(() => {
+          isPlaying = true;
+          document.getElementById('icon-play-pause').className = 'fa-solid fa-pause';
+          tickWaveform();
+        }).catch((e) => logLine(`[ERROR] Playback error: ${e.message}`));
+      } else {
+        audioEl.pause();
+        isPlaying = false;
+        document.getElementById('icon-play-pause').className = 'fa-solid fa-play';
+      }
+    }
+    audioEl.addEventListener('ended', () => {
+      isPlaying = false;
+      const ic = document.getElementById('icon-play-pause');
+      if (ic) ic.className = 'fa-solid fa-play';
+    });
+
+    function scrubWaveform(evt) {
+      if (!audioEl.duration) return;
+      const rect = evt.currentTarget.getBoundingClientRect();
+      const frac = Math.max(0, Math.min(1, (evt.clientX - rect.left) / Math.max(1, rect.width)));
+      audioEl.currentTime = frac * audioEl.duration;
+      drawWaveform();
+    }
+
+    function tickWaveform() {
+      drawWaveform();
+      if (isPlaying) rafWave = requestAnimationFrame(tickWaveform);
+    }
+
+    function drawWaveform() {
+      const c = document.getElementById('canvas-waveform');
+      if (!c) return;
+      const dpr = window.devicePixelRatio || 1;
+      const rect = c.getBoundingClientRect();
+      const w = Math.max(240, Math.round(rect.width || 600));
+      const h = Math.max(50, Math.round(rect.height || 58));
+      if (c.width !== w * dpr || c.height !== h * dpr) { c.width = w * dpr; c.height = h * dpr; }
+      const ctx = c.getContext('2d');
+      ctx.save(); ctx.scale(dpr, dpr);
+      ctx.fillStyle = '#070a12'; ctx.fillRect(0, 0, w, h);
+
+      const cur = deck[state.activeSlot];
+      const frac = audioEl.duration ? Math.min(1, audioEl.currentTime / audioEl.duration) : 0;
+      const tc = document.getElementById('time-current');
+      if (tc) tc.textContent = fmtTime(audioEl.currentTime || 0);
+
+      if (cur && cur.peaks) {
+        const peaks = cur.peaks;
+        const barW = w / peaks.length;
+        for (let i = 0; i < peaks.length; i++) {
+          const bh = Math.max(2, peaks[i] * (h * 0.88));
+          const played = (i / peaks.length) <= frac;
+          ctx.fillStyle = played
+            ? (state.activeSlot === 'A' ? '#38bdf8' : '#34d399')
+            : 'rgba(100,116,139,0.45)';
+          ctx.fillRect(i * barW, (h - bh) * 0.5, Math.max(1, barW - 1), bh);
+        }
+      } else {
+        ctx.strokeStyle = 'rgba(71,85,105,0.45)';
+        ctx.beginPath(); ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2); ctx.stroke();
+      }
+      if (audioEl.duration) {
+        const x = frac * w;
+        ctx.strokeStyle = '#f8fafc'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // =========================================================================
+    // PARAMETERS, UNIFIED SOUND PROFILE & RBJ EQ RESPONSE CURVE
+    // =========================================================================
+    function setParam(key, rawVal) {
+      if (key === 'v15_auto_lufs_enable' || key === 'v19_master_eq_enable') {
+        state[key] = Boolean(rawVal);
+        if (key === 'v15_auto_lufs_enable') {
+          const el = document.getElementById('chk-auto-lufs');
+          if (el) el.checked = state[key];
+        }
+        drawEqCurve();
+        return;
+      }
+      if (key === 'v19_master_eq_preset') {
+        state[key] = String(rawVal || 'flat').trim().toLowerCase();
+        const sel = document.getElementById('select-sound-profile');
+        if (sel) sel.value = state[key];
+        return;
+      }
+      const val = parseFloat(rawVal);
+      if (Number.isNaN(val)) return;
+      state[key] = val;
+
+      const slider = document.getElementById(`slider-${key}`);
+      if (slider && parseFloat(slider.value) !== val) slider.value = val;
+
+      const out = document.getElementById(`val-${key}`);
+      if (out) {
+        if (EQ_BAND_KEYS.includes(key) || key === 'v19_eq_tilt_db' || key === 'v15_sub_weight_db') {
+          out.textContent = `${val >= 0 ? '+' : ''}${val.toFixed(1)} dB`;
+        } else if (key === 'v15_target_lufs') {
+          out.textContent = `${val.toFixed(1)} LUFS`;
+        } else if (key === 'v19_eq_match_strength') {
+          out.textContent = `${val.toFixed(0)}%`;
+        } else if (key.endsWith('_weight')) {
+          out.textContent = `${val.toFixed(2)}x`;
+        } else if (key === 'v15_sub_xover_hz') {
+          out.textContent = `${val.toFixed(0)} Hz`;
+        } else if (key === 'v15_vocal_rider_range_db') {
+          out.textContent = `±${val.toFixed(1)} dB`;
+        } else if (key === 'master_ceiling_db') {
+          out.textContent = `${val.toFixed(1)} dBTP`;
+          const mini = document.getElementById('val-ceiling-mini');
+          if (mini) mini.textContent = `${val.toFixed(1)} dBTP`;
+        } else if (key === 'rhythm_tape_drive') {
+          out.textContent = val.toFixed(2);
+        } else {
+          out.textContent = `${val.toFixed(1)} dB`;
+        }
+      }
+
+      if (!applyingProfile && (EQ_BAND_KEYS.includes(key) || key === 'v19_eq_tilt_db')) {
+        state.v19_master_eq_enable = EQ_BAND_KEYS.some((k) => Math.abs(state[k]) >= 0.05) || Math.abs(state.v19_eq_tilt_db) >= 0.05;
+        state.v19_master_eq_preset = state.v19_master_eq_enable ? 'custom' : 'flat';
+        const sel = document.getElementById('select-sound-profile');
+        if (sel) sel.value = state.v19_master_eq_preset;
+      }
+
+      syncLiveEqNodes();
+      if (EQ_BAND_KEYS.includes(key) || key === 'v19_eq_tilt_db') drawEqCurve();
+    }
+
+    function applySoundProfile(profileId, silent = false) {
+      const pid = String(profileId || 'flat').trim().toLowerCase();
+      const prof = SOUND_PROFILES[pid];
+      if (!prof) { state.v19_master_eq_preset = pid; return; }
+      applyingProfile = true;
+      try {
+        state.mix_style = prof.mix_style;
+        state.v19_master_eq_preset = pid;
+        state.v19_master_eq_enable = prof.enable_eq;
+        const sel = document.getElementById('select-sound-profile');
+        if (sel) sel.value = pid;
+        EQ_BAND_KEYS.forEach((k) => setParam(k, prof[k]));
+        setParam('v19_eq_tilt_db', prof.v19_eq_tilt_db);
+      } finally {
+        applyingProfile = false;
+      }
+      syncLiveEqNodes();
+      drawEqCurve();
+      const note = document.getElementById('match-status-note');
+      if (note) note.textContent = `Sound Profile: ${prof.label} (Cleanup Style: ${prof.mix_style.toUpperCase()})`;
+      if (!silent) logLine(`[INFO] Sound Profile -> ${prof.label} (mix_style=${prof.mix_style}, EQ=${prof.enable_eq ? 'ON' : 'FLAT'}).`);
+    }
+
+    function rbjMagDb(type, fc, gainDb, q, freqHz, sr = 44100) {
+      if (Math.abs(gainDb) < 0.01) return 0;
+      const A = Math.pow(10, gainDb / 40);
+      const w0 = (2 * Math.PI * fc) / sr;
+      const c0 = Math.cos(w0), s0 = Math.sin(w0);
+      let b0, b1, b2, a0, a1, a2;
+      if (type === 'peaking') {
+        const al = s0 / (2 * q);
+        b0 = 1 + al * A; b1 = -2 * c0; b2 = 1 - al * A;
+        a0 = 1 + al / A; a1 = -2 * c0; a2 = 1 - al / A;
+      } else if (type === 'lowshelf') {
+        const bt = Math.sqrt(2 * A) * s0;
+        b0 = A * ((A + 1) - (A - 1) * c0 + bt); b1 = 2 * A * ((A - 1) - (A + 1) * c0); b2 = A * ((A + 1) - (A - 1) * c0 - bt);
+        a0 = (A + 1) + (A - 1) * c0 + bt; a1 = -2 * ((A - 1) + (A + 1) * c0); a2 = (A + 1) + (A - 1) * c0 - bt;
+      } else {
+        const bt = Math.sqrt(2 * A) * s0;
+        b0 = A * ((A + 1) + (A - 1) * c0 + bt); b1 = -2 * A * ((A - 1) + (A + 1) * c0); b2 = A * ((A + 1) + (A - 1) * c0 - bt);
+        a0 = (A + 1) - (A - 1) * c0 + bt; a1 = 2 * ((A - 1) - (A + 1) * c0); a2 = (A + 1) - (A - 1) * c0 - bt;
+      }
+      const w = (2 * Math.PI * freqHz) / sr;
+      const c1 = Math.cos(w), s1 = Math.sin(w), c2 = Math.cos(2 * w), s2 = Math.sin(2 * w);
+      const nR = (b0 + b1 * c1 + b2 * c2) / a0, nI = (-b1 * s1 - b2 * s2) / a0;
+      const dR = 1 + (a1 * c1 + a2 * c2) / a0, dI = (-a1 * s1 - a2 * s2) / a0;
+      return 10 * Math.log10(Math.max(1e-12, (nR * nR + nI * nI) / Math.max(1e-12, dR * dR + dI * dI)));
+    }
+
+    function drawEqCurve() {
+      const c = document.getElementById('canvas-eq-curve');
+      if (!c) return;
+      const dpr = window.devicePixelRatio || 1;
+      const rect = c.getBoundingClientRect();
+      const w = Math.max(280, Math.round(rect.width || 640));
+      const h = Math.max(84, Math.round(rect.height || 92));
+      if (c.width !== w * dpr || c.height !== h * dpr) { c.width = w * dpr; c.height = h * dpr; }
+      const ctx = c.getContext('2d');
+      ctx.save(); ctx.scale(dpr, dpr);
+      ctx.fillStyle = '#070a12'; ctx.fillRect(0, 0, w, h);
+
+      const lMin = Math.log10(20), lMax = Math.log10(20000);
+      const fx = (f) => ((Math.log10(f) - lMin) / (lMax - lMin)) * w;
+      const dy = (db) => h * 0.5 - (Math.max(-8, Math.min(8, db)) / 8) * (h * 0.44);
+
+      [-6, -3, 0, 3, 6].forEach((db) => {
+        ctx.strokeStyle = db === 0 ? 'rgba(148,163,184,0.35)' : 'rgba(51,65,85,0.45)';
+        ctx.lineWidth = db === 0 ? 1.2 : 0.7;
+        ctx.beginPath(); ctx.moveTo(0, dy(db)); ctx.lineTo(w, dy(db)); ctx.stroke();
+      });
+      [65, 280, 1000, 2200, 5000, 11000].forEach((f) => {
+        ctx.strokeStyle = 'rgba(56,189,248,0.14)'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(fx(f), 0); ctx.lineTo(fx(f), h); ctx.stroke();
+      });
+
+      const on = Boolean(state.v19_master_eq_enable);
+      const gL = on ? state.v19_eq_low_db : 0, gM = on ? state.v19_eq_mud_db : 0, gP = on ? state.v19_eq_presence_db : 0;
+      const gB = on ? state.v19_eq_bite_db : 0, gA = on ? state.v19_eq_air_db : 0, gT = on ? state.v19_eq_tilt_db : 0;
+
+      const pts = [];
+      for (let i = 0; i <= 140; i++) {
+        const f = Math.pow(10, lMin + (i / 140) * (lMax - lMin));
+        const db =
+          rbjMagDb('lowshelf', 65, gL, 0.707, f) + rbjMagDb('peaking', 280, gM, 1.1, f) +
+          rbjMagDb('peaking', 2200, gP, 1.0, f) + rbjMagDb('peaking', 5000, gB, 1.2, f) +
+          rbjMagDb('highshelf', 11000, gA, 0.707, f) + rbjMagDb('lowshelf', 1000, -gT, 0.5, f) +
+          rbjMagDb('highshelf', 1000, gT, 0.5, f);
+        pts.push([fx(f), dy(db)]);
+      }
+      ctx.beginPath(); ctx.moveTo(pts[0][0], dy(0));
+      pts.forEach(([x, y]) => ctx.lineTo(x, y));
+      ctx.lineTo(pts[pts.length - 1][0], dy(0)); ctx.closePath();
+      ctx.fillStyle = on ? 'rgba(34,211,238,0.16)' : 'rgba(100,116,139,0.08)'; ctx.fill();
+
+      ctx.beginPath();
+      pts.forEach(([x, y], idx) => (idx === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+      ctx.strokeStyle = on ? '#22d3ee' : '#64748b'; ctx.lineWidth = on ? 2.2 : 1.4; ctx.stroke();
+
+      [{ f: 65, g: gL, c: '#fb7185' }, { f: 280, g: gM, c: '#fbbf24' }, { f: 2200, g: gP, c: '#34d399' }, { f: 5000, g: gB, c: '#38bdf8' }, { f: 11000, g: gA, c: '#22d3ee' }].forEach((n) => {
+        ctx.beginPath(); ctx.arc(fx(n.f), dy(n.g), on ? 3.5 : 2.5, 0, Math.PI * 2);
+        ctx.fillStyle = on ? n.c : '#475569'; ctx.fill();
+      });
+      ctx.restore();
+    }
+
+    // =========================================================================
+    // MIX PAYLOAD + SONG FOLDER INSPECTION
+    // =========================================================================
+    function buildMixPayload(actionName = 'glue_only') {
+      return {
+        schema_version: '1.5.0',
+        action: actionName,
+        song_dir: state.song_dir,
+        dest_root: '',
+        mix_style: state.mix_style,
+        vocal_gate_db: state.vocal_gate_db,
+        master_ceiling_db: state.master_ceiling_db,
+        bus_weights: { Vocals: state.vocals_weight, Rhythm: state.rhythm_weight, Music: state.music_weight },
+        vst_overrides: {
+          nova_music_pocket_db: state.nova_music_pocket_db,
+          mjuc_compress: state.mjuc_compress,
+          mjuc_makeup: state.mjuc_makeup,
+          rhythm_tape_drive: state.rhythm_tape_drive,
+          chow_rhythm_drive: state.rhythm_tape_drive,
+          master_ceiling_db: state.master_ceiling_db,
+          v15_sub_xover_hz: state.v15_sub_xover_hz,
+          v15_sub_weight_db: state.v15_sub_weight_db,
+          v15_deesser_max_reduction_db: state.v15_deesser_max_reduction_db,
+          v15_vocal_rider_range_db: state.v15_vocal_rider_range_db,
+          v15_auto_lufs_enable: state.v15_auto_lufs_enable,
+          v15_target_lufs: state.v15_target_lufs,
+          v19_master_eq_enable: state.v19_master_eq_enable,
+          v19_master_eq_preset: state.v19_master_eq_preset,
+          v19_eq_low_db: state.v19_eq_low_db,
+          v19_eq_mud_db: state.v19_eq_mud_db,
+          v19_eq_presence_db: state.v19_eq_presence_db,
+          v19_eq_bite_db: state.v19_eq_bite_db,
+          v19_eq_air_db: state.v19_eq_air_db,
+          v19_eq_tilt_db: state.v19_eq_tilt_db,
+          v19_eq_match_strength: state.v19_eq_match_strength
+        },
+        stem_overrides: state.stem_overrides,
+        model_mode: document.getElementById('select-ai-speed')?.value || 'fast'
+      };
+    }
+
+    function hydrateMixSettings(s) {
+      if (!s || typeof s !== 'object') return;
+      applyingProfile = true;
+      try {
+        if (s.mix_style) state.mix_style = String(s.mix_style).toLowerCase();
+        if (s.bus_weights) {
+          if (Number.isFinite(s.bus_weights.Vocals)) setParam('vocals_weight', s.bus_weights.Vocals);
+          if (Number.isFinite(s.bus_weights.Rhythm)) setParam('rhythm_weight', s.bus_weights.Rhythm);
+          if (Number.isFinite(s.bus_weights.Music)) setParam('music_weight', s.bus_weights.Music);
+        }
+        if (Number.isFinite(s.vocal_gate_db)) setParam('vocal_gate_db', s.vocal_gate_db);
+        if (Number.isFinite(s.master_ceiling_db)) setParam('master_ceiling_db', s.master_ceiling_db);
+        const v = s.vst_overrides || {};
+        Object.entries(v).forEach(([k, val]) => {
+          if (k === 'chow_rhythm_drive') setParam('rhythm_tape_drive', val);
+          else if (k in state) setParam(k, val);
+        });
+        if (s.stem_overrides && typeof s.stem_overrides === 'object') state.stem_overrides = s.stem_overrides;
+      } finally {
+        applyingProfile = false;
+      }
+      syncLiveEqNodes();
+      drawEqCurve();
+    }
+
+    async function setActiveSongFolder(folderPath) {
+      const clean = String(folderPath || '').trim();
+      if (!clean) return;
+      state.song_dir = clean;
+      const inp = document.getElementById('input-song-dir');
+      if (inp) inp.value = clean;
+      try { await apiCall('set_active_song_dir', '/api/active-song-dir', { path: clean }); } catch (_) {}
+
+      const info = await apiCall('get_song_inspection', '/api/song/inspect', { song_dir: clean });
+      const pill = document.getElementById('song-state-pill');
+      if (info && info.status === 'ok') {
+        if (pill) {
+          pill.textContent = info.has_clean_stems
+            ? `Cleaned Stems (${info.clean_stem_count}) · Fast Re-Master Ready`
+            : `Raw Stems (${info.raw_stem_count}) · Run Full Clean + Master`;
+          pill.className = info.has_clean_stems
+            ? 'px-2.5 py-1 rounded-lg bg-emerald-950/60 border border-emerald-500/40 font-mono text-[11px] text-emerald-200'
+            : 'px-2.5 py-1 rounded-lg bg-amber-950/50 border border-amber-500/40 font-mono text-[11px] text-amber-200';
+        }
+        if (info.saved_mix) hydrateMixSettings(info.saved_mix);
+        if (info.latest_master_wav) {
+          try {
+            await loadDiskWavIntoSlot(info.latest_master_wav, 'B');
+            logLine(`[SUCCESS] Auto-loaded existing master into Slot B -> ${info.latest_master_wav}`);
+          } catch (_) {}
+        }
+        refreshPerStemList();
+      }
+    }
+
+    async function browseSongDir() {
+      try {
+        const res = await apiCall('browse_folder', '/api/browse_folder', { title: 'Select Song Stem Folder' });
+        const folder = typeof res === 'string' ? res : (res && (res.path || res.folder || res.song_dir || ''));
+        if (folder) await setActiveSongFolder(folder);
+      } catch (e) { logLine(`[ERROR] Browse folder failed: ${e.message || e}`); }
+    }
+    function onSongDirEdited(val) { if (val && val.trim()) setActiveSongFolder(val.trim()); }
+
+    // =========================================================================
+    // 1-CLICK UNIFIED MATCH REFERENCE (SLOT A LUFS + 5-BAND EQ TONE)
+    // =========================================================================
+    function radix2FftPower(realArr) {
+      const n = realArr.length;
+      const re = new Float64Array(n), im = new Float64Array(n);
+      for (let i = 0; i < n; i++) re[i] = realArr[i];
+      for (let i = 1, j = 0; i < n; i++) {
+        let bit = n >> 1;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j ^= bit;
+        if (i < j) { const tmp = re[i]; re[i] = re[j]; re[j] = tmp; }
+      }
+      for (let len = 2; len <= n; len <<= 1) {
+        const ang = (-2 * Math.PI) / len, wLR = Math.cos(ang), wLI = Math.sin(ang);
+        for (let i = 0; i < n; i += len) {
+          let wR = 1, wI = 0, half = len >> 1;
+          for (let j = 0; j < half; j++) {
+            const uR = re[i + j], uI = im[i + j];
+            const vR = re[i + j + half] * wR - im[i + j + half] * wI;
+            const vI = re[i + j + half] * wI + im[i + j + half] * wR;
+            re[i + j] = uR + vR; im[i + j] = uI + vI;
+            re[i + j + half] = uR - vR; im[i + j + half] = uI - vI;
+            const nR = wR * wLR - wI * wLI; wI = wR * wLI + wI * wLR; wR = nR;
+          }
+        }
+      }
+      const pwr = new Float64Array((n >> 1) + 1);
+      for (let k = 0; k < pwr.length; k++) pwr[k] = re[k] * re[k] + im[k] * im[k];
+      return pwr;
+    }
+
+    function browser5BandSpectrum(audioBuffer) {
+      const sr = audioBuffer.sampleRate, c0 = audioBuffer.getChannelData(0);
+      const c1 = audioBuffer.numberOfChannels > 1 ? audioBuffer.getChannelData(1) : c0;
+      const N = 4096, half = (N >> 1) + 1, avg = new Float64Array(half), win = new Float64Array(N);
+      for (let i = 0; i < N; i++) win[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (N - 1)));
+      const step = Math.max(N, Math.floor((c0.length - N) / 72)), frame = new Float64Array(N);
+      let used = 0, rmsTotal = 0;
+      const thr = Math.pow(10, -45 / 20);
+      for (let s = 0; s + N <= c0.length && used < 72; s += step) {
+        let sq = 0;
+        for (let i = 0; i < N; i++) { const v = 0.5 * (c0[s + i] + c1[s + i]); sq += v * v; frame[i] = v * win[i]; }
+        const rms = Math.sqrt(sq / N);
+        if (rms < thr) continue;
+        rmsTotal += sq / N;
+        const p = radix2FftPower(frame);
+        for (let k = 0; k < half; k++) avg[k] += p[k];
+        used++;
+      }
+      if (!used) return null;
+      const ranges = { v19_eq_low_db: [35, 130], v19_eq_mud_db: [150, 500], v19_eq_presence_db: [1100, 3400], v19_eq_bite_db: [3400, 7500], v19_eq_air_db: [7500, 16500] };
+      const bands = {};
+      Object.entries(ranges).forEach(([k, [lo, hi]]) => {
+        const k0 = Math.max(1, Math.floor((lo * N) / sr));
+        const k1 = Math.min(half - 1, Math.ceil((Math.min(hi, sr * 0.48) * N) / sr));
+        let sum = 0, cnt = 0;
+        for (let i = k0; i <= k1; i++) { sum += avg[i] / used; cnt++; }
+        bands[k] = 10 * Math.log10(Math.max(1e-18, sum / Math.max(1, cnt)));
+      });
+      const approxLufs = 10 * Math.log10(Math.max(1e-12, rmsTotal / used)) - 0.691;
+      return { bands, approxLufs };
+    }
+
+    async function matchReferenceSlotA() {
+      const btn = document.getElementById('btn-match-reference');
+      const note = document.getElementById('match-status-note');
+      if (btn) btn.disabled = true;
+      if (note) note.textContent = 'Matching Reference Slot A (LUFS + 5-Band EQ)...';
+      try {
+        let matchedBands = null;
+        let matchedLufs = null;
+        const pathA = deck.A?.path || '';
+        const pathB = deck.B?.path || '';
+
+        if (pathA) {
+          const eqRes = await apiCall('match_reference_eq', '/api/eq/match-reference', {
+            reference_wav_path: pathA,
+            target_wav_path: pathB,
+            song_dir: state.song_dir,
+            strength_pct: state.v19_eq_match_strength
+          });
+          if (eqRes && eqRes.status === 'ok' && eqRes.bands) matchedBands = eqRes.bands;
+
+          const telRes = await apiCall('analyze_wav_lufs', '/api/telemetry/analyze', { wav_path: pathA });
+          if (telRes && telRes.status === 'ok' && Number.isFinite(telRes.lufs_integrated)) {
+            matchedLufs = telRes.lufs_integrated;
+            state.telemetry.A = telRes;
+          }
+        }
+
+        if (!matchedBands) {
+          if (!deck.A?.audioBuffer || !deck.B?.audioBuffer) {
+            throw new Error('Load a Reference track in Slot A and your cleaned Master in Slot B first.');
+          }
+          const a = browser5BandSpectrum(deck.A.audioBuffer);
+          const b = browser5BandSpectrum(deck.B.audioBuffer);
+          if (!a || !b) throw new Error('Audio in Slot A or Slot B is too quiet to analyze.');
+          const med = (obj) => EQ_BAND_KEYS.map((k) => obj[k]).sort((x, y) => x - y)[2];
+          const mA = med(a.bands), mB = med(b.bands), sc = state.v19_eq_match_strength / 100;
+          matchedBands = { v19_eq_tilt_db: 0.0 };
+          EQ_BAND_KEYS.forEach((k) => {
+            matchedBands[k] = Number(Math.max(-4.5, Math.min(4.5, ((a.bands[k] - mA) - (b.bands[k] - mB)) * sc)).toFixed(1));
+          });
+          if (matchedLufs === null && Number.isFinite(a.approxLufs)) matchedLufs = a.approxLufs;
+        }
+
+        applyingProfile = true;
+        try {
+          EQ_BAND_KEYS.forEach((k) => setParam(k, Number(matchedBands[k] || 0)));
+          setParam('v19_eq_tilt_db', 0.0);
+          state.v19_master_eq_enable = true;
+          setParam('v19_master_eq_preset', 'matched_slot_a');
+          if (matchedLufs !== null && Number.isFinite(matchedLufs)) {
+            const clampedLufs = Number(Math.max(-20, Math.min(-10, matchedLufs)).toFixed(1));
+            setParam('v15_auto_lufs_enable', true);
+            setParam('v15_target_lufs', clampedLufs);
+          }
+        } finally {
+          applyingProfile = false;
+        }
+        syncLiveEqNodes();
+        drawEqCurve();
+        const lufsMsg = matchedLufs !== null ? ` + Target LUFS ${state.v15_target_lufs.toFixed(1)}` : '';
+        const summary = `Matched Reference "${deck.A?.name || 'Slot A'}" (${state.v19_eq_match_strength}% EQ${lufsMsg}) — click FAST RE-MASTER to bake!`;
+        if (note) note.textContent = summary;
+        logLine(`[SUCCESS] ${summary}`);
+      } catch (err) {
+        if (note) note.textContent = `Match skipped: ${err.message || err}`;
+        logLine(`[INFO] Match Reference: ${err.message || err}`);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    // =========================================================================
+    // RENDER ACTIONS (FAST RE-MASTER / FULL CLEAN / ROLLBACK) + AUTO-OFF PREVIEW
+    // =========================================================================
+    async function runRenderAction(actionType) {
+      if (!state.song_dir) { logLine('[ERROR] Pick an Active Song folder first.'); return; }
+      const fastBtn = document.getElementById('btn-fast-remaster');
+      const fullBtn = document.getElementById('btn-full-clean');
+      if (fastBtn) fastBtn.disabled = true;
+      if (fullBtn) fullBtn.disabled = true;
+      logLine(`[RUN] Starting "${actionType}" on ${state.song_dir}...`);
+      try {
+        const res = await apiCall('execute_stem_cleanup', '/api/clean', buildMixPayload(actionType));
+        if (!res || res.status === 'error') throw new Error((res && (res.error || res.message)) || 'Render failed');
+
+        const inner = res.result || res.summary || res;
+        const cacheBadge = document.getElementById('render-cache-badge');
+        if (cacheBadge && actionType === 'glue_only') {
+          const hit = Boolean(inner.fast_remaster_cache_hit);
+          cacheBadge.textContent = hit ? 'Fast Re-Master: RAM Cache Hit!' : 'Fast Re-Master Cache: Warm (next EQ/LUFS tweak ~3s)';
+          cacheBadge.className = 'px-2 py-0.5 rounded bg-emerald-950/60 border border-emerald-500/40 font-mono text-[10px] text-emerald-200';
+        }
+
+        const masterPath = inner.master_wav_path || '';
+        logLine(`[SUCCESS] ${actionType} complete${masterPath ? ' -> ' + masterPath : ''}`);
+
+        if (masterPath && document.getElementById('chk-auto-slot-b')?.checked) {
+          await loadDiskWavIntoSlot(masterPath, 'B');
+          // CRITICAL UX FIX: Auto-disable Live EQ Preview so user NEVER double-EQs the baked master!
+          if (state.liveEqPreview) {
+            setLiveEqPreview(false, 'Baked Master loaded into Slot B — Live EQ Preview auto-turned OFF so you hear the exact rendered WAV.');
+          }
+        }
+        if (document.getElementById('chk-auto-qc')?.checked) await runMasterQcFromStudio();
+      } catch (err) {
+        logLine(`[ERROR] ${actionType} failed: ${err.message || err}`);
+      } finally {
+        if (fastBtn) fastBtn.disabled = false;
+        if (fullBtn) fullBtn.disabled = false;
+      }
+    }
+
+    // =========================================================================
+    // UNIFIED AI MIX ENGINEER + COACH + LYRICS + MASTER QC
+    // =========================================================================
+    async function runUnifiedAiDial() {
+      const btn = document.getElementById('btn-ai-dial');
+      const goal = (document.getElementById('input-ai-goal')?.value || '').trim();
+      const modelMode = document.getElementById('select-ai-speed')?.value || 'fast';
+      if (btn) { btn.disabled = true; btn.textContent = 'Analyzing...'; }
+      try {
+        let res = null;
+        if (goal && state.coachSessionId) {
+          res = await apiCall('chat_gemini_mix_coach', '/api/gemini/coach', {
+            session_id: state.coachSessionId, message: goal, mix_payload: buildMixPayload(), model_mode: modelMode
+          });
+        } else {
+          res = await apiCall('generate_gemini_mix_advisor', '/api/gemini/advisor', {
+            song_dir: state.song_dir, mix_payload: buildMixPayload(), include_audio: true, model_mode: modelMode, save_report: true
+          });
+          if (res && res.session_id) state.coachSessionId = res.session_id;
+          if (goal && state.coachSessionId) {
+            res = await apiCall('chat_gemini_mix_coach', '/api/gemini/coach', {
+              session_id: state.coachSessionId, message: goal, mix_payload: buildMixPayload(), model_mode: modelMode
+            });
+          }
+        }
+        if (!res || res.status !== 'ok') throw new Error((res && res.message) || 'AI Advisor failed');
+        state.pendingAiSettings = res.suggested_mix_settings || null;
+        const box = document.getElementById('ai-dial-result');
+        if (box) box.classList.remove('hidden');
+        document.getElementById('ai-dial-summary').textContent = `[${res.source || 'gemini'}] ${res.summary || res.reply || 'Suggestions ready.'}`;
+        const list = res.mix_notes || res.action_items || [];
+        document.getElementById('ai-dial-bullets').innerHTML = list.map((x) => `<li>${String(x).replace(/</g, '&lt;')}</li>`).join('');
+        if (res.suno_tags) document.getElementById('suno-tags-out').value = res.suno_tags;
+        logLine(`[SUCCESS] AI Mix Engineer (${res.source}) ready — click Apply AI Mix & EQ.`);
+      } catch (err) {
+        logLine(`[ERROR] AI Mix Engineer failed: ${err.message || err}`);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Auto-Dial Mix'; }
+      }
+    }
+
+    function applyPendingAiSuggestion() {
+      if (!state.pendingAiSettings) return;
+      hydrateMixSettings(state.pendingAiSettings);
+      logLine('[SUCCESS] Applied AI Mix & EQ suggestions — click FAST RE-MASTER to render.');
+    }
+
+    async function sendCoachChat() {
+      const inp = document.getElementById('coach-chat-input');
+      const msg = (inp?.value || '').trim();
+      if (!msg) return;
+      inp.value = '';
+      appendCoachBubble('YOU', msg);
+      try {
+        const res = await apiCall('chat_gemini_mix_coach', '/api/gemini/coach', {
+          session_id: state.coachSessionId, message: msg, mix_payload: buildMixPayload(),
+          model_mode: document.getElementById('select-ai-speed')?.value || 'fast'
+        });
+        if (!res || res.status !== 'ok') throw new Error((res && res.message) || 'Coach error');
+        if (res.session_id) state.coachSessionId = res.session_id;
+        if (res.suno_tags) document.getElementById('suno-tags-out').value = res.suno_tags;
+        if (res.suggested_mix_settings) state.pendingAiSettings = res.suggested_mix_settings;
+        appendCoachBubble(`COACH (${res.source})`, res.reply || '');
+      } catch (e) { appendCoachBubble('ERROR', e.message || e); }
+    }
+
+    function appendCoachBubble(who, text) {
+      const box = document.getElementById('coach-chat-log');
+      if (!box) return;
+      const d = document.createElement('div');
+      d.className = 'p-2 rounded-lg bg-[#0d1424] border border-slate-800';
+      d.innerHTML = `<div class="text-[10px] font-bold text-cyan-300 mb-0.5">${who}</div><div class="whitespace-pre-wrap"></div>`;
+      d.lastChild.textContent = String(text || '');
+      box.appendChild(d); box.scrollTop = box.scrollHeight;
+    }
+
+    async function resetCoachChat() {
+      await apiCall('reset_gemini_coach_session', '/api/gemini/reset', { session_id: state.coachSessionId });
+      state.coachSessionId = '';
+      document.getElementById('coach-chat-log').innerHTML = '<div class="text-slate-500">Coach session reset.</div>';
+    }
+
+    async function extractLyrics() {
+      const btn = document.getElementById('btn-extract-lyrics');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await apiCall('extract_vocal_lyrics', '/api/gemini/lyrics', {
+          target_path: state.song_dir, diarize: Boolean(document.getElementById('chk-lyrics-diarize')?.checked), save_exports: true
+        });
+        if (!res || res.status !== 'ok') throw new Error((res && res.message) || 'Lyric extraction failed');
+        state.lyricsCache = { lrc: res.lrc_text || '', srt: res.srt_text || '', csv: res.reaper_csv_text || '' };
+        showLyricTab('lrc');
+        logLine(`[SUCCESS] Extracted synced lyrics (${res.word_count || 0} words) -> saved .lrc/.srt/.csv.`);
+      } catch (e) { logLine(`[ERROR] Lyrics: ${e.message || e}`); }
+      finally { if (btn) btn.disabled = false; }
+    }
+
+    function showLyricTab(fmt) {
+      const el = document.getElementById('lyrics-preview-out');
+      if (el) el.value = state.lyricsCache[fmt] || '';
+    }
+
+    async function runMasterQcFromStudio() {
+      const badge = document.getElementById('inline-qc-badge');
+      const detail = document.getElementById('qc-detail-body');
+      if (badge) badge.textContent = 'Running QC Gate...';
+      try {
+        const res = await apiCall('run_master_qc_gate', '/api/gemini/qc', {
+          target_path: deck.B?.path || state.song_dir, batch_mode: false, save_report: true
+        });
+        if (!res || res.status !== 'ok') throw new Error((res && res.message) || 'QC failed');
+        const v = res.overall_verdict || 'REVIEW';
+        const score = res.readiness_score ?? '-';
+        const fix = res.priority_fix_bus || 'none';
+        if (badge) badge.textContent = `${v} · Score ${score}/5 · Priority: ${fix}`;
+        if (detail) detail.textContent = `Verdict: ${v} (${score}/5) | Priority Bus: ${fix} | Source: ${res.source || 'qc'}`;
+        logLine(`[SUCCESS] Master QC Gate -> ${v} (${score}/5, priority fix: ${fix}).`);
+      } catch (e) {
+        if (badge) badge.textContent = 'QC Error';
+        logLine(`[ERROR] Master QC Gate: ${e.message || e}`);
+      }
+    }
+
+    // =========================================================================
+    // PRO MIXER PRESETS & PER-STEM STRIPS
+    // =========================================================================
+    async function refreshMixPresets() {
+      try {
+        const res = await apiCall('list_mix_presets', '/api/mix/presets', null, 'GET');
+        const sel = document.getElementById('select-saved-preset');
+        if (sel && res && Array.isArray(res.presets)) {
+          sel.innerHTML = '<option value="">Saved Local Presets...</option>' + res.presets.map((p) => `<option value="${p}">${p}</option>`).join('');
+        }
+      } catch (_) {}
+    }
+
+    async function saveNamedPreset() {
+      const name = (document.getElementById('input-new-preset-name')?.value || '').trim();
+      if (!name) return;
+      const res = hasPyBridge() && window.pywebview.api.save_mix_preset
+        ? await window.pywebview.api.save_mix_preset(name, buildMixPayload())
+        : await apiCall('save_mix_preset', '/api/mix/presets/save', { name, settings: buildMixPayload() });
+      if (res && res.status === 'ok') { logLine(`[SUCCESS] Saved preset "${name}".`); refreshMixPresets(); }
+    }
+
+    async function loadNamedPreset() {
+      const name = document.getElementById('select-saved-preset')?.value || '';
+      if (!name) return;
+      const res = hasPyBridge() && window.pywebview.api.load_mix_preset
+        ? await window.pywebview.api.load_mix_preset(name)
+        : await apiCall('load_mix_preset', '/api/mix/presets/load', { name });
+      if (res && res.status === 'ok' && res.settings) { hydrateMixSettings(res.settings); logLine(`[SUCCESS] Loaded preset "${name}".`); }
+    }
+
+    async function refreshPerStemList() {
+      const box = document.getElementById('per-stem-list');
+      if (!box || !state.song_dir) return;
+      try {
+        const res = hasPyBridge() && window.pywebview.api.list_song_stems
+          ? await window.pywebview.api.list_song_stems(state.song_dir)
+          : await apiCall('list_song_stems', '/api/stems/list', { song_dir: state.song_dir });
+        const stems = (res && res.stems) || [];
+        if (!stems.length) { box.textContent = 'No individual stems found in this folder.'; return; }
+        box.innerHTML = stems.map((st) => {
+          const ov = state.stem_overrides[st.key] || { mute: false, solo: false, gain_db: 0 };
+          return `<div class="p-2 rounded-lg bg-[#070a12] border border-slate-800 flex items-center justify-between gap-2">
+            <div class="truncate"><span class="text-cyan-300">[${st.bus}]</span> ${st.label || st.key}</div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" onclick="toggleStemFlag('${st.key}','mute')" class="px-1.5 py-0.5 rounded ${ov.mute ? 'bg-rose-600 text-white' : 'bg-slate-800 text-slate-400'}">M</button>
+              <button type="button" onclick="toggleStemFlag('${st.key}','solo')" class="px-1.5 py-0.5 rounded ${ov.solo ? 'bg-amber-500 text-black' : 'bg-slate-800 text-slate-400'}">S</button>
+              <input type="number" step="0.5" min="-12" max="6" value="${ov.gain_db || 0}" onchange="setStemGain('${st.key}', this.value)" class="w-14 bg-slate-900 border border-slate-700 rounded px-1 text-right text-slate-200" />
+            </div>
+          </div>`;
+        }).join('');
+      } catch (_) {}
+    }
+    function toggleStemFlag(k, flag) {
+      state.stem_overrides[k] = { mute: false, solo: false, gain_db: 0, ...(state.stem_overrides[k] || {}) };
+      state.stem_overrides[k][flag] = !state.stem_overrides[k][flag];
+      refreshPerStemList();
+    }
+    function setStemGain(k, v) {
+      state.stem_overrides[k] = { mute: false, solo: false, gain_db: 0, ...(state.stem_overrides[k] || {}), gain_db: parseFloat(v) || 0 };
+    }
+
+    // =========================================================================
+    // TAB 2: SPLIT STEMS & TAB 4: EP BATCH + TELEMETRY
+    // =========================================================================
+    async function browseSplitAudio() {
+      const res = await apiCall('browse_song_file', '/api/browse_song', {});
+      const p = typeof res === 'string' ? res : (res && (res.path || res.file_path || ''));
+      if (p) document.getElementById('split-audio-path').value = p;
+    }
+    async function browseSplitDest() {
+      const res = await apiCall('browse_folder', '/api/browse_folder', { title: 'Select Stem Output Folder' });
+      const p = typeof res === 'string' ? res : (res && (res.path || res.folder || ''));
+      if (p) document.getElementById('split-dest-dir').value = p;
+    }
+    async function saveColabRoot() {
+      const root = (document.getElementById('colab-bridge-root')?.value || '').trim();
+      const res = await apiCall('save_colab_bridge_config', '/api/stem/colab/config', { bridge_root: root });
+      logLine(res && res.status === 'ok' ? `[SUCCESS] Saved Colab Drive Root -> ${root}` : `[ERROR] Could not save Colab root`);
+    }
+    async function openColabNotebook() { await apiCall('open_colab_notebook', '/api/stem/colab/open-notebook', {}); }
+
+    async function startStemSplit() {
+      const audio_path = (document.getElementById('split-audio-path')?.value || '').trim();
+      const dest_dir = (document.getElementById('split-dest-dir')?.value || '').trim();
+      const engine_mode = document.getElementById('split-engine-mode')?.value || 'mvsep';
+      const output_format = parseInt(document.getElementById('split-output-format')?.value || '1', 10);
+      const selected_stems = Array.from(document.querySelectorAll('.split-stem-chk:checked')).map((c) => c.value);
+      if (!audio_path) { logLine('[ERROR] Pick a full song audio file first.'); return; }
+
+      if (engine_mode === 'colab') {
+        const res = await apiCall('run_colab_drive_split', '/api/stem/colab/split', {
+          audio_path, dest_dir, bridge_root: (document.getElementById('colab-bridge-root')?.value || '').trim()
+        });
+        logLine(`[INFO] Colab T4 Split: ${JSON.stringify(res)}`);
+      } else {
+        const res = await apiCall('run_unified_stem_split', '/api/stem/run', {
+          audio_path, dest_dir, engine_mode, output_format, selected_stems, free_tier_safe: true
+        });
+        logLine(`[INFO] Stem Split started: ${res?.status || 'ok'}`);
+      }
+      if (splitPollTimer) clearInterval(splitPollTimer);
+      splitPollTimer = setInterval(async () => {
+        const st = await apiCall('get_unified_stem_status', '/api/stem/status', null, 'GET');
+        if (!st) return;
+        const pct = Math.max(0, Math.min(100, Number(st.percent || 0)));
+        document.getElementById('split-progress-bar').style.width = `${pct}%`;
+        document.getElementById('split-progress-text').textContent = `${pct}%`;
+        document.getElementById('split-status-badge').textContent = st.message || st.state || 'Working';
+        if (!st.running) {
+          clearInterval(splitPollTimer); splitPollTimer = null;
+          if (st.output_dir) { await setActiveSongFolder(st.output_dir); switchTab('studio'); }
+        }
+      }, 2000);
+    }
+    async function cancelStemSplit() { await apiCall('cancel_stem_split', '/api/stem/cancel', {}); logLine('[INFO] Stem split cancelled.'); }
+
+    async function scanBatchFolder() {
+      const folder = (document.getElementById('batch-folder-input')?.value || state.song_dir || '').trim();
+      const res = await apiCall('scan_batch_folder', '/api/batch/scan', { folder });
+      state.batchTracks = (res && res.tracks) || [];
+      document.getElementById('batch-queue-summary').textContent = `Queued ${state.batchTracks.length} track(s) from ${folder}`;
+    }
+    async function startEpBatch() {
+      const formats = [];
+      if (document.getElementById('batch-fmt-wav')?.checked) formats.push('wav');
+      if (document.getElementById('batch-fmt-flac')?.checked) formats.push('flac');
+      if (document.getElementById('batch-fmt-mp3')?.checked) formats.push('mp3');
+      await apiCall('start_ep_batch', '/api/batch/start', {
+        tracks: state.batchTracks,
+        target_lufs: parseFloat(document.getElementById('batch-target-lufs')?.value || '-14.5'),
+        ceiling_dbtp: parseFloat(document.getElementById('batch-ceiling-dbtp')?.value || '-0.5'),
+        formats
+      });
+      if (batchPollTimer) clearInterval(batchPollTimer);
+      batchPollTimer = setInterval(async () => {
+        const st = await apiCall('get_ep_batch_status', '/api/batch/status', null, 'GET');
+        if (!st) return;
+        document.getElementById('batch-status-pill').textContent = st.message || st.state || 'Running';
+        if (!st.running) { clearInterval(batchPollTimer); batchPollTimer = null; }
+      }, 1500);
+    }
+    async function cancelEpBatch() { await apiCall('cancel_ep_batch', '/api/batch/cancel', {}); }
+
+    async function scanTelemetrySlot(slot) {
+      const path = deck[slot]?.path || '';
+      if (!path) { logLine(`[INFO] Slot ${slot} needs a file from disk (Browse / Auto-Load) for full Python telemetry.`); return; }
+      const res = await apiCall('analyze_wav_lufs', '/api/telemetry/analyze', { wav_path: path });
+      if (!res || res.status !== 'ok') { logLine(`[ERROR] Telemetry scan failed: ${res?.message}`); return; }
+      state.telemetry[slot] = res;
+      renderTelemetryTable();
+      logLine(`[SUCCESS] Telemetry Slot ${slot}: ${res.lufs_integrated} LUFS | Peak ${res.peak_dbfs} dBFS | BPM ${res.bpm}`);
+    }
+
+    function renderTelemetryTable() {
+      const a = state.telemetry.A, b = state.telemetry.B;
+      const rows = [
+        ['Integrated LUFS', 'lufs_integrated', ' LUFS'],
+        ['Peak Level', 'peak_dbfs', ' dBFS'],
+        ['Tempo (BPM)', 'bpm', ' BPM'],
+        ['Spectral Centroid', 'spectral_centroid_hz', ' Hz'],
+        ['Stereo Width', 'stereo_width_pct', '%'],
+        ['Phase Correlation', 'phase_correlation', '']
+      ];
+      document.getElementById('telemetry-table-body').innerHTML = rows.map(([label, k, unit]) => {
+        const va = a && Number.isFinite(a[k]) ? a[k] : null;
+        const vb = b && Number.isFinite(b[k]) ? b[k] : null;
+        const d = (va !== null && vb !== null) ? (vb - va) : null;
+        return `<tr>
+          <td class="py-1.5 text-slate-300">${label}</td>
+          <td class="py-1.5 text-sky-200">${va !== null ? va.toFixed(2) + unit : '—'}</td>
+          <td class="py-1.5 text-emerald-200">${vb !== null ? vb.toFixed(2) + unit : '—'}</td>
+          <td class="py-1.5 text-cyan-200">${d !== null ? (d >= 0 ? '+' : '') + d.toFixed(2) + unit : '—'}</td>
+        </tr>`;
+      }).join('');
+    }
+
+    // =========================================================================
+    // API VAULT MODAL & BOOTSTRAP
+    // =========================================================================
+    function openVaultModal() { document.getElementById('vault-modal').classList.remove('hidden'); }
+    function closeVaultModal() { document.getElementById('vault-modal').classList.add('hidden'); }
+    function copyTextById(id) { const el = document.getElementById(id); if (el && el.value) navigator.clipboard?.writeText(el.value); }
+
+    async function saveApiVault() {
+      const g = (document.getElementById('vault-gemini-key')?.value || '').trim();
+      const m = (document.getElementById('vault-mvsep-key')?.value || '').trim();
+      await apiCall('save_keys', '/api/credentials', { gemini_api_key: g, mvsep_api_token: m });
+      document.getElementById('vault-status-text').textContent = 'Keys saved atomically. Verifying...';
+      await verifyApiVault();
+    }
+
+    async function verifyApiVault() {
+      try {
+        const res = await apiCall('verify_api_keys', '/api/verify_keys', {});
+        const dg = document.getElementById('dot-gemini'), dm = document.getElementById('dot-mvsep');
+        if (dg) dg.className = `w-2 h-2 rounded-full ${res?.gemini_ok ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-rose-400'}`;
+        if (dm) dm.className = `w-2 h-2 rounded-full ${res?.mvsep_ok ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-amber-400'}`;
+        const st = document.getElementById('vault-status-text');
+        if (st) st.textContent = `Gemini: ${res?.gemini_detail || 'unknown'} | MVSep: ${res?.mvsep_detail || 'unknown'}`;
+      } catch (_) {}
+    }
+
+    async function bootstrapStudioV2() {
+      const badge = document.getElementById('bridge-mode-badge');
+      if (badge) {
+        badge.textContent = hasPyBridge() ? 'DESKTOP BRIDGE' : 'REST :8765';
+        badge.className = 'px-1.5 py-0.5 rounded bg-emerald-950/70 border border-emerald-500/40 text-emerald-300 font-mono text-[10px]';
+      }
+      drawEqCurve();
+      drawWaveform();
+      verifyApiVault();
+      refreshMixPresets();
+      try {
+        const cfg = await apiCall('get_colab_bridge_config', '/api/stem/colab/config', null, 'GET');
+        if (cfg && cfg.bridge_root) document.getElementById('colab-bridge-root').value = cfg.bridge_root;
+        const active = await apiCall('get_active_song_dir', '/api/active-song-dir', null, 'GET');
+        if (active && active.active_song_dir) await setActiveSongFolder(active.active_song_dir);
+      } catch (_) {}
+    }
+
+    window.addEventListener('DOMContentLoaded', () => setTimeout(bootstrapStudioV2, 180));
+    window.addEventListener('pywebviewready', () => setTimeout(bootstrapStudioV2, 80));
+    window.addEventListener('resize', () => { drawEqCurve(); drawWaveform(); });
+  </script>
+</body>
+</html>

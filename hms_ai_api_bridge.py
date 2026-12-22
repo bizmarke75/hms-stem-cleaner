@@ -336,10 +336,13 @@ def _scan_song_audio_files(song_dir: str, dest_root: str = "") -> List[Dict[str,
     return results
 
 
-def _resolve_canonical_ui_html() -> Optional[Path]:
-    """Resolve the single canonical Web-DAW HTML asset."""
+def _resolve_canonical_ui_html(mode: str = "v2") -> Optional[Path]:
+    """Resolve the Studio UI HTML asset ('v2' default or 'classic' v1.8 console)."""
     import hms_web_daw_launcher as launcher
-    candidate = Path(launcher.resolve_v1_4_ui_html())
+    if hasattr(launcher, "resolve_ui_html"):
+        candidate = Path(launcher.resolve_ui_html(mode=mode))
+    else:
+        candidate = Path(launcher.resolve_v1_4_ui_html())
     return candidate if candidate.is_file() else None
 
 
@@ -456,10 +459,18 @@ class _HMSRequestHandler(BaseHTTPRequestHandler):
         clean_path = parsed.path
         query = parse_qs(parsed.query)
 
-        if clean_path in ("/", "/index.html", "/337_west_hms_unified_studio_web_daw_v1.4.html", "/hms_web_daw.html"):
-            html_file = _resolve_canonical_ui_html()
+        if clean_path in ("/", "/index.html", "/v2", "/hms_studio_v2.html"):
+            html_file = _resolve_canonical_ui_html(mode="v2")
             if html_file is None:
-                self._send_json(404, {"status": "error", "error": "Canonical Web-DAW UI HTML not found."})
+                self._send_json(404, {"status": "error", "error": "Studio UI HTML not found."})
+                return
+            self._send_html_file(html_file)
+            return
+
+        if clean_path in ("/classic", "/337_west_hms_unified_studio_web_daw_v1.4.html", "/hms_web_daw.html"):
+            html_file = _resolve_canonical_ui_html(mode="classic")
+            if html_file is None:
+                self._send_json(404, {"status": "error", "error": "Classic Web-DAW UI HTML not found."})
                 return
             self._send_html_file(html_file)
             return
@@ -525,6 +536,9 @@ class _HMSRequestHandler(BaseHTTPRequestHandler):
             return
         if clean_path == "/api/eq/presets":
             self._send_json(200, b.get_master_eq_presets())
+            return
+        if clean_path == "/api/mix/presets":
+            self._send_json(200, b.list_mix_presets())
             return
         if clean_path == "/api/mvsep/status":
             self._send_json(200, b.get_mvsep_job_status())
@@ -681,6 +695,23 @@ class _HMSRequestHandler(BaseHTTPRequestHandler):
         # Track 6 (v1.9.0): Master Finishing EQ Reference Match route
         if clean_path == "/api/eq/match-reference":
             self._send_json(200, b.match_reference_eq(req))
+            return
+
+        # Studio v2 helper routes (Telemetry, Song Inspect, Stems, Mix Presets)
+        if clean_path == "/api/telemetry/analyze":
+            self._send_json(200, b.analyze_wav_lufs(req))
+            return
+        if clean_path == "/api/song/inspect":
+            self._send_json(200, b.get_song_inspection(req.get("folder") or req.get("song_dir")))
+            return
+        if clean_path == "/api/stems/list":
+            self._send_json(200, b.list_song_stems(req.get("folder") or req.get("song_dir") or ""))
+            return
+        if clean_path == "/api/mix/presets/save":
+            self._send_json(200, b.save_mix_preset(req.get("name", ""), req.get("settings") or {}))
+            return
+        if clean_path == "/api/mix/presets/load":
+            self._send_json(200, b.load_mix_preset(req.get("name", "")))
             return
 
         # DSP cleanup & actions

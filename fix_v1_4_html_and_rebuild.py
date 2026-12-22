@@ -11,6 +11,7 @@ from pathlib import Path
 
 HMS_REPO_DIR = str(Path(__file__).resolve().parent)
 CURRENT_UI_HTML_NAME = "337_west_hms_unified_studio_web_daw_v1.4.html"
+V2_UI_HTML_NAME = "hms_studio_v2.html"
 
 # Exclude heavy optional ML/plotting runtimes (optional from-source only) so frozen
 # builds stay lean (~45-60 MB) and never ship unused 500+ MB PyTorch/CUDA DLLs.
@@ -88,6 +89,14 @@ def resolve_and_stage_v1_5_html(repo_dir=HMS_REPO_DIR):
 
         print(f"[SUCCESS] Verified current v1.5 UI asset: {current_ui_path}")
         staged_htmls = [current_ui_path]
+        v2_ui_path = os.path.join(norm_repo, V2_UI_HTML_NAME)
+        if os.path.isfile(v2_ui_path):
+            v2_text = Path(v2_ui_path).read_text(encoding="utf-8", errors="ignore")
+            if "HMS_STUDIO_V2_UI_START" not in v2_text:
+                print(f"[ERROR] {V2_UI_HTML_NAME} missing HMS_STUDIO_V2_UI_START marker.")
+                return []
+            staged_htmls.append(v2_ui_path)
+            print(f"[SUCCESS] Verified Studio v2 UI asset: {v2_ui_path}")
         print(f"[SUCCESS] UI asset ready for bundling: {staged_htmls}")
         return staged_htmls
 
