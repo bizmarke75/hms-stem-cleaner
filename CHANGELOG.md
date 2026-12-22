@@ -16,7 +16,7 @@
 - **CI & Packaging Parity (`.github/workflows/ci.yml`, `HMS_Studio_Suite.spec`, `fix_v1_4_html_and_rebuild.py`):** Bundled `hms_studio_v2.html` alongside Classic v1.8 and extended CI JS syntax validation to both HTML files.
 
 ### Verified
-- **33/33** unit tests passed (`test_v2_studio_ui_and_fast_remaster.py`, `test_track6_master_eq.py`, `test_track5_colab_and_lufs.py`, `test_track4_stem_consolidation.py`), all module `--selftest` gates passed, `node --check` passed on both HTML files (0 JS errors), and live browser + `gemini-decision-2` QC & Telemetry verification passed on `Signal_lost_554_Stems_Cleaned`.
+- **33/33** unit tests passed (`test_v2_studio_ui_and_fast_remaster.py`, `test_track6_master_eq.py`, `test_track5_colab_and_lufs.py`, `test_track4_stem_consolidation.py`), all module `--selftest` gates passed, `node --check` passed on both HTML files (0 JS errors), and live browser + `gemini-decision-2` QC & Telemetry verification passed on a cleaned multitrack test song.
 
 ## [1.8.0] - 2026-12-18
 ### Added

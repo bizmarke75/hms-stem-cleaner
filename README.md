@@ -94,18 +94,18 @@ flowchart LR
 ```
 
 ### Example Walkthrough: Turning a Raw Suno Track Into a Clean, Balanced Master
-Suppose you exported `Signal_Lost.wav` from Suno and want clean vocals, tighter low end, and tonal balance matched to your favorite commercial reference track (`Reference_Mix.wav`):
+Suppose you exported `My_Song.wav` from Suno and want clean vocals, tighter low end, and tonal balance matched to your favorite commercial reference track (`Reference_Mix.wav`):
 
 1. **Launch HMS Studio v2:**
    - Open **HMS Unified Studio Suite** from your Start Menu / Desktop installer shortcut, or double-click **`Launch_HMS_Source.bat`** (or `.\Launch_HMS_Source.bat --chrome` for browser mode).
    - *(Optional)* Click **API Vault** (top right) once to store your **MVSep API Token** and Free-Tier **Gemini API Key**.
 2. **Split Stems (Skip if you already have stems):**
-   - Open **Tab 2 (`2. Split Stems`)**, browse to `Signal_Lost.wav`, leave **Free-Tier Safe Mode** checked, and run either **MVSep Cloud**, **Colab Drive Bridge (T4 GPU)**, or **Local Offline (`audio-separator`)**.
-   - When splitting finishes, the new `Signal_Lost_Stems\` folder automatically syncs to **Tab 1**.
+   - Open **Tab 2 (`2. Split Stems`)**, browse to `My_Song.wav`, leave **Free-Tier Safe Mode** checked, and run either **MVSep Cloud**, **Colab Drive Bridge (T4 GPU)**, or **Local Offline (`audio-separator`)**.
+   - When splitting finishes, the new `My_Song_Stems\` folder automatically syncs to **Tab 1**.
 3. **Run Your First Full Clean + Master (One Time Per Song):**
    - On **Tab 1 (`1. Mix & Master`)**, confirm your song folder is selected in **Active Song Folder**.
    - Pick a starting **Sound Profile** (for example: **Heavy Metal / Industrial** or **Acoustic / Dynamic Rock**). Auto-Target LUFS defaults to **ON at `-14.5 LUFS`**.
-   - Click **FULL CLEAN + MASTER**. HMS snapshots your raw stems into the Rollback Vault, cleans each bus with 64-bit VST3/Pedalboard DSP, glues the 3 buses, renders `Signal_Lost_MASTER_MIX.wav`, and auto-loads it into **Slot B**.
+   - Click **FULL CLEAN + MASTER**. HMS snapshots your raw stems into the Rollback Vault, cleans each bus with 64-bit VST3/Pedalboard DSP, glues the 3 buses, renders `My_Song_MASTER_MIX.wav`, and auto-loads it into **Slot B**.
 4. **Match a Reference Track or Shape the 5-Band Master EQ:**
    - Load `Reference_Mix.wav` into **Slot A** and click **Match Reference (Slot A)** to automatically match **both Target LUFS and 5-Band EQ** in one click — *or* tweak the **Low (65 Hz) / Mud (280 Hz) / Presence (2.2 kHz) / Bite (5 kHz) / Air (11 kHz) / Tilt** sliders yourself — *or* type a goal into the **AI Mix Engineer** bar (e.g., *"clearer vocals and less 280 Hz mud"*) and click **Auto-Dial Mix → Apply AI Mix & EQ**.
    - Click **Live EQ Preview: ON** while playing **Slot B** to hear your EQ adjustments in real time.
@@ -138,4 +138,4 @@ Suppose you exported `Signal_Lost.wav` from Suno and want clean vocals, tighter 
 - `test_track6_master_eq.py` & `test_v2_studio_ui_and_fast_remaster.py` — Automated integration tests for Track 6 Master EQ, Fast Re-Master RAM cache, v2/Classic routing, telemetry flattening, and per-bus stem scanning.
 - `DEV_LOG.md` & `UPDATE_STATUS_LOG.md` — Complete engineering notebook, VST3 C++ parameter tables, and live status ledger.
 
-The Classic Web-DAW HTML filename retains its historical `v1.4` suffix for packaging/runtime compatibility; the application and installer metadata are **2.0.0** (verified via 33/33 automated unit tests, all module `--selftest` gates, `node --check` on both HTMLs, GitHub Actions CI + Windows Installer build, and live browser + `gemini-decision-2` QC verification on `Signal_lost_554_Stems_Cleaned`).
+The Classic Web-DAW HTML filename retains its historical `v1.4` suffix for packaging/runtime compatibility; the application and installer metadata are **2.0.0** (verified via 33/33 automated unit tests, all module `--selftest` gates, `node --check` on both HTMLs, GitHub Actions CI + Windows Installer build, and live browser + `gemini-decision-2` QC verification on a cleaned multitrack test song).
