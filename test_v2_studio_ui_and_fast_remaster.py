@@ -58,8 +58,9 @@ class TestV2StudioUIAndFastRemaster(unittest.TestCase):
             )
             self.assertFalse(r1.get("fast_remaster_cache_hit"))
             self.assertTrue(r1.get("master_wav_path") and Path(r1["master_wav_path"]).stat().st_size > 0)
+            self.assertEqual(Path(r1["master_wav_path"]).name, "Cache_Song_MASTER_MIX.wav")
 
-            # Pass 2: Change ONLY Master EQ + Target LUFS -> MUST hit Fast Re-Master RAM cache!
+            # Pass 2: Change ONLY Master EQ + Target LUFS -> MUST hit Fast Re-Master RAM cache AND version output!
             r2 = hms_app.render_master_mixdown(
                 dest_song_dir=str(song_dir),
                 song_name="Cache_Song",
@@ -75,16 +76,26 @@ class TestV2StudioUIAndFastRemaster(unittest.TestCase):
             )
             self.assertTrue(r2.get("fast_remaster_cache_hit"), r2)
             self.assertTrue(r2.get("v19_master_eq_stats", {}).get("applied"))
+            self.assertEqual(Path(r2["master_wav_path"]).name, "Cache_Song_v2_MASTER_MIX.wav")
+            self.assertTrue(Path(r1["master_wav_path"]).is_file(), "Prior master must not be overwritten")
 
-            # Pass 3: Change Bus Weights -> cache MUST invalidate cleanly!
+            # Pass 3: Change Bus Weights with write_glued_buses=False (reglue) -> cache invalidates,
+            # writes v3 master without rewriting *_GLUED.wav bus files!
+            glued_v_mtime = (song_dir / "Cache_Song_Vocals_GLUED.wav").stat().st_mtime_ns
             r3 = hms_app.render_master_mixdown(
                 dest_song_dir=str(song_dir),
                 song_name="Cache_Song",
                 vst3_status={},
                 bus_weights={"Vocals": 1.25, "Rhythm": 0.92, "Music": 0.76},
                 vst_overrides={"v15_auto_lufs_enable": True, "v15_target_lufs": -14.5},
+                write_glued_buses=False,
             )
             self.assertFalse(r3.get("fast_remaster_cache_hit"), r3)
+            self.assertEqual(Path(r3["master_wav_path"]).name, "Cache_Song_v3_MASTER_MIX.wav")
+            self.assertEqual((song_dir / "Cache_Song_Vocals_GLUED.wav").stat().st_mtime_ns, glued_v_mtime)
+            self.assertTrue(Path(r1["master_wav_path"]).is_file())
+            self.assertTrue(Path(r2["master_wav_path"]).is_file())
+            self.assertTrue(Path(r3["master_wav_path"]).is_file())
 
     def test_02_v2_html_markers_and_valid_js(self) -> None:
         v2_path = Path(__file__).resolve().parent / "hms_studio_v2.html"
@@ -106,6 +117,9 @@ class TestV2StudioUIAndFastRemaster(unittest.TestCase):
             "average_score_5",
             "primary_fix_bus",
             "normalizeTelemetryPayload",
+            "colab-split-mode",
+            "colab-sample-rate",
+            "colab-bit-depth",
         ):
             self.assertIn(marker, html, f"Missing v2 UI marker: {marker}")
 

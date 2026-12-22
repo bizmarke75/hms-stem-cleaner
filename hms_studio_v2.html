@@ -482,7 +482,7 @@
             <button type="button" onclick="browseSplitAudio()" class="px-3 py-1.5 rounded-lg bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 font-mono text-xs">Browse Audio</button>
           </div>
           <div class="flex gap-2">
-            <input id="split-dest-dir" type="text" placeholder="Destination folder for separated stems..." class="flex-1 bg-[#070a12] border border-slate-700 rounded-lg px-3 py-1.5 font-mono text-xs text-slate-100" />
+            <input id="split-dest-dir" type="text" placeholder="Destination root folder (creates <Song>\\<Song>_stems + moves original WAV)..." class="flex-1 bg-[#070a12] border border-slate-700 rounded-lg px-3 py-1.5 font-mono text-xs text-slate-100" />
             <button type="button" onclick="browseSplitDest()" class="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-600 text-slate-200 font-mono text-xs">Browse Dest</button>
           </div>
         </div>
@@ -491,10 +491,10 @@
           <div>
             <label class="block font-mono text-[10px] text-slate-400 mb-1">SEPARATION ENGINE</label>
             <select id="split-engine-mode" class="w-full bg-[#070a12] border border-slate-700 rounded-lg px-3 py-1.5 font-mono text-xs text-slate-100">
-              <option value="mvsep" selected>MVSep Cloud (Free-Tier Safe)</option>
-              <option value="colab">Colab Drive Bridge (T4 GPU)</option>
-              <option value="local">Local Offline (audio-separator)</option>
-              <option value="auto">Auto Fallback (MVSep &rarr; Local)</option>
+              <option value="mvsep_cloud" selected>MVSep Cloud (Free-Tier Safe)</option>
+              <option value="colab_drive_bridge">Colab Drive Bridge (T4 GPU)</option>
+              <option value="local_offline">Local Offline (audio-separator)</option>
+              <option value="auto_fallback">Auto Fallback (MVSep &rarr; Local)</option>
             </select>
           </div>
           <div>
@@ -517,11 +517,45 @@
           </div>
         </div>
 
-        <div class="p-3 rounded-xl bg-[#080d18] border border-slate-800 flex flex-wrap items-center gap-2">
-          <span class="font-mono text-[11px] text-amber-300 font-bold">Colab Drive Root:</span>
-          <input id="colab-bridge-root" type="text" placeholder="G:\My Drive\HMS_Audio" class="flex-1 min-w-[200px] bg-[#070a12] border border-slate-700 rounded-lg px-2.5 py-1 font-mono text-xs text-slate-200" />
-          <button type="button" onclick="saveColabRoot()" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 font-mono text-[11px] text-slate-200">Save Root</button>
-          <button type="button" onclick="openColabNotebook()" class="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 font-mono text-[11px] text-amber-200">Open Colab</button>
+        <div class="p-3 rounded-xl bg-[#080d18] border border-amber-500/30 space-y-2.5">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="font-mono text-[11px] text-amber-300 font-bold">Colab Drive Bridge (T4 GPU):</span>
+            <input id="colab-bridge-root" type="text" placeholder="G:\My Drive\HMS_Audio" class="flex-1 min-w-[200px] bg-[#070a12] border border-slate-700 rounded-lg px-2.5 py-1 font-mono text-xs text-slate-200" />
+            <button type="button" onclick="browseColabRoot()" class="px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/40 font-mono text-[11px] text-indigo-200">Browse Drive</button>
+            <button type="button" onclick="saveColabRoot()" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 font-mono text-[11px] text-slate-200">Save Settings</button>
+            <button type="button" onclick="openColabNotebook()" class="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 font-mono text-[11px] text-amber-200">Open Colab</button>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-2 items-end">
+            <div class="md:col-span-6">
+              <label class="block font-mono text-[10px] text-slate-400 mb-1">COLAB SPLIT MODE (1-PASS / 2-PASS)</label>
+              <select id="colab-split-mode" class="w-full bg-[#070a12] border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono text-xs text-slate-100">
+                <option value="Single-Pass BS-Roformer-SW (6 Stems - Recommended)" selected>Single-Pass BS-Roformer-SW (6 Stems - Recommended)</option>
+                <option value="2-Pass Pro (BS-Roformer Vocals + htdemucs_ft 4-Stem + Residual Fold-Back)">2-Pass Pro (BS-Roformer Vocals + htdemucs_ft 4-Stem + Residual Fold-Back)</option>
+                <option value="2-Pass Pro (BS-Roformer Vocals + htdemucs_6s 6-Stem + Residual Fold-Back)">2-Pass Pro (BS-Roformer Vocals + htdemucs_6s 6-Stem + Residual Fold-Back)</option>
+              </select>
+            </div>
+            <div class="md:col-span-2">
+              <label class="block font-mono text-[10px] text-slate-400 mb-1">SAMPLE RATE</label>
+              <select id="colab-sample-rate" class="w-full bg-[#070a12] border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono text-xs text-slate-100">
+                <option value="44100" selected>44.1 kHz</option>
+                <option value="48000">48.0 kHz</option>
+              </select>
+            </div>
+            <div class="md:col-span-2">
+              <label class="block font-mono text-[10px] text-slate-400 mb-1">WAV BIT DEPTH</label>
+              <select id="colab-bit-depth" class="w-full bg-[#070a12] border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono text-xs text-slate-100">
+                <option value="16">16-bit WAV</option>
+                <option value="24" selected>24-bit WAV</option>
+                <option value="32">32-bit Float (Max)</option>
+              </select>
+            </div>
+            <div class="md:col-span-2 flex items-center h-[32px]">
+              <label class="flex items-center gap-1.5 font-mono text-[11px] text-amber-200 cursor-pointer">
+                <input id="colab-open-on-split" type="checkbox" checked class="accent-amber-400" />
+                <span>Auto-Open Colab</span>
+              </label>
+            </div>
+          </div>
         </div>
 
         <div class="flex flex-wrap items-center gap-3">
@@ -770,7 +804,7 @@
           : await window.pywebview.api[pyMethod](payload);
       }
       const opts = { method: httpMethod, headers: { 'Content-Type': 'application/json' } };
-      if (httpMethod !== 'GET' && payload !== null) opts.body = JSON.stringify(payload);
+      if (httpMethod !== 'GET') opts.body = JSON.stringify(payload === null ? {} : payload);
       const resp = await fetch(`${apiOrigin()}${restPath}`, opts);
       return await resp.json();
     }
@@ -1511,7 +1545,21 @@
         }
 
         const masterPath = inner.master_wav_path || '';
+        const cleanedDir = (actionType === 'live' && inner.dest_song_dir) ? String(inner.dest_song_dir).trim() : '';
         logLine(`[SUCCESS] ${actionType} complete${masterPath ? ' -> ' + masterPath : ''}`);
+
+        if (cleanedDir && cleanedDir !== state.song_dir) {
+          state.song_dir = cleanedDir;
+          const inp = document.getElementById('input-song-dir');
+          if (inp) inp.value = cleanedDir;
+          try { await apiCall('set_active_song_dir', '/api/active-song-dir', { path: cleanedDir }); } catch (_) {}
+          const pill = document.getElementById('song-state-pill');
+          if (pill) {
+            pill.textContent = `Cleaned Stems (${inner.processed_count || 'Ready'}) · Fast Re-Master Ready`;
+            pill.className = 'px-2.5 py-1 rounded-lg bg-emerald-950/60 border border-emerald-500/40 font-mono text-[11px] text-emerald-200';
+          }
+          refreshPerStemList();
+        }
 
         if (masterPath && document.getElementById('chk-auto-slot-b')?.checked) {
           await loadDiskWavIntoSlot(masterPath, 'B');
@@ -1813,7 +1861,7 @@
     // TAB 2: SPLIT STEMS & TAB 4: EP BATCH + TELEMETRY
     // =========================================================================
     async function browseSplitAudio() {
-      const res = await apiCall('browse_song_file', '/api/browse_song', {});
+      const res = await apiCall('browse_song_file', '/api/browse_song', null);
       const p = typeof res === 'string' ? res : (res && (res.path || res.file_path || ''));
       if (p) document.getElementById('split-audio-path').value = p;
     }
@@ -1822,47 +1870,155 @@
       const p = typeof res === 'string' ? res : (res && (res.path || res.folder || ''));
       if (p) document.getElementById('split-dest-dir').value = p;
     }
-    async function saveColabRoot() {
-      const root = (document.getElementById('colab-bridge-root')?.value || '').trim();
-      const res = await apiCall('save_colab_bridge_config', '/api/stem/colab/config', { bridge_root: root });
-      logLine(res && res.status === 'ok' ? `[SUCCESS] Saved Colab Drive Root -> ${root}` : `[ERROR] Could not save Colab root`);
+    async function browseColabRoot() {
+      const cur = (document.getElementById('colab-bridge-root')?.value || '').trim();
+      const res = await apiCall('browse_colab_bridge_dir', '/api/stem/colab/browse-root', { initial_dir: cur });
+      const p = typeof res === 'string' ? res : (res && (res.path || res.folder || ''));
+      if (p) {
+        document.getElementById('colab-bridge-root').value = p;
+        await saveColabRoot();
+      }
     }
-    async function openColabNotebook() { await apiCall('open_colab_notebook', '/api/stem/colab/open-notebook', {}); }
+    async function saveColabRoot() {
+      const bridge_root = (document.getElementById('colab-bridge-root')?.value || '').trim();
+      const split_mode = document.getElementById('colab-split-mode')?.value || 'Single-Pass BS-Roformer-SW (6 Stems - Recommended)';
+      const sample_rate = parseInt(document.getElementById('colab-sample-rate')?.value || '44100', 10);
+      const bit_depth = parseInt(document.getElementById('colab-bit-depth')?.value || '24', 10);
+      const open_notebook_on_split = Boolean(document.getElementById('colab-open-on-split')?.checked ?? true);
+      const res = await apiCall('save_colab_bridge_config', '/api/stem/colab/config', {
+        bridge_root, split_mode, sample_rate, bit_depth, open_notebook_on_split
+      });
+      logLine(
+        res && res.status === 'ok'
+          ? `[SUCCESS] Saved Colab Drive settings (${sample_rate} Hz, ${bit_depth}-bit, ${split_mode}) -> ${bridge_root}`
+          : `[ERROR] Could not save Colab settings: ${(res && res.message) || 'Unknown error'}`
+      );
+    }
+    async function openColabNotebook() {
+      const res = await apiCall('open_colab_notebook', '/api/stem/colab/open-notebook', null);
+      if (res && res.status === 'error') logLine(`[ERROR] Open Colab failed: ${res.message || 'Unknown error'}`);
+    }
 
     async function startStemSplit() {
-      const audio_path = (document.getElementById('split-audio-path')?.value || '').trim();
-      const dest_dir = (document.getElementById('split-dest-dir')?.value || '').trim();
-      const engine_mode = document.getElementById('split-engine-mode')?.value || 'mvsep';
+      const source_file = (document.getElementById('split-audio-path')?.value || '').trim().replace(/^["']|["']$/g, '');
+      const dest_dir = (document.getElementById('split-dest-dir')?.value || '').trim().replace(/^["']|["']$/g, '');
+      const engine_mode = document.getElementById('split-engine-mode')?.value || 'mvsep_cloud';
       const output_format = parseInt(document.getElementById('split-output-format')?.value || '1', 10);
       const selected_stems = Array.from(document.querySelectorAll('.split-stem-chk:checked')).map((c) => c.value);
-      if (!audio_path) { logLine('[ERROR] Pick a full song audio file first.'); return; }
-
-      if (engine_mode === 'colab') {
-        const res = await apiCall('run_colab_drive_split', '/api/stem/colab/split', {
-          audio_path, dest_dir, bridge_root: (document.getElementById('colab-bridge-root')?.value || '').trim()
-        });
-        logLine(`[INFO] Colab T4 Split: ${JSON.stringify(res)}`);
-      } else {
-        const res = await apiCall('run_unified_stem_split', '/api/stem/run', {
-          audio_path, dest_dir, engine_mode, output_format, selected_stems, free_tier_safe: true
-        });
-        logLine(`[INFO] Stem Split started: ${res?.status || 'ok'}`);
+      const badge = document.getElementById('split-status-badge');
+      const startBtn = document.getElementById('btn-start-split');
+      if (!source_file) {
+        if (badge) badge.textContent = 'Select audio file first';
+        logLine('[ERROR] Pick a full song audio file first.');
+        return;
       }
+      if (engine_mode !== 'colab_drive_bridge' && engine_mode !== 'colab' && !selected_stems.length) {
+        if (badge) badge.textContent = 'Select at least 1 stem';
+        logLine('[ERROR] Select at least one stem to keep.');
+        return;
+      }
+
+      if (startBtn) startBtn.disabled = true;
+      if (badge) badge.textContent = 'Starting...';
+      let res = null;
+      try {
+        if (engine_mode === 'colab_drive_bridge' || engine_mode === 'colab') {
+          const split_mode = document.getElementById('colab-split-mode')?.value || 'Single-Pass BS-Roformer-SW (6 Stems - Recommended)';
+          const sample_rate = parseInt(document.getElementById('colab-sample-rate')?.value || '44100', 10);
+          const bit_depth = parseInt(document.getElementById('colab-bit-depth')?.value || '24', 10);
+          const open_notebook = Boolean(document.getElementById('colab-open-on-split')?.checked ?? true);
+          res = await apiCall('run_colab_drive_split', '/api/stem/colab/split', {
+            source_file,
+            dest_dir,
+            bridge_root: (document.getElementById('colab-bridge-root')?.value || '').trim(),
+            split_mode,
+            sample_rate,
+            bit_depth,
+            open_notebook
+          });
+        } else {
+          res = await apiCall('run_unified_stem_split', '/api/stem/split', {
+            source_file,
+            dest_dir,
+            engine_mode,
+            output_format,
+            selected_stems,
+            free_tier_safe: true
+          });
+        }
+      } catch (err) {
+        const msg = err?.message || String(err);
+        if (badge) badge.textContent = `Error: ${msg}`;
+        logLine(`[ERROR] Stem Split request failed: ${msg}`);
+        if (startBtn) startBtn.disabled = false;
+        return;
+      }
+
+      if (!res || res.status !== 'ok') {
+        const errMsg = (res && (res.message || res.error)) || 'Stem separation could not start.';
+        if (badge) badge.textContent = `Error: ${errMsg}`;
+        logLine(`[ERROR] Stem Split failed: ${errMsg}`);
+        if (startBtn) startBtn.disabled = false;
+        return;
+      }
+
+      if (res.dest_dir && !dest_dir) {
+        const destInput = document.getElementById('split-dest-dir');
+        if (destInput) destInput.value = res.dest_dir;
+      }
+      if (badge) badge.textContent = res.message || 'Queued';
+      logLine(`[INFO] Stem Split started: ${res.message || res.status}`);
+
+      let seenSplitLogs = 0;
       if (splitPollTimer) clearInterval(splitPollTimer);
       splitPollTimer = setInterval(async () => {
-        const st = await apiCall('get_unified_stem_status', '/api/stem/status', null, 'GET');
-        if (!st) return;
-        const pct = Math.max(0, Math.min(100, Number(st.percent || 0)));
-        document.getElementById('split-progress-bar').style.width = `${pct}%`;
-        document.getElementById('split-progress-text').textContent = `${pct}%`;
-        document.getElementById('split-status-badge').textContent = st.message || st.state || 'Working';
-        if (!st.running) {
-          clearInterval(splitPollTimer); splitPollTimer = null;
-          if (st.output_dir) { await setActiveSongFolder(st.output_dir); switchTab('studio'); }
+        try {
+          const st = await apiCall('get_unified_stem_status', '/api/stem/status', null, 'GET');
+          if (!st) return;
+          if (Array.isArray(st.logs) && st.logs.length > seenSplitLogs) {
+            st.logs.slice(seenSplitLogs).forEach((line) => logLine(line));
+            seenSplitLogs = st.logs.length;
+          }
+          const curPass = Number(st.current_pass_index || 0);
+          const totPass = Number(st.total_passes || 0);
+          const derivedPct = st.running
+            ? (totPass > 0 ? Math.max(5, Math.min(95, Math.round(((Math.max(1, curPass) - 0.5) / totPass) * 100))) : 10)
+            : (st.error ? 0 : 100);
+          const pct = Math.max(0, Math.min(100, Number.isFinite(Number(st.percent)) ? Number(st.percent) : derivedPct));
+          document.getElementById('split-progress-bar').style.width = `${pct}%`;
+          document.getElementById('split-progress-text').textContent = `${pct}%`;
+          const statusLabel = st.error
+            ? `Error: ${st.error}`
+            : (st.current_pass_label || st.message || st.state || (st.running ? 'Working...' : 'Complete'));
+          if (badge) badge.textContent = statusLabel;
+          if (!st.running) {
+            clearInterval(splitPollTimer); splitPollTimer = null;
+            if (startBtn) startBtn.disabled = false;
+            if (st.error) {
+              logLine(`[ERROR] Stem Split failed: ${st.error}`);
+            } else {
+              const outDir = st.song_workspace_dir || st.output_dir || '';
+              if (st.moved_done_audio_path) {
+                logLine(`[SUCCESS] Original WAV moved from Done box -> ${st.moved_done_audio_path}`);
+              }
+              if (outDir) {
+                logLine(`[SUCCESS] Raw stems ready -> ${outDir}`);
+                await setActiveSongFolder(outDir);
+                switchTab('studio');
+              }
+            }
+          }
+        } catch (pollErr) {
+          logLine(`[ERROR] Stem status poll failed: ${pollErr?.message || pollErr}`);
         }
       }, 2000);
     }
-    async function cancelStemSplit() { await apiCall('cancel_stem_split', '/api/stem/cancel', {}); logLine('[INFO] Stem split cancelled.'); }
+    async function cancelStemSplit() {
+      await apiCall('cancel_stem_split', '/api/stem/cancel', null);
+      const startBtn = document.getElementById('btn-start-split');
+      if (startBtn) startBtn.disabled = false;
+      logLine('[INFO] Stem split cancelled.');
+    }
 
     async function scanBatchFolder() {
       const folder = (document.getElementById('batch-folder-input')?.value || state.song_dir || '').trim();
@@ -1977,7 +2133,14 @@
       refreshMixPresets();
       try {
         const cfg = await apiCall('get_colab_bridge_config', '/api/stem/colab/config', null, 'GET');
-        if (cfg && cfg.bridge_root) document.getElementById('colab-bridge-root').value = cfg.bridge_root;
+        if (cfg) {
+          if (cfg.bridge_root) document.getElementById('colab-bridge-root').value = cfg.bridge_root;
+          if (cfg.split_mode) document.getElementById('colab-split-mode').value = cfg.split_mode;
+          if (cfg.sample_rate) document.getElementById('colab-sample-rate').value = String(cfg.sample_rate);
+          if (cfg.bit_depth) document.getElementById('colab-bit-depth').value = String(cfg.bit_depth);
+          const openChk = document.getElementById('colab-open-on-split');
+          if (openChk && typeof cfg.open_notebook_on_split === 'boolean') openChk.checked = cfg.open_notebook_on_split;
+        }
         const active = await apiCall('get_active_song_dir', '/api/active-song-dir', null, 'GET');
         if (active && active.active_song_dir) await setActiveSongFolder(active.active_song_dir);
       } catch (_) {}

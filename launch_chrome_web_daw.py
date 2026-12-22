@@ -57,6 +57,9 @@ def _is_canonical_server_online(host: str, port: int) -> bool:
 
 def launch_browser_daw(port: int = 8765, open_browser: bool = True) -> bool:
     """Ensure the canonical ``:8765`` server is running and open the Web-DAW in Chrome/browser."""
+    session_log = daw_launcher.configure_persistent_session_logging()
+    if session_log:
+        print(f"[INFO] Persistent session log active -> {session_log}")
     host = "127.0.0.1"
     url = f"http://{host}:{port}/"
     server = None

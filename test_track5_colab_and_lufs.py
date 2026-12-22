@@ -85,6 +85,7 @@ class Phase5AColabDriveBridgeTests(unittest.TestCase):
                 bridge_root=drive_root,
                 split_mode=mode,
                 sample_rate=48000,
+                bit_depth=32,
                 log_callback=lambda _: None,
             )
 
@@ -105,6 +106,7 @@ class Phase5AColabDriveBridgeTests(unittest.TestCase):
             self.assertEqual(req_data["source_file"], staged_audio.name)
             self.assertEqual(req_data["split_mode"], mode)
             self.assertEqual(req_data["sample_rate"], 48000)
+            self.assertEqual(req_data["bit_depth"], 32)
             self.assertTrue(str(req_data["created_utc"]).endswith("Z"))
 
             self.assertEqual(
@@ -328,6 +330,13 @@ class Phase5AColabDriveBridgeTests(unittest.TestCase):
                     stems_out.mkdir(parents=True, exist_ok=True)
                     stem_engine.atomic_write_bytes(stems_out / "Anthem_Mix_vocals.wav", b"RIFFvox_colab")
                     stem_engine.atomic_write_bytes(stems_out / "Anthem_Mix_drums.wav", b"RIFFdrums_colab")
+                    done_dir = drive_root / "Done"
+                    done_dir.mkdir(parents=True, exist_ok=True)
+                    inbox_wav = drive_root / "Inbox" / "Anthem_Mix.wav"
+                    if inbox_wav.is_file():
+                        inbox_wav.replace(done_dir / "Anthem_Mix.wav")
+                    else:
+                        stem_engine.atomic_write_bytes(done_dir / "Anthem_Mix.wav", b"RIFF" + b"ANTHEM_PCM" * 64)
                     manifest = {
                         "schema": stem_engine.COLAB_MANIFEST_SCHEMA,
                         "song_name": "Anthem_Mix",
@@ -371,17 +380,21 @@ class Phase5AColabDriveBridgeTests(unittest.TestCase):
                         time.sleep(0.1)
 
                 sim_thread.join(timeout=2.0)
+                expected_song_dir = local_dest / "Anthem_Mix"
+                expected_raw_dir = expected_song_dir / "Anthem_Mix_stems"
                 self.assertFalse(final_status.get("running"), final_status)
                 self.assertEqual(final_status.get("error", ""), "", final_status)
                 self.assertEqual(final_status.get("provider"), "colab_drive_bridge")
-                self.assertEqual(Path(final_status["song_workspace_dir"]).resolve(), local_dest.resolve())
+                self.assertEqual(Path(final_status["song_workspace_dir"]).resolve(), expected_raw_dir.resolve())
                 self.assertEqual(opened_urls, [stem_engine.COLAB_NOTEBOOK_DEFAULT_URL])
-                self.assertTrue((local_dest / "Anthem_Mix_vocals.wav").is_file())
-                self.assertTrue((local_dest / "Anthem_Mix_drums.wav").is_file())
-                self.assertTrue((local_dest / "Anthem_Mix_COLAB_SPLIT_MANIFEST.json").is_file())
+                self.assertTrue((expected_raw_dir / "Anthem_Mix_vocals.wav").is_file())
+                self.assertTrue((expected_raw_dir / "Anthem_Mix_drums.wav").is_file())
+                self.assertTrue((expected_raw_dir / "Anthem_Mix_COLAB_SPLIT_MANIFEST.json").is_file())
+                self.assertTrue((expected_song_dir / "Anthem_Mix.wav").is_file())
+                self.assertFalse((drive_root / "Done" / "Anthem_Mix.wav").exists())
 
                 active_res = requests.get(f"{base}/api/active-song-dir", timeout=15).json()
-                self.assertEqual(Path(active_res["active_song_dir"]).resolve(), local_dest.resolve())
+                self.assertEqual(Path(active_res["active_song_dir"]).resolve(), expected_raw_dir.resolve())
             finally:
                 srv.shutdown()
                 srv.server_close()

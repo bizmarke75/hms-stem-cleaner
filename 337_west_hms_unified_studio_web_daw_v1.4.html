@@ -5335,9 +5335,24 @@
 
 
 
+    let hmsConsoleActionBusy = false;
+
     async function handlePostRenderHandoff(actionType, res) {
       if (!res || res.status !== 'ok') return;
       if (actionType !== 'live_clean' && actionType !== 'glue_only' && actionType !== 'gemini_tune') return;
+      const cleanedDir = (actionType === 'live_clean' && res.summary && res.summary.dest_song_dir)
+        ? String(res.summary.dest_song_dir).trim()
+        : '';
+      if (cleanedDir) {
+        const srcInput = document.getElementById('input-source-dir');
+        if (srcInput && srcInput.value.trim() !== cleanedDir) {
+          srcInput.value = cleanedDir;
+          logConsole(`[INFO] Active Song Folder synced to cleaned stems -> ${cleanedDir}`);
+          if (typeof refreshSongStemMixer === 'function') {
+            try { await refreshSongStemMixer(cleanedDir); } catch (_) {}
+          }
+        }
+      }
       const masterPath = (
         res.summary?.master_wav_path
         || res.result?.master_wav_path
@@ -5367,6 +5382,12 @@
     }
 
     async function triggerAction(actionType) {
+      if (hmsConsoleActionBusy) {
+        logConsole(`[INFO] Ignored duplicate "${actionType}" click while previous studio action is still running.`);
+        return;
+      }
+      hmsConsoleActionBusy = true;
+      try {
 
       const payload = buildCurrentMixPayload();
 
@@ -5442,6 +5463,9 @@
 
       logConsole(`[ERROR] Cannot execute "${actionType}" offline — launch through python hms_web_daw_launcher.py.`);
 
+      } finally {
+        hmsConsoleActionBusy = false;
+      }
     }
 
 
@@ -10497,6 +10521,11 @@
             <option value="44100" selected>44.1 kHz</option>
             <option value="48000">48.0 kHz</option>
           </select>
+          <select id="hms-colab-bit-depth" class="bg-[#11151f] border border-slate-700 rounded px-2 py-1.5 text-xs text-slate-200" title="Output WAV Bit Depth">
+            <option value="16">16-bit</option>
+            <option value="24" selected>24-bit</option>
+            <option value="32">32-bit Float (Max)</option>
+          </select>
         </div>
       </div>
       <div class="flex flex-wrap items-center gap-2">
@@ -10519,6 +10548,7 @@
     const bridgeRootInput = document.getElementById('hms-colab-bridge-root');
     const splitModeSelect = document.getElementById('hms-colab-split-mode');
     const sampleRateSelect = document.getElementById('hms-colab-sample-rate');
+    const bitDepthSelect = document.getElementById('hms-colab-bit-depth');
     const notebookUrlInput = document.getElementById('hms-colab-notebook-url');
     const openOnSplitCheck = document.getElementById('hms-colab-open-on-split');
     const statusBadge = document.getElementById('hms-colab-bridge-status');
@@ -10534,6 +10564,7 @@
         notebook_url: notebookUrlInput ? notebookUrlInput.value.trim() : '',
         split_mode: splitModeSelect ? splitModeSelect.value : '',
         sample_rate: Number((sampleRateSelect && sampleRateSelect.value) || 44100),
+        bit_depth: Number((bitDepthSelect && bitDepthSelect.value) || 24),
         open_notebook_on_split: Boolean(openOnSplitCheck && openOnSplitCheck.checked)
       });
       if (!res || res.status !== 'ok') throw new Error((res && res.message) || 'Could not save Colab Bridge config.');
@@ -10560,6 +10591,7 @@
           notebook_url: (notebookUrlInput && notebookUrlInput.value.trim()) || '',
           split_mode: (splitModeSelect && splitModeSelect.value) || 'Single-Pass BS-Roformer-SW (6 Stems - Recommended)',
           sample_rate: Number((sampleRateSelect && sampleRateSelect.value) || 44100),
+          bit_depth: Number((bitDepthSelect && bitDepthSelect.value) || 24),
           open_notebook: Boolean(openOnSplitCheck && openOnSplitCheck.checked),
           post_action: (postAction && postAction.value) || 'split_only'
         });
@@ -10607,6 +10639,7 @@
       if (notebookUrlInput && cfg.notebook_url) notebookUrlInput.value = cfg.notebook_url;
       if (splitModeSelect && cfg.split_mode) splitModeSelect.value = cfg.split_mode;
       if (sampleRateSelect && cfg.sample_rate) sampleRateSelect.value = String(cfg.sample_rate);
+      if (bitDepthSelect && cfg.bit_depth) bitDepthSelect.value = String(cfg.bit_depth);
       if (openOnSplitCheck && typeof cfg.open_notebook_on_split === 'boolean') openOnSplitCheck.checked = cfg.open_notebook_on_split;
       if (statusBadge) {
         statusBadge.textContent = cfg.bridge_root_exists

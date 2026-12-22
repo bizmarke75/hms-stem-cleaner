@@ -1,5 +1,16 @@
 # Changelog — HMS Unified Studio Suite
 
+## [2.0.1] - 2026-12-22
+### Added
+- **Studio v2 Colab Drive Bridge Controls (`hms_studio_v2.html`, `hms_stem_engine.py`, `hms_web_daw_launcher.py`):** Added **Colab Split Mode** (Single-Pass BS-Roformer-SW 6 Stems, 2-Pass Pro `htdemucs_ft` 4-Stem, and 2-Pass Pro `htdemucs_6s` 6-Stem), **Sample Rate** (`44.1 kHz` / `48.0 kHz`), **WAV Bit Depth** (`16-bit` / `24-bit` / `32-bit Float (Max)`), **Browse Drive**, **Auto-Open Colab**, and **Save Settings** to Studio v2 (plus `bit_depth` parity in Classic v1.8), persisted in config and written to `<song>_job_request.json`.
+- **Persistent Session File Logging (`hms_web_daw_launcher.py`, `launch_chrome_web_daw.py`):** Added `configure_persistent_session_logging()` to save timestamped `hms_studio_YYYYMMDD_HHMMSS_<pid>.log` files inside `%LOCALAPPDATA%\HMS Studio Suite\logs\` (with automatic temp fallback and 25-file rotation), capturing both Python `logging` and `stdout`/`stderr` console output.
+
+### Fixed
+- **Studio v2 Stem Splitting `"Audio source file not found"` (`hms_studio_v2.html`, `hms_web_daw_launcher.py`):** Fixed `startStemSplit()` sending `audio_path` instead of `source_file` and posting to `/api/stem/run` instead of `/api/stem/split`; added empty-path guard before `os.path.abspath`, payload key aliasing, quote stripping, live split progress/log streaming, and dict-argument resilience for PyWebView bridge methods.
+- **Per-Song Folder Layout & Colab `Done\` Auto-Move (`hms_stem_engine.py`, `hms_stem_cleaner_app.py`, `hms_web_daw_launcher.py`):** Splitting into `<DestRoot>` now creates `<DestRoot>\<Song>\` (moving the original WAV from Colab Drive `Done\` straight into `<DestRoot>\<Song>\<Song>.wav`) and places raw split stems in `<DestRoot>\<Song>\<Song>_stems\`; cleaning nests `<DestRoot>\<Song>\<Song>_Cleaned\` inside `<DestRoot>\<Song>\` without `_stems_Cleaned` or `_Cleaned_Cleaned` duplication.
+- **Sequential Master Versioning on Reglue (`hms_stem_cleaner_app.py`, `hms_web_daw_launcher.py`, `hms_gemini_tuner.py`):** Added `resolve_versioned_master_path()` (`_MASTER_MIX.wav` → `_v2_MASTER_MIX.wav` → `_v3_MASTER_MIX.wav`) and `write_glued_buses=False` for reglue (`glue_only` and in-place Gemini Tune) so regluing stays inside `<Song>_Cleaned\` and only writes the sequentially renamed final master without overwriting prior masters or rewriting `*_GLUED.wav` bus files.
+- **Classic v1.8 Post-Clean Sync & Double-Trigger Guard (`337_west_hms_unified_studio_web_daw_v1.4.html`):** Synced `#input-source-dir` to `<Song>_Cleaned\` after `2. FULL LIVE CLEAN` and added an in-flight busy lock to `triggerAction()` to prevent duplicate clean/reglue runs.
+
 ## [2.0.0] - 2026-12-22
 ### Added
 - **HMS Studio v2 Streamlined UI (`hms_studio_v2.html`):** Built a clean, focused default Web-DAW UI (~820 lines vs. ~10,900 lines in Classic v1.8) with unified **Sound Profiles** (setting both cleanup mix style and 5-band Master EQ), an honest A/B deck with a single **Live EQ Preview (`OFF` / `ON`)** toggle that auto-disables when a baked master loads into Slot B, 1-click **Match Reference (Slot A)** (LUFS + 5-band EQ), default Auto-Target LUFS (`-14.5 LUFS`), inline **Master QC Gate** scorecard, collapsible Pro Mixer / Per-Stem drawer, modal API Vault, and a 1-click **Classic v1.8** switcher (`--classic` / `GET /classic`).

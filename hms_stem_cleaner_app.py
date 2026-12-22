@@ -529,6 +529,13 @@ def configure_tdr_nova(nova_plugin, role="Vocals", pocket_gain_db=-2.5):
 # ==============================================================================
 # LAYER 2B: DRY-RUN PLANNER, ANTI-ECHO DSP ENGINE, MASTER MIXER & AI AUTO-TUNER
 # ==============================================================================
+def _strip_song_dir_suffix(raw_dir_name: str) -> str:
+    """Sanitize a song folder basename and strip trailing ``_stems``/``_raw_stems``/``_cleaned`` suffixes."""
+    cleaned = re.sub(r"[^a-zA-Z0-9_\-]+", "_", str(raw_dir_name or "")).strip("_")
+    stripped = re.sub(r"(?:_raw_stems|_stems|_cleaned)+$", "", cleaned, flags=re.IGNORECASE).strip("_")
+    return stripped or cleaned or "HMS_Song"
+
+
 def scan_and_plan_dry_run(source_dir, dest_root=None, vst3_root=r"C:\Program Files\Common Files\VST3", vocal_gate_db=-36.0):
     """
     Performs a read-only audit of source_dir, extracts the song name from the
@@ -536,13 +543,17 @@ def scan_and_plan_dry_run(source_dir, dest_root=None, vst3_root=r"C:\Program Fil
     """
     norm_source = os.path.normpath(source_dir)
     raw_dir_name = os.path.basename(norm_source)
-    song_name = re.sub(r"[^a-zA-Z0-9_\-]+", "_", raw_dir_name).strip("_")
+    song_name = _strip_song_dir_suffix(raw_dir_name)
 
     if dest_root is None:
         parent_dir = os.path.dirname(norm_source)
         dest_song_dir = os.path.join(parent_dir, f"{song_name}_Cleaned")
     else:
-        dest_song_dir = os.path.join(os.path.normpath(dest_root), song_name)
+        norm_dest_root = os.path.normpath(dest_root)
+        if os.path.basename(norm_dest_root).lower() == f"{song_name.lower()}_cleaned":
+            dest_song_dir = norm_dest_root
+        else:
+            dest_song_dir = os.path.join(norm_dest_root, f"{song_name}_Cleaned")
 
     print("=" * 75)
     print(f"[RUN] Starting HMS Dry-Run Audit")
@@ -1370,6 +1381,33 @@ def _compute_master_cache_key(
     return json.dumps(payload, sort_keys=True, default=str)
 
 
+def resolve_versioned_master_path(dest_dir: str, song_name: str) -> str:
+    """Return a non-overwriting glued master WAV path inside ``dest_dir``.
+
+    The first render writes ``<song_name>_MASTER_MIX.wav``. Any subsequent clean
+    or re-glue render increments to ``<song_name>_v2_MASTER_MIX.wav``,
+    ``<song_name>_v3_MASTER_MIX.wav``, and so on, preserving previous masters
+    while retaining the ``_MASTER_MIX.wav`` suffix expected by Studio/QC tools.
+
+    Args:
+        dest_dir: Output song directory for the master mixdown.
+        song_name: Sanitized song prefix.
+
+    Returns:
+        Normalized destination file path that does not collide with an existing WAV.
+    """
+    norm_dest = os.path.normpath(str(dest_dir))
+    base_path = os.path.join(norm_dest, f"{song_name}_MASTER_MIX.wav")
+    if not os.path.exists(base_path):
+        return base_path
+    version = 2
+    while True:
+        candidate = os.path.join(norm_dest, f"{song_name}_v{version}_MASTER_MIX.wav")
+        if not os.path.exists(candidate):
+            return candidate
+        version += 1
+
+
 @_vst3_host_thread
 def render_master_mixdown(
     dest_song_dir,
@@ -1379,15 +1417,17 @@ def render_master_mixdown(
     vocal_gate_db=-33.0,
     vst_overrides=None,
     stem_overrides=None,
+    write_glued_buses=True,
 ):
     """
     Filters out sub-50dB ghost stems, applies Mid/Side vocal-bleed suppression,
-    atomically writes 24-bit *_GLUED.wav bus stems, and renders <Song_Name>_MASTER_MIX.wav.
+    optionally writes 24-bit *_GLUED.wav bus stems, and renders the sequentially
+    named <Song_Name>_MASTER_MIX.wav (or _v2/_v3_MASTER_MIX.wav on reglue).
     """
     t0 = time.time()
     norm_dest = os.path.normpath(dest_song_dir)
     if not song_name:
-        song_name = os.path.basename(norm_dest)
+        song_name = _strip_song_dir_suffix(os.path.basename(norm_dest))
 
     if vst3_status is None:
         vst3_status = resolve_vst3_binary_path()
@@ -1519,10 +1559,16 @@ def render_master_mixdown(
                     bus_buffers["Vocals"], target_sr, max_reduction_db=deesser_reduction_db
                 )
 
-            for bus_name, b_buf in bus_buffers.items():
-                glued_path = os.path.join(norm_dest, f"{song_name}_{bus_name}_GLUED.wav")
-                if write_wav_atomic(glued_path, b_buf, samplerate=target_sr, bit_depth=24):
-                    result["glued_bus_paths"].append(glued_path)
+            if write_glued_buses:
+                for bus_name, b_buf in bus_buffers.items():
+                    glued_path = os.path.join(norm_dest, f"{song_name}_{bus_name}_GLUED.wav")
+                    if write_wav_atomic(glued_path, b_buf, samplerate=target_sr, bit_depth=24):
+                        result["glued_bus_paths"].append(glued_path)
+            else:
+                for bus_name in bus_buffers:
+                    existing_glued = os.path.join(norm_dest, f"{song_name}_{bus_name}_GLUED.wav")
+                    if os.path.isfile(existing_glued):
+                        result["glued_bus_paths"].append(existing_glued)
 
             print(f"[RUN] Summing {len(bus_buffers)} buses into Master Stereo Mix ({global_max_frames} frames)...")
             master_raw = np.zeros((2, global_max_frames), dtype=np.float32)
@@ -1635,7 +1681,7 @@ def render_master_mixdown(
                 _fb_lim = Pedalboard([Limiter(threshold_db=_ceiling_dbtp, release_ms=40.0)])
                 master_finished = np.ascontiguousarray(_fb_lim(master_finished, target_sr), dtype=np.float32)
 
-        master_wav_path = os.path.join(norm_dest, f"{song_name}_MASTER_MIX.wav")
+        master_wav_path = resolve_versioned_master_path(norm_dest, song_name)
         if write_wav_atomic(master_wav_path, master_finished, samplerate=target_sr, bit_depth=24):
             result["master_wav_path"] = master_wav_path
 
@@ -2979,6 +3025,7 @@ def _attach_9_sliders_and_json_to_hms_gui():
             vocal_gate_db=-33.0,
             vst_overrides=None,
             stem_overrides=None,
+            write_glued_buses=True,
         ):
             gui_inst = globals().get("_ACTIVE_HMS_GUI_INSTANCE")
             if gui_inst is not None:
@@ -3000,6 +3047,7 @@ def _attach_9_sliders_and_json_to_hms_gui():
                 vocal_gate_db=vocal_gate_db,
                 vst_overrides=vst_overrides,
                 stem_overrides=stem_overrides,
+                write_glued_buses=write_glued_buses,
             )
         _wrapped_render_master._is_9slider_wrapped = True
         globals()["render_master_mixdown"] = _wrapped_render_master
@@ -3123,16 +3171,54 @@ def _run_v15_track2_self_test() -> None:
         raise
 
 
+def run_selftest() -> bool:
+    """Run localized isolated self-tests for HMS stem cleaner DSP and versioned master naming."""
+    import tempfile as _tempfile
+    try:
+        with _tempfile.TemporaryDirectory(prefix="hms_cleaner_ver_") as temp_dir:
+            p1 = resolve_versioned_master_path(temp_dir, "Demo_Song")
+            assert os.path.basename(p1) == "Demo_Song_MASTER_MIX.wav", p1
+            with open(p1, "wb") as fh:
+                fh.write(b"RIFFv1")
+            p2 = resolve_versioned_master_path(temp_dir, "Demo_Song")
+            assert os.path.basename(p2) == "Demo_Song_v2_MASTER_MIX.wav", p2
+            with open(p2, "wb") as fh:
+                fh.write(b"RIFFv2")
+            p3 = resolve_versioned_master_path(temp_dir, "Demo_Song")
+            assert os.path.basename(p3) == "Demo_Song_v3_MASTER_MIX.wav", p3
+            assert os.path.isfile(p1) and os.path.isfile(p2)
+            assert _strip_song_dir_suffix("Demo_Song_stems") == "Demo_Song"
+            assert _strip_song_dir_suffix("Demo_Song_Raw_Stems") == "Demo_Song"
+            assert _strip_song_dir_suffix("Demo_Song_Cleaned") == "Demo_Song"
+            nested_stems = os.path.join(temp_dir, "Demo_Song", "Demo_Song_stems")
+            os.makedirs(nested_stems, exist_ok=True)
+            dry_m = scan_and_plan_dry_run(nested_stems, dest_root=None)
+            assert dry_m["song_name"] == "Demo_Song", dry_m
+            assert os.path.normpath(dry_m["dest_song_dir"]) == os.path.normpath(
+                os.path.join(temp_dir, "Demo_Song", "Demo_Song_Cleaned")
+            ), dry_m
+        _run_v15_track2_self_test()
+        print("[SUCCESS] hms_stem_cleaner_app --selftest PASSED 100%.")
+        return True
+    except Exception:
+        print("[ERROR] hms_stem_cleaner_app --selftest failed:")
+        print(traceback.format_exc())
+        return False
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="HMS Stem Cleaner Single-File Application")
     parser.add_argument("--source", type=str, default=None, help="Run headless CLI cleanup on source folder")
     parser.add_argument("--dest", type=str, default=None, help="Destination root folder for CLI mode")
     parser.add_argument("--live", action="store_true", help="Execute live render in CLI mode")
+    parser.add_argument("--selftest", action="store_true", help="Run localized module self-tests")
     parser.add_argument("--test-layer2b", action="store_true", help="Run full headless verification self-test")
     parser.add_argument("--self-test-track2", action="store_true", help="Run isolated v1.5 Track 2 DSP self-test")
     args = parser.parse_args()
 
-    if args.self_test_track2:
+    if args.selftest:
+        sys.exit(0 if run_selftest() else 1)
+    elif args.self_test_track2:
         _run_v15_track2_self_test()
     elif args.test_layer2b:
         _verify_layer2b_full_dsp_pipeline()

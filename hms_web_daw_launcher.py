@@ -46,14 +46,163 @@ HMS_REPO_DIR = _HMS_PATHS.get("bundle_dir") or (
 if os.path.isdir(HMS_REPO_DIR) and HMS_REPO_DIR not in sys.path:
     sys.path.insert(0, HMS_REPO_DIR)
 
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.0.1"
 V2_HTML_NAME = "hms_studio_v2.html"
 V14_HTML_NAME = "337_west_hms_unified_studio_web_daw_v1.4.html"
 LEGACY_HTML_NAME = "hms_web_daw.html"
 ACTIVE_SONG_DIR = ""
+ACTIVE_SESSION_LOG_PATH = ""
 _ACTIVE_SONG_LOCK = threading.Lock()
 _SHARED_BRIDGE_LOCK = threading.Lock()
+_SESSION_LOG_LOCK = threading.Lock()
 _SHARED_BRIDGE_INSTANCE: Optional["HMSWebDawBridge"] = None
+
+
+class _TeeTextStream:
+    """Thread-safe stream tee forwarding writes to both the original console stream and a session log file."""
+
+    def __init__(self, primary_stream: Any, log_file_handle: Any, stream_lock: threading.Lock) -> None:
+        self._primary = primary_stream
+        self._log_fh = log_file_handle
+        self._lock = stream_lock
+        self._at_line_start = True
+
+    def write(self, data: str) -> int:
+        text = str(data or "")
+        if not text:
+            return 0
+        try:
+            if self._primary is not None:
+                self._primary.write(text)
+        except Exception:
+            pass
+        with self._lock:
+            try:
+                if not self._log_fh.closed:
+                    ts = time.strftime("%Y-%m-%d %H:%M:%S")
+                    for chunk in text.splitlines(keepends=True):
+                        if self._at_line_start and chunk.strip():
+                            self._log_fh.write(f"[{ts}] ")
+                        self._log_fh.write(chunk)
+                        self._at_line_start = chunk.endswith(("\n", "\r"))
+                    self._log_fh.flush()
+            except Exception:
+                pass
+        return len(text)
+
+    def flush(self) -> None:
+        try:
+            if self._primary is not None:
+                self._primary.flush()
+        except Exception:
+            pass
+        with self._lock:
+            try:
+                if not self._log_fh.closed:
+                    self._log_fh.flush()
+            except Exception:
+                pass
+
+    def isatty(self) -> bool:
+        try:
+            return bool(self._primary and self._primary.isatty())
+        except Exception:
+            return False
+
+    @property
+    def encoding(self) -> str:
+        return getattr(self._primary, "encoding", "utf-8") or "utf-8"
+
+
+def configure_persistent_session_logging(
+    logs_dir: Optional[os.PathLike[str] | str] = None,
+    max_keep: int = 25,
+    attach_stdio: bool = True,
+) -> Optional[Path]:
+    """Initialize a persistent timestamped ``hms_studio_*.log`` session file in ``%LOCALAPPDATA%\\HMS Studio Suite\\logs``.
+
+    Captures both ``logging`` output and ``stdout``/``stderr`` ``print()`` statements
+    so every studio action, stem split, clean, reglue, and QC run is preserved on disk.
+
+    Args:
+        logs_dir: Optional explicit logs directory (used by isolated self-tests).
+        max_keep: Maximum number of prior ``hms_studio_*.log`` files to retain.
+        attach_stdio: When True, tees ``sys.stdout`` and ``sys.stderr`` into the log file.
+
+    Returns:
+        Resolved ``Path`` to the active session log file, or ``None`` if unavailable.
+    """
+    global ACTIVE_SESSION_LOG_PATH
+    with _SESSION_LOG_LOCK:
+        if logs_dir is None and ACTIVE_SESSION_LOG_PATH and os.path.isfile(ACTIVE_SESSION_LOG_PATH):
+            return Path(ACTIVE_SESSION_LOG_PATH)
+
+        candidates = []
+        if logs_dir is not None and str(logs_dir).strip():
+            candidates.append(Path(str(logs_dir).strip()))
+        else:
+            if _HMS_PATHS.get("logs_dir"):
+                candidates.append(Path(str(_HMS_PATHS["logs_dir"])))
+            local_app = os.environ.get("LOCALAPPDATA", "").strip()
+            if local_app:
+                candidates.append(Path(local_app) / "HMS Studio Suite" / "logs")
+            import tempfile as _tmp
+            candidates.append(Path(_tmp.gettempdir()) / "HMS Studio Suite" / "logs")
+
+        chosen_dir: Optional[Path] = None
+        for cand in candidates:
+            try:
+                cand.mkdir(parents=True, exist_ok=True)
+                probe = cand / f".log_probe_{os.getpid()}.tmp"
+                probe.write_text("ok", encoding="utf-8")
+                probe.unlink()
+                chosen_dir = cand
+                break
+            except OSError:
+                continue
+
+        if chosen_dir is None:
+            return None
+
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        log_path = chosen_dir / f"hms_studio_{stamp}_{os.getpid()}.log"
+        try:
+            fh = log_path.open("a", encoding="utf-8", buffering=1)
+            fh.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] === HMS Unified Studio Suite v{APP_VERSION} Session Log ===\n")
+            fh.flush()
+            io_lock = threading.Lock()
+            if attach_stdio:
+                if not isinstance(sys.stdout, _TeeTextStream):
+                    sys.stdout = _TeeTextStream(sys.stdout, fh, io_lock)  # type: ignore[assignment]
+                if not isinstance(sys.stderr, _TeeTextStream):
+                    sys.stderr = _TeeTextStream(sys.stderr, fh, io_lock)  # type: ignore[assignment]
+
+            root_logger = logging.getLogger()
+            if root_logger.level == logging.NOTSET or root_logger.level > logging.INFO:
+                root_logger.setLevel(logging.INFO)
+            handler = logging.FileHandler(str(log_path), encoding="utf-8")
+            handler.setFormatter(logging.Formatter("[%(asctime)s] [%(levelname)s] %(name)s: %(message)s"))
+            root_logger.addHandler(handler)
+
+            if max_keep > 0:
+                existing_logs = sorted(
+                    chosen_dir.glob("hms_studio_*.log"),
+                    key=lambda p: p.stat().st_mtime,
+                    reverse=True,
+                )
+                for stale in existing_logs[max_keep:]:
+                    try:
+                        if stale.resolve() != log_path.resolve():
+                            stale.unlink()
+                    except OSError:
+                        pass
+
+            if logs_dir is None:
+                ACTIVE_SESSION_LOG_PATH = str(log_path.resolve())
+            return log_path.resolve()
+        except Exception:
+            logger.exception("Failed configuring persistent session log in %s", chosen_dir)
+            return None
 
 
 def _atomic_write_json(target_path: os.PathLike[str] | str, payload: Any) -> Path:
@@ -304,6 +453,7 @@ class HMSWebDawBridge:
                 "lyric_extractor_loaded": self.lyric_extractor is not None,
                 "master_qc_loaded": self.master_qc is not None,
                 "active_song_dir": self.active_song_dir,
+                "session_log_path": ACTIVE_SESSION_LOG_PATH,
                 "vst3_status": {k: bool(v) for k, v in vst3_map.items()},
                 "has_mvsep_token": bool(mv_tok),
                 "has_gemini_key": bool(gm_key),
@@ -424,6 +574,8 @@ class HMSWebDawBridge:
                     vocal_gate_db=vocal_gate_db, bus_weights=bus_weights, vst_overrides=vst_overrides,
                     stem_overrides=stem_overrides,
                 )
+                if mode == "live" and summary.get("dest_song_dir") and os.path.isdir(summary["dest_song_dir"]):
+                    self.active_song_dir = _set_active_song_dir(summary["dest_song_dir"])
                 if mode == "live" and stem_overrides and self.json_mgr and summary.get("dest_song_dir"):
                     self.json_mgr.save_song_mix_json(
                         song_dir=summary["dest_song_dir"],
@@ -436,6 +588,23 @@ class HMSWebDawBridge:
                     )
                 return {"status": "ok", "mode": mode, "summary": summary}
             if mode == "glue_only":
+                norm_glue_dir = os.path.normpath(song_dir) if song_dir else ""
+                if norm_glue_dir and os.path.isdir(norm_glue_dir):
+                    has_bus_dirs = any(
+                        os.path.isdir(os.path.join(norm_glue_dir, b)) for b in ("Vocals", "Rhythm", "Music")
+                    )
+                    if not has_bus_dirs:
+                        base_song = (
+                            self.hms_app._strip_song_dir_suffix(os.path.basename(norm_glue_dir))
+                            if hasattr(self.hms_app, "_strip_song_dir_suffix")
+                            else os.path.basename(norm_glue_dir)
+                        )
+                        sibling_cleaned = os.path.join(os.path.dirname(norm_glue_dir), f"{base_song}_Cleaned")
+                        if os.path.isdir(sibling_cleaned) and any(
+                            os.path.isdir(os.path.join(sibling_cleaned, b)) for b in ("Vocals", "Rhythm", "Music")
+                        ):
+                            song_dir = sibling_cleaned
+                            self.active_song_dir = _set_active_song_dir(sibling_cleaned)
                 if stem_overrides and self.json_mgr:
                     self.json_mgr.save_song_mix_json(
                         song_dir=song_dir,
@@ -455,6 +624,7 @@ class HMSWebDawBridge:
                         vocal_gate_db=vocal_gate_db,
                         vst_overrides=vst_overrides,
                         stem_overrides=stem_overrides,
+                        write_glued_buses=False,
                     ),
                 }
             if mode == "rollback":
@@ -695,6 +865,9 @@ def ensure_local_rest_server_running(host="127.0.0.1", port=8765):
 
 
 def launch_hms_web_daw_desktop(html_path=None, width=1520, height=920, ui_mode="v2"):
+    session_log = configure_persistent_session_logging()
+    if session_log:
+        print(f"[INFO] Persistent session log active -> {session_log}")
     bridge = get_shared_bridge()
     ensure_local_rest_server_running(port=8765)
     resolved_html = resolve_ui_html(mode=ui_mode, override_path=html_path)
@@ -819,8 +992,13 @@ def _install_threadsafe_windows_pickers():
             return {"status": "error", "ok": False, "path": "", "file_path": "", "message": err}
 
     def _threadsafe_browse_folder(self, *args, **kwargs):
-        title = args[0] if args and isinstance(args[0], str) else kwargs.get("title", "Select Song Stem Folder")
-        initial_dir = kwargs.get("initial_dir") or (args[1] if len(args) > 1 else None)
+        first_arg = args[0] if args else None
+        if isinstance(first_arg, dict):
+            title = str(first_arg.get("title") or kwargs.get("title") or "Select Song Stem Folder")
+            initial_dir = first_arg.get("initial_dir") or kwargs.get("initial_dir")
+        else:
+            title = first_arg if isinstance(first_arg, str) else kwargs.get("title", "Select Song Stem Folder")
+            initial_dir = kwargs.get("initial_dir") or (args[1] if len(args) > 1 else None)
         selected = ""
         try:
             win = getattr(self, "_window", None)
@@ -842,7 +1020,7 @@ def _install_threadsafe_windows_pickers():
 
             norm_dir = _os.path.normpath(selected)
             low_title = str(title or "").lower()
-            is_export_root = any(tok in low_title for tok in ("destination root", "export root", "dest root"))
+            is_export_root = any(tok in low_title for tok in ("destination root", "export root", "dest root", "stem output", "output folder", "colab", "bridge folder"))
             if not is_export_root:
                 self.active_song_dir = _set_active_song_dir(norm_dir)
             saved_mix = None
@@ -1798,6 +1976,14 @@ def _attach_verify_api_keys_to_bridge():
         """Inspect a song directory to detect raw stems, cleaned stems, master WAV, and saved JSON."""
         import os as _os
         try:
+            if isinstance(folder_path, dict):
+                folder_path = (
+                    folder_path.get("song_dir")
+                    or folder_path.get("folder")
+                    or folder_path.get("folder_path")
+                    or folder_path.get("path")
+                    or ""
+                )
             target = str(folder_path or self.active_song_dir or ACTIVE_SONG_DIR or "").strip()
             if not target or not _os.path.isdir(target):
                 return {"status": "error", "message": "Select a valid song folder first."}
@@ -2140,6 +2326,34 @@ def _attach_unified_stem_console_to_bridge():
             return {"status": "error", "providers": {}, "message": "hms_stem_engine.py is not loaded."}
         return {"status": "ok", "providers": self.mp_mod.get_available_separation_providers()}
 
+    def _resolve_split_source_file(payload):
+        raw_source = str(
+            payload.get("source_file")
+            or payload.get("audio_path")
+            or payload.get("file_path")
+            or payload.get("song_file_path")
+            or ""
+        ).strip().strip('"').strip("'")
+        if not raw_source:
+            return "", "Missing source audio file path. Pick an audio file first."
+        resolved = os.path.abspath(raw_source)
+        if not os.path.isfile(resolved):
+            return "", f"Audio source file not found: {resolved}"
+        return resolved, ""
+
+    def _normalize_split_engine_mode(raw_mode):
+        mode = str(raw_mode or "mvsep_cloud").strip().lower()
+        alias_map = {
+            "mvsep": "mvsep_cloud",
+            "cloud": "mvsep_cloud",
+            "colab": "colab_drive_bridge",
+            "colab_bridge": "colab_drive_bridge",
+            "local": "local_offline",
+            "offline": "local_offline",
+            "auto": "auto_fallback",
+        }
+        return alias_map.get(mode, mode)
+
     def get_unified_stem_status(self):
         if not self.mp_mod:
             return {"status": "error", "running": False, "message": "hms_stem_engine.py is not loaded."}
@@ -2149,6 +2363,26 @@ def _attach_unified_stem_console_to_bridge():
         state["active_song_dir"] = ACTIVE_SONG_DIR
         state["post_action_running"] = bool(getattr(self, "_stem_post_action_running", False))
         state["post_action_error"] = str(getattr(self, "_stem_post_action_error", ""))
+        cur_pass = int(state.get("current_pass_index") or 0)
+        tot_pass = int(state.get("total_passes") or 0)
+        running = bool(state.get("running"))
+        err_msg = str(state.get("error") or "").strip()
+        if running:
+            pct = int(round(((max(1, cur_pass) - 0.5) / max(1, tot_pass)) * 100)) if tot_pass > 0 else 10
+            pct = max(5, min(95, pct))
+        elif err_msg:
+            pct = 0
+        elif tot_pass > 0 and state.get("song_workspace_dir"):
+            pct = 100
+        else:
+            pct = 0
+        state["percent"] = pct
+        state["output_dir"] = str(state.get("song_workspace_dir") or "")
+        state["message"] = (
+            f"Error: {err_msg}"
+            if err_msg
+            else (str(state.get("current_pass_label") or "").strip() or ("Working..." if running else "Idle"))
+        )
         if hasattr(self.mp_mod, "get_available_separation_providers"):
             state["providers"] = self.mp_mod.get_available_separation_providers()
         return state
@@ -2158,10 +2392,10 @@ def _attach_unified_stem_console_to_bridge():
             if isinstance(payload, str):
                 payload = _json.loads(payload)
             payload = dict(payload or {})
-            source = os.path.abspath(str(payload.get("source_file") or "").strip())
-            if not os.path.isfile(source):
-                return {"status": "error", "message": f"Audio source file not found: {source}"}
-            engine_mode = str(payload.get("engine_mode") or "mvsep_cloud").strip().lower()
+            source, source_err = _resolve_split_source_file(payload)
+            if source_err:
+                return {"status": "error", "message": source_err}
+            engine_mode = _normalize_split_engine_mode(payload.get("engine_mode"))
             if engine_mode == "colab_drive_bridge":
                 return self.run_colab_drive_split(payload)
             selected = _engine.normalize_selected_stems(payload.get("selected_stems"))
@@ -2175,9 +2409,9 @@ def _attach_unified_stem_console_to_bridge():
             if not plan.get("ok"):
                 return {"status": "error", "message": plan.get("reason", "Invalid stem plan.")}
             api_token = str(payload.get("api_token") or _engine.read_mvsep_api_token()).strip()
-            destination = os.path.abspath(
-                str(payload.get("dest_dir") or _engine.default_destination_dir(source)).strip()
-            )
+            raw_dest = str(payload.get("dest_dir") or "").strip().strip('"').strip("'")
+            straight_dest_path, raw_stems_path = _engine.resolve_raw_stems_subdir(raw_dest, source)
+            destination = str(raw_stems_path)
             action = str(payload.get("post_action") or "split_only").strip().lower()
             if action not in {"split_only", "autotune", "live", "glue_only", "live_glue"}:
                 return {"status": "error", "message": f"Unsupported post-split action: {action}"}
@@ -2244,6 +2478,7 @@ def _attach_unified_stem_console_to_bridge():
 
             _threading.Thread(target=finish_action, daemon=True).start()
             result["dest_dir"] = destination
+            result["straight_dest_dir"] = str(straight_dest_path)
             return result
         except Exception:
             err = _traceback.format_exc()
@@ -2269,7 +2504,7 @@ def _attach_unified_stem_console_to_bridge():
         except Exception:
             return {"status": "error", "message": _traceback.format_exc()}
 
-    def cancel_stem_split(self):
+    def cancel_stem_split(self, _payload=None):
         if not self.mp_mod:
             return {"status": "error", "message": "hms_stem_engine.py is not loaded."}
         return self.mp_mod.SHARED_MULTIPASS_RUNNER.cancel()
@@ -2306,6 +2541,7 @@ def _attach_unified_stem_console_to_bridge():
                 notebook_url=payload.get("notebook_url"),
                 split_mode=payload.get("split_mode"),
                 sample_rate=payload.get("sample_rate"),
+                bit_depth=payload.get("bit_depth"),
                 open_notebook_on_split=payload.get("open_notebook_on_split"),
                 config_path=payload.get("config_path"),
                 log_callback=self._push_ui_log,
@@ -2318,11 +2554,15 @@ def _attach_unified_stem_console_to_bridge():
 
     def browse_colab_bridge_dir(self, initial_dir=None):
         """Open native Windows folder picker for the Google Drive HMS_Audio bridge root."""
+        if isinstance(initial_dir, dict):
+            initial_dir = initial_dir.get("initial_dir")
         return self.browse_folder("Select Google Drive HMS_Audio Bridge Folder", initial_dir=initial_dir)
 
     def open_colab_notebook(self, notebook_url=None):
         """Open the configured Colab notebook URL in the user's default browser."""
         try:
+            if isinstance(notebook_url, dict):
+                notebook_url = notebook_url.get("notebook_url")
             cfg = _engine.load_colab_bridge_config()
             url = str(notebook_url or cfg.get("notebook_url") or _engine.COLAB_NOTEBOOK_DEFAULT_URL).strip()
             if not (url.startswith("https://") or url.startswith("http://")):
@@ -2341,9 +2581,9 @@ def _attach_unified_stem_console_to_bridge():
             if isinstance(payload, str):
                 payload = _json.loads(payload)
             payload = dict(payload or {})
-            source = os.path.abspath(str(payload.get("source_file") or "").strip())
-            if not os.path.isfile(source):
-                return {"status": "error", "message": f"Audio source file not found: {source}"}
+            source, source_err = _resolve_split_source_file(payload)
+            if source_err:
+                return {"status": "error", "message": source_err}
 
             cfg_override = payload.get("config_path")
             saved_cfg = _engine.load_colab_bridge_config(config_path=cfg_override)
@@ -2351,6 +2591,7 @@ def _attach_unified_stem_console_to_bridge():
             notebook_url = str(payload.get("notebook_url") or saved_cfg["notebook_url"]).strip()
             split_mode = str(payload.get("split_mode") or saved_cfg["split_mode"]).strip()
             sample_rate = int(payload.get("sample_rate") or saved_cfg["sample_rate"])
+            bit_depth = int(payload.get("bit_depth") or saved_cfg.get("bit_depth", _engine.COLAB_DEFAULT_BIT_DEPTH))
             open_notebook = bool(
                 payload["open_notebook"]
                 if "open_notebook" in payload
@@ -2363,6 +2604,7 @@ def _attach_unified_stem_console_to_bridge():
                     notebook_url=notebook_url,
                     split_mode=split_mode,
                     sample_rate=sample_rate,
+                    bit_depth=bit_depth,
                     open_notebook_on_split=open_notebook,
                     config_path=cfg_override,
                     log_callback=self._push_ui_log,
@@ -2370,9 +2612,9 @@ def _attach_unified_stem_console_to_bridge():
                 if save_res.get("status") != "ok":
                     self._push_ui_log(f"[INFO] Colab config persistence skipped: {save_res.get('message', '')}")
 
-            destination = os.path.abspath(
-                str(payload.get("dest_dir") or _engine.default_destination_dir(source)).strip()
-            )
+            raw_dest = str(payload.get("dest_dir") or "").strip().strip('"').strip("'")
+            straight_dest_path, raw_stems_path = _engine.resolve_raw_stems_subdir(raw_dest, source)
+            destination = str(raw_stems_path)
             action = str(payload.get("post_action") or "split_only").strip().lower()
             if action not in {"split_only", "autotune", "live", "glue_only", "live_glue"}:
                 return {"status": "error", "message": f"Unsupported post-split action: {action}"}
@@ -2383,13 +2625,15 @@ def _attach_unified_stem_console_to_bridge():
             result = runner.start_colab_bridge_split(
                 song_file_path=source,
                 bridge_root=bridge_root,
-                local_dest_dir=destination,
+                local_dest_dir=str(straight_dest_path),
                 split_mode=split_mode,
                 sample_rate=sample_rate,
+                bit_depth=bit_depth,
                 notebook_url=notebook_url,
                 open_notebook=open_notebook,
                 poll_interval_seconds=float(payload.get("poll_interval_seconds", _engine.COLAB_POLL_INTERVAL_SECONDS)),
                 timeout_seconds=float(payload.get("timeout_seconds", _engine.COLAB_MAX_POLL_SECONDS)),
+                done_wait_seconds=float(payload.get("done_wait_seconds", 3.0)),
             )
             if result.get("status") != "ok":
                 self._stem_post_action_running = False
@@ -2450,6 +2694,7 @@ def _attach_unified_stem_console_to_bridge():
 
             _threading.Thread(target=_finish_colab_action, daemon=True).start()
             result["dest_dir"] = result.get("local_dest_dir") or destination
+            result["straight_dest_dir"] = result.get("straight_dest_dir") or str(straight_dest_path)
             return result
         except Exception:
             err = _traceback.format_exc()
@@ -2518,12 +2763,49 @@ def run_selftest() -> bool:
 
             source_audio = stem_path / "source.wav"
             source_audio.write_bytes(b"RIFF-test")
+            empty_split = b.run_unified_stem_split({})
+            assert empty_split.get("status") == "error" and "missing source audio file" in empty_split.get("message", "").lower(), empty_split
+            empty_colab = b.run_colab_drive_split({})
+            assert empty_colab.get("status") == "error" and "missing source audio file" in empty_colab.get("message", "").lower(), empty_colab
+            alias_plan = b.run_unified_stem_split({
+                "audio_path": f'"{source_audio}"',
+                "selected_stems": ["lead_backing"],
+                "free_tier_safe": True,
+            })
+            assert alias_plan.get("status") == "error" and "unverified" in alias_plan.get("message", "").lower(), alias_plan
             lead_plan = b.run_unified_stem_split({
                 "source_file": str(source_audio),
                 "selected_stems": ["lead_backing"],
                 "free_tier_safe": True,
             })
             assert lead_plan.get("status") == "error" and "unverified" in lead_plan.get("message", "").lower()
+            st_snap = b.get_unified_stem_status()
+            assert "percent" in st_snap and "output_dir" in st_snap and "message" in st_snap, st_snap
+            assert b.cancel_stem_split({}).get("status") == "ok"
+            insp_dict = b.get_song_inspection({"song_dir": stem_dir})
+            assert insp_dict.get("status") == "ok" and insp_dict.get("raw_stem_count", 0) >= 1, insp_dict
+
+            # Persistent session log verification in isolated temp directory
+            iso_logs = stem_path / "session_logs"
+            orig_stdout, orig_stderr = sys.stdout, sys.stderr
+            root_lgr = logging.getLogger()
+            handlers_before = list(root_lgr.handlers)
+            try:
+                created_log = configure_persistent_session_logging(logs_dir=iso_logs, max_keep=5, attach_stdio=True)
+                assert created_log is not None and created_log.is_file(), created_log
+                print("[INFO] selftest persistent log check")
+                sys.stdout.flush()
+                log_text = created_log.read_text(encoding="utf-8")
+                assert "selftest persistent log check" in log_text, log_text
+            finally:
+                sys.stdout, sys.stderr = orig_stdout, orig_stderr
+                for h in list(root_lgr.handlers):
+                    if h not in handlers_before:
+                        root_lgr.removeHandler(h)
+                        try:
+                            h.close()
+                        except Exception:
+                            pass
 
             plan_ok = b.plan_free_tier_stems({"selected_stems": ["Vocals", "Guitar"], "quality_mode": "fast", "output_format": 1})
             assert plan_ok.get("status") == "ok" and len(plan_ok.get("passes", [])) == 1
