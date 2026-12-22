@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 HMS_REPO_DIR = str(Path(__file__).resolve().parent)
-APP_VERSION = "2.0.1"
+APP_VERSION = "2.0.2"
 APP_NAME = "HMS Unified Studio Suite"
 APP_EXE_BASENAME = "HMS_Studio_Suite"
 CURRENT_UI_HTML_NAME = "337_west_hms_unified_studio_web_daw_v1.4.html"

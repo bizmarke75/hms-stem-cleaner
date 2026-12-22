@@ -1,5 +1,9 @@
 # Changelog — HMS Unified Studio Suite
 
+## [2.0.2] - 2026-12-22
+### Fixed
+- **Windows 8.3 Short-Path Normalization (`hms_stem_engine.py`):** Called `.resolve()` inside `resolve_raw_stems_subdir()` so destination paths match canonical long paths on Windows CI runners (`RUNNER~1` → `runneradmin`).
+
 ## [2.0.1] - 2026-12-22
 ### Added
 - **Studio v2 Colab Drive Bridge Controls (`hms_studio_v2.html`, `hms_stem_engine.py`, `hms_web_daw_launcher.py`):** Added **Colab Split Mode** (Single-Pass BS-Roformer-SW 6 Stems, 2-Pass Pro `htdemucs_ft` 4-Stem, and 2-Pass Pro `htdemucs_6s` 6-Stem), **Sample Rate** (`44.1 kHz` / `48.0 kHz`), **WAV Bit Depth** (`16-bit` / `24-bit` / `32-bit Float (Max)`), **Browse Drive**, **Auto-Open Colab**, and **Save Settings** to Studio v2 (plus `bit_depth` parity in Classic v1.8), persisted in config and written to `<song>_job_request.json`.

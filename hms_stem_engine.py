@@ -376,7 +376,7 @@ def resolve_raw_stems_subdir(
     song_name = _sanitize_song_folder_stem(source.stem)
     raw_dest_text = str(dest_dir or "").strip().strip('"').strip("'")
     if raw_dest_text:
-        base_dest = Path(os.path.abspath(raw_dest_text))
+        base_dest = Path(os.path.abspath(raw_dest_text)).resolve()
         lower_name = base_dest.name.lower()
         song_lower = song_name.lower()
         if lower_name in (f"{song_lower}_stems", f"{song_lower}_raw_stems"):
