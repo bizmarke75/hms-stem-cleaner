@@ -1,5 +1,23 @@
 # Changelog — HMS Unified Studio Suite
 
+## [Unreleased — Track 6 & HMS Studio v2] - 2026-12-21
+### Added
+- **HMS Studio v2 Streamlined UI (`hms_studio_v2.html`):** Built a clean, focused default Web-DAW UI (~820 lines vs. ~10,900 lines in Classic v1.8) with unified **Sound Profiles** (setting both cleanup mix style and 5-band Master EQ), an honest A/B deck with a single **Live EQ Preview (`OFF` / `ON`)** toggle that auto-disables when a baked master loads into Slot B, 1-click **Match Reference (Slot A)** (LUFS + 5-band EQ), default Auto-Target LUFS (`-14.5 LUFS`), inline **Master QC Gate** scorecard, collapsible Pro Mixer / Per-Stem drawer, modal API Vault, and a 1-click **Classic v1.8** switcher (`--classic` / `GET /classic`).
+- **Track 6 — 5-Band Master Finishing EQ, Genre Presets & Reference Spectral Matcher (`hms_dsp_v15_core.py`, `hms_stem_cleaner_app.py`, `hms_mix_json_manager.py`, `hms_gemini_studio.py`):** Added exact RBJ Audio EQ Cookbook biquads (`65 Hz` Low Shelf, `280 Hz` Mud, `2.2 kHz` Presence, `5.0 kHz` Bite, `11 kHz` Air Shelf, `1 kHz` Warm↔Bright Tone Tilt) matching Web Audio `BiquadFilterNode` 1-to-1, 6 genre presets, loudness-invariant 5-band Reference WAV EQ matching (`GET /api/eq/presets`, `POST /api/eq/match-reference`), live Web Audio EQ preview, and Studio-clamped Gemini EQ recommendations.
+- **Fast Re-Master Pre-EQ RAM Cache (`hms_stem_cleaner_app.py`):** Eliminated duplicate `*_GLUED.wav` disk writes inside `render_master_mixdown()` and added a thread-safe `_PRE_EQ_MASTER_CACHE` keyed on stem mtimes, bus weights, and pre-EQ settings so EQ/LUFS/Ceiling-only passes finish in ~3–5s instead of ~84s.
+- **Source Mode Windows Launcher (`Launch_HMS_Source.bat`):** Added portable Windows `.bat` launcher with WebView2 dark-lock guard, automatic `.venv`/Python detection, and `--chrome` option.
+- **Automated Regression Suites (`test_track6_master_eq.py`, `test_v2_studio_ui_and_fast_remaster.py`):** Added 10 new integration tests covering RBJ Master EQ, reference matching, Fast Re-Master cache hit/invalidation, v2/Classic routing, flattened telemetry, and balanced per-bus stem scanning.
+
+### Fixed
+- **Gemini Fail-Fast Retry/Timeout Optimization (`hms_gemini_studio.py`, `hms_web_daw_launcher.py`):** Configured `google-genai` client defaults to `timeout_ms=25_000` and `retry_options={"attempts": 1}` (`max_retries=0`) to eliminate 90–300s silent stalls on `429`/`503` responses, defaulted connection verification to `GEMINI_FAST_FREE_TIER_MODELS` to avoid burning `gemini-4-hydrogen` 20 RPD quota, and forwarded live status logs to the UI console.
+- **Master QC Gate UI Population (`hms_studio_v2.html`):** Fixed `runMasterQcFromStudio()` to parse the actual `hms_master_qc.py` JSON schema (`average_score_5`, `tracks[0].release_score_5`, `tracks[0].primary_fix_bus`, `tracks[0].checks`, `tracks[0].reasons`, `sources[0]`) and surface a color-coded inline QC scorecard directly on Tab 1 as well as Tab 3.
+- **Flattened WAV Telemetry (`hms_web_daw_launcher.py`, `hms_studio_v2.html`):** Flattened `analyze_wav_lufs()` top-level keys (`lufs_integrated`, `peak_dbfs`, `bpm`, `spectral_centroid_hz`, `stereo_width_pct`, `phase_correlation`, `low/mid/high_energy_pct`) while preserving nested `metrics`.
+- **Per-Bus Stem Scan Balance (`hms_gemini_tuner.py`):** Replaced the flat alphabetical 18-WAV scan cap with a per-bus cap (6 WAVs per bus) and `*_CLEAN.wav` priority over raw siblings so `Vocals/`, `Rhythm/`, and `Music/` are always represented on cleaned song folders.
+- **CI & Packaging Parity (`.github/workflows/ci.yml`, `HMS_Studio_Suite.spec`, `fix_v1_4_html_and_rebuild.py`):** Bundled `hms_studio_v2.html` alongside Classic v1.8 and extended CI JS syntax validation to both HTML files.
+
+### Verified
+- **33/33** unit tests passed (`test_v2_studio_ui_and_fast_remaster.py`, `test_track6_master_eq.py`, `test_track5_colab_and_lufs.py`, `test_track4_stem_consolidation.py`), all module `--selftest` gates passed, `node --check` passed on both HTML files (0 JS errors), and live browser + `gemini-decision-2` QC & Telemetry verification passed on `Signal_lost_554_Stems_Cleaned`.
+
 ## [1.8.0] - 2026-12-18
 ### Added
 - **Free-Tier Gemini 4 Studio Mix Coach & Real Tab 3 Advisor (`hms_gemini_studio.py`):** Replaced the hardcoded Tab 3 stub in `337_west_hms_unified_studio_web_daw_v1.4.html` with an official `google-genai` (`>=3.0.0`) Interactions API engine supporting multimodal 12s 16 kHz audio listening, live engineering diagnostics, Suno v6 Custom Mode style tags, 1-click **Apply Suggested Mix Levers** (clamped to HMS studio bounds), stateful multi-turn coaching via `previous_interaction_id`, atomic `<Song>_GEMINI_ADVISOR_REPORT.json` saving, and offline local DSP fallback.

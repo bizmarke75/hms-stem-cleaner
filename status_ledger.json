@@ -14,8 +14,8 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.7.0",
-        "git": "Synced"
+        "exe": "Stale",
+        "git": "Unpushed"
       }
     },
     {
@@ -29,7 +29,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.7.0",
+        "exe": "Stale",
         "git": "Synced"
       }
     },
@@ -44,8 +44,8 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.7.0",
-        "git": "Synced"
+        "exe": "Stale",
+        "git": "Unpushed"
       }
     },
     {
@@ -60,8 +60,8 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.7.0",
-        "git": "Synced"
+        "exe": "Stale, v1.7.0",
+        "git": "Unpushed, Synced"
       }
     },
     {
@@ -77,7 +77,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK, patch_web_daw_free_tier_ui.py:MISSING/0B, graft_telemetry_tab_v14.py:MISSING/0B",
-        "exe": "v1.7.0, N/A",
+        "exe": "BundledOnly, N/A",
         "git": "Synced, MISSING"
       }
     },
@@ -127,7 +127,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.7.0",
+        "exe": "v1.7.0, BundledOnly",
         "git": "Synced"
       }
     },
@@ -144,7 +144,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.7.0",
+        "exe": "v1.7.0, BundledOnly",
         "git": "Synced"
       }
     },
@@ -160,7 +160,7 @@
       "updated_at": "2026-12-02 19:07",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.7.0",
+        "exe": "BundledOnly, v1.7.0",
         "git": "Synced"
       }
     },
@@ -176,7 +176,7 @@
       "updated_at": "2026-12-03 02:44",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.7.0",
+        "exe": "Stale, v1.7.0",
         "git": "Synced"
       }
     },
@@ -192,8 +192,8 @@
       "updated_at": "2026-12-03 02:44",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.7.0",
-        "git": "Synced"
+        "exe": "Stale",
+        "git": "Unpushed"
       }
     },
     {
@@ -210,8 +210,8 @@
       "updated_at": "2026-12-03 02:44",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.7.0",
-        "git": "Synced"
+        "exe": "Stale, BundledOnly",
+        "git": "Unpushed, Synced"
       }
     },
     {
@@ -229,8 +229,8 @@
       "updated_at": "2026-12-08 22:05",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.7.0",
-        "git": "Synced"
+        "exe": "Stale, BundledOnly, v1.7.0",
+        "git": "Unpushed, Synced"
       }
     },
     {
@@ -245,7 +245,7 @@
       "updated_at": "2026-12-08 22:05",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.7.0",
+        "exe": "BundledOnly, v1.7.0",
         "git": "Synced"
       }
     },
@@ -263,8 +263,8 @@
       "updated_at": "2026-12-08 22:05",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.7.0",
-        "git": "Synced"
+        "exe": "Stale, BundledOnly",
+        "git": "Synced, Unpushed, Uncommitted"
       }
     },
     {
@@ -287,8 +287,8 @@
       "updated_at": "2026-12-10 20:11",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.7.0",
-        "git": "Synced"
+        "exe": "v1.7.0, Stale, BundledOnly",
+        "git": "Synced, Unpushed, Uncommitted"
       }
     },
     {
@@ -305,8 +305,8 @@
       "updated_at": "2026-12-11 12:42",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.7.0",
-        "git": "Synced"
+        "exe": "v1.7.0, Stale",
+        "git": "Synced, Unpushed"
       }
     },
     {
@@ -328,8 +328,8 @@
       "updated_at": "2026-12-11 19:20",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.7.0",
-        "git": "Synced"
+        "exe": "v1.7.0, Stale, BundledOnly",
+        "git": "Synced, Unpushed"
       }
     },
     {
@@ -349,12 +349,12 @@
         "requirements.txt"
       ],
       "description": "v1.8.0 Free-Tier Gemini 4 Studio Suite: google-genai Interactions API Mix Coach & Advisor, synced Tab 1/Tab 3 Fast (gemini-3.5-flash-lite) / Deep (gemini-4-hydrogen) selector, Vocal Stem Lyric & Timing Extractor (gemini-transcribe-1 -> LRC/SRT/REAPER CSV), and Automated Master & EP Batch QC Gate (gemini-decision-2)",
-      "status": "VERIFIED",
-      "updated_at": "2026-12-18 16:00",
+      "status": "PUSHED",
+      "updated_at": "2026-12-21 23:59",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.8.0-pending-build",
-        "git": "Pending Push"
+        "exe": "Stale, BundledOnly",
+        "git": "Synced, Unpushed, Untracked"
       }
     },
     {
@@ -366,12 +366,74 @@
         "hms_gemini_tuner.py"
       ],
       "description": "v1.8.0 Chrome Web-DAW REST fallback for native Browse pickers (/api/browse_folder, /api/browse_song), thinking_level=low & JSON-mode latency optimization, and deep WAV folder walk guard",
-      "status": "VERIFIED",
-      "updated_at": "2026-12-18 16:00",
+      "status": "PUSHED",
+      "updated_at": "2026-12-21 23:59",
       "live_sync": {
         "source": "OK",
-        "exe": "v1.8.0-pending-build",
-        "git": "Pending Push"
+        "exe": "BundledOnly, Stale",
+        "git": "Synced, Unpushed"
+      }
+    },
+    {
+      "id": "UPG-190-01",
+      "category": "UPGRADE",
+      "modules": [
+        "hms_dsp_v15_core.py",
+        "hms_stem_cleaner_app.py",
+        "hms_mix_json_manager.py",
+        "hms_web_daw_launcher.py",
+        "hms_ai_api_bridge.py",
+        "hms_gemini_studio.py",
+        "337_west_hms_unified_studio_web_daw_v1.4.html",
+        "test_track6_master_eq.py"
+      ],
+      "description": "Track 6 Master Finishing EQ: exact RBJ 5-band EQ + Tone Tilt, 6 genre tone presets, loudness-invariant Reference WAV EQ Match, live Web Audio preview, Auto-A/B handoff, and Gemini EQ recommendations",
+      "status": "PUSHED",
+      "updated_at": "2026-12-21 23:59",
+      "live_sync": {
+        "source": "OK",
+        "exe": "Stale, BundledOnly",
+        "git": "Synced, Unpushed"
+      }
+    },
+    {
+      "id": "UPG-200-01",
+      "category": "UPGRADE",
+      "modules": [
+        "hms_studio_v2.html",
+        "hms_stem_cleaner_app.py",
+        "hms_web_daw_launcher.py",
+        "hms_ai_api_bridge.py",
+        "Launch_HMS_Source.bat",
+        "HMS_Studio_Suite.spec",
+        "fix_v1_4_html_and_rebuild.py",
+        "test_v2_studio_ui_and_fast_remaster.py"
+      ],
+      "description": "HMS Studio v2 Clean Default UI (with 1-click Classic v1.8 fallback), unified Sound Profiles, -14.5 LUFS Auto-Target default, 1-click Match Reference (Slot A), honest Live EQ Preview auto-OFF on Slot B render, Fast Re-Master Pre-EQ RAM Cache (~3-5s), and Launch_HMS_Source.bat",
+      "status": "VERIFIED",
+      "updated_at": "2026-12-21 23:59",
+      "live_sync": {
+        "source": "OK",
+        "exe": "BundledOnly, Stale",
+        "git": "Unpushed, Synced, Untracked"
+      }
+    },
+    {
+      "id": "FIX-200-01",
+      "category": "REPAIR",
+      "modules": [
+        "hms_gemini_studio.py",
+        "hms_studio_v2.html",
+        "hms_web_daw_launcher.py",
+        "hms_gemini_tuner.py"
+      ],
+      "description": "Gemini fail-fast 25s timeout / 0 SDK retries, Master QC Gate UI schema fix + inline Tab 1 scorecard, flattened analyze_wav_lufs() telemetry keys, and balanced per-bus *_CLEAN.wav stem scan",
+      "status": "VERIFIED",
+      "updated_at": "2026-12-21 23:59",
+      "live_sync": {
+        "source": "OK",
+        "exe": "Stale, BundledOnly",
+        "git": "Synced, Unpushed"
       }
     }
   ]

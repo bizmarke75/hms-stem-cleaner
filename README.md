@@ -14,10 +14,10 @@ The application does not replace a full DAW: its browser A/B audition DSP is a l
 ## What This Suite Does
 1. **Splits full songs into stems** directly inside the unified Web-DAW Stem Separation Console via MVSep Cloud (Free-Tier Safe sequential passes), the **HMS_Audio Colab Drive Bridge (T4 GPU)** watch folder (`G:\My Drive\HMS_Audio` -> atomic local `C:\` handoff), or optional local offline `audio-separator` fallback, with shared `active_song_dir` syncing.
 2. **Cleans and mixes stems** with optional TDR Nova, MJUCjr, and CHOWTapeModel VST3 plug-ins plus native Pedalboard DSP fallbacks. Per-stem controls include mute, solo, gain, pan, width, HPF, and LPF.
-3. **Renders Vocals, Rhythm, and Music buses** with adaptive vocal riding, de-essing, Sub-Bass Mono/Weight, optional in-memory **Auto-Target LUFS** (with one-click **Match Slot A LUFS**), and 4x true-peak limiting, then exports 24-bit WAV, 24-bit FLAC, or 320 kbps MP3 masters.
+3. **Shapes and masters tracks fast** with **HMS Studio v2** (`hms_studio_v2.html`, default UI with a 1-click **Classic v1.8** switch): unified **Sound Profiles** (combining cleanup mix style + 5-band RBJ Master Finishing EQ & Warm/Bright Tone Tilt), **1-Click Match Reference (Slot A)** (matching both Target LUFS and 5-band EQ), adaptive vocal riding, de-essing, Sub-Bass Mono/Weight, in-memory **Auto-Target LUFS** (default `-14.5 LUFS` in Studio v2), a **Fast Re-Master RAM Cache** (~3–5s EQ/LUFS/Ceiling re-renders without re-reading stems or re-running VST3 glue), and 4x true-peak limiting to 24-bit WAV, 24-bit FLAC, or 320 kbps MP3 masters.
 4. **Masters multi-song EPs in batch** with matched ITU-R BS.1770-4 integrated loudness (LUFS), 4x True-Peak limiting, multi-format Pedalboard export, and an atomic `EP_BATCH_MANIFEST.json`.
-5. **Auditions and checks results** with A/B file slots, sample-aligned RAW-minus-CLEAN null-diff audition, stereo waveform monitoring, and telemetry that can use slot A as the baseline for comparison against B.
-6. **Analyzes, coaches, transcribes, and QCs tracks with the Free-Tier Gemini 4 Studio Suite** (`google-genai` Interactions & Decisions APIs): live multimodal Mix Advisor & Suno v6 Tag Architect with 1-click **Apply Suggested Mix Levers**, stateful multi-turn Mix Coach (`previous_interaction_id`), synced **Fast (`gemini-3.5-flash-lite`) / Deep (`gemini-4-hydrogen`)** selector across Tab 1 & Tab 3, **Vocal Stem Lyric & Timing Extractor** (`gemini-transcribe-1` → `.lrc`, `.srt`, and REAPER Regions `.csv`), and **Automated Master & EP Batch QC Gate** (`gemini-decision-2`, 0 output tokens, `PASS`/`REVIEW`/`FAIL` badges + `EP_BATCH_MANIFEST.json` enrichment).
+5. **Auditions and checks results honestly** with an A/B deck featuring a single **Live EQ Preview (`OFF` / `ON`)** toggle that **automatically turns OFF** when a freshly rendered master loads into Slot B (preventing double-EQ), sample-aligned RAW-minus-CLEAN null-diff audition, stereo waveform monitoring, and full Python WAV telemetry (Integrated LUFS, Peak, BPM, Spectral Centroid, Stereo Width, Phase Correlation).
+6. **Analyzes, coaches, transcribes, and QCs tracks with the Free-Tier Gemini 4 Studio Suite** (`google-genai` Interactions & Decisions APIs with fail-fast 25s timeouts and balanced per-bus `*_CLEAN.wav` scanning): live multimodal Mix Advisor & Suno v6 Tag Architect with 1-click **Apply AI Mix & EQ**, stateful multi-turn Mix Coach (`previous_interaction_id`), synced **Fast (`gemini-3.5-flash-lite`) / Deep (`gemini-4-hydrogen`)** selector, **Vocal Stem Lyric & Timing Extractor** (`gemini-transcribe-1` → `.lrc`, `.srt`, and REAPER Regions `.csv`), and **Automated Master & EP Batch QC Gate** (`gemini-decision-2`, 0 output tokens, inline `PASS`/`REVIEW`/`FAIL` scorecards + `EP_BATCH_MANIFEST.json` enrichment).
 
 ---
 
@@ -36,10 +36,13 @@ The application does not replace a full DAW: its browser A/B audition DSP is a l
 ### Option B: Run From Source (Python 3.11+ on Windows)
 ```powershell
 pip install -r requirements.txt
-python.exe hms_web_daw_launcher.py          # Current v1.8.0 WebView2 desktop UI
-python.exe launch_chrome_web_daw.py         # Same canonical v1.8.0 UI in Chrome via :8765
+.\Launch_HMS_Source.bat                     # Recommended 1-click Source Mode launcher (WebView2)
+.\Launch_HMS_Source.bat --chrome            # Open the same live Studio v2 UI in Chrome (:8765)
+python.exe hms_web_daw_launcher.py          # HMS Studio v2 desktop UI (default)
+python.exe hms_web_daw_launcher.py --classic # Launch Classic v1.8 desktop UI directly
+python.exe launch_chrome_web_daw.py         # Chrome Web-DAW via canonical :8765 server
 ```
-Both launchers now serve the single canonical `337_west_hms_unified_studio_web_daw_v1.4.html` UI and share the unified `:8765` REST/bridge backend.
+Both launchers serve **HMS Studio v2** (`hms_studio_v2.html`) by default at `/` (with a 1-click **Classic v1.8** switch in the header and `/classic` route for `337_west_hms_unified_studio_web_daw_v1.4.html`) on the unified `:8765` REST/bridge backend.
 
 ### Build the Portable App and Installer
 The portable build is a folder-based **PyInstaller `--onedir`** app; distribute the entire `dist\HMS_Studio_Suite` folder (or zip it), not only the `.exe`. To build both artifacts on Windows:
@@ -58,42 +61,44 @@ To watch logs from the portable build in PowerShell, run `& ".\dist\HMS_Studio_S
 
 ---
 
-## Workflow Inside the v1.8.0 Web-DAW
-1. **Enter API Keys Once (Top API Vault):** Save your **MVSep API Token** (for cloud splitting) and optional **Gemini API Key** (for Cloud AI listening). Keys are stored outside the repo in `~/.mvsep_hms_config.json`.
-2. **Split or Load Stems:**
-   - **From a Full Song:** Use **Step 1: MVSep Cloud Stem Splitter**. Leave **Free-Tier Safe Mode** checked on a Registered Free account to block Premium Ensemble models & 24/32-bit formats and run the Multi-Pass Recipe strictly 1 job at a time. Generated `.hms_recipe.json` files also store the current mix and Track 1/2 settings; loading a recipe restores them for a later master render, not for MVSep separation.
-   - **From Existing Stems:** Place one song's raw `.wav` stems in a dedicated folder named after the song and select it with **Browse**. Optionally run **0. AI Auto-Tune** to generate starting mix settings, then run **2. Full Live Clean + Master**.
-3. **Set the mix and render:**
-   - In the mixer, adjust Group A (**Vocals**, **Rhythm**, **Music**), Track 2 controls **10 Vocal De-Esser** and **11 Dynamic Vocal Rider**, and the dedicated **Sub-Bass Mono & Weight** sliders.
-   - Track 2 runs automatically on the vocal bus during master rendering. The de-esser knob sets maximum attenuation (0–12 dB; default 4 dB); the rider knob sets its automatic adjustment range (0–9 dB; default ±4 dB). Set either to zero to disable it.
-   - Click **3. Glue Buses & Render Master Only** to update the 24-bit master without re-cleaning stems. Save/load settings with the mix JSON controls.
-   - Switch **Mix Style Mode** to **Acoustic / Dynamic Rock** to preserve centered acoustic guitars and solos, or **Heavy Metal / Industrial** for stronger Mid/Side vocal-pocket carving.
-4. **Compare audio files:** Load separate files into **A** and **B**, then switch the **AUDITION A/B** selector. Switching preserves the playback position when possible. **PROCESS: BYPASS/DSP** is a separate, lightweight browser gain/music-pocket preview; it is not the backend render and does not apply the full cleanup/mastering chain.
-5. **Compare telemetry accurately:** In the Telemetry tab, load A and click **Use A as Baseline**, then load B and click **Compare B to A**. The baseline starts at zero/no reference, resets when A changes, and can be cleared with **Reset Baseline**. Full tempo/spectral analysis requires the Python bridge; browser quick-scan marks unavailable metrics instead of substituting another song's values.
-6. **Use the Free-Tier Gemini 4 Studio Tools (Tab 1 & Tab 3):**
-   - Switch between **Fast (`gemini-3.5-flash-lite`)** and **Deep (`gemini-4-hydrogen`)** on Tab 1 (`GEMINI TUNE WAV`) or Tab 3 (`AI MIX & SUNO v6 ADVISOR`); both dropdowns stay synced.
-   - Click **Generate AI Mix Report & Suno v6 Style Tags** to inspect live mix diagnostics and apply studio-clamped recommendations in 1 click via **Apply Suggested Mix Levers**, or ask follow-up questions in the **Stateful Mix Coach**.
-   - Click **Extract Synced Lyrics** to transcribe the isolated `Vocals` stem (`gemini-transcribe-1`) into `.lrc`, `.srt`, and REAPER Regions `.csv`.
-   - Click **Run Master QC Gate** (`gemini-decision-2`, single track or full EP batch folder) to get `PASS`/`REVIEW`/`FAIL` badges and auto-enrich `EP_BATCH_MANIFEST.json`.
+## Workflow Inside HMS Studio v2 (Default UI)
+1. **Enter API Keys Once (API Vault Modal):** Click **API Vault** in the top header to save your **MVSep API Token** and optional **Gemini API Key** outside the repo in `~/.mvsep_hms_config.json`.
+2. **Split or Load a Song Folder:**
+   - **From a Full Song (Tab 2 — Split Stems):** Use MVSep Cloud (with **Free-Tier Safe Mode** checked), the **Colab Drive Bridge**, or optional offline `audio-separator`.
+   - **From Existing Stems (Tab 1 — Mix & Master):** Pick your song folder; Studio v2 automatically inspects raw/cleaned stems, hydrates `<Song>_MIX_SETTINGS.json`, and auto-loads your latest rendered master into **Slot B**.
+3. **Dial Tone & Loudness in Seconds:**
+   - Pick a unified **Sound Profile** (sets both cleanup mix style and the **5-Band Master Finishing EQ + Tone Tilt**), drag any band on the live **20 Hz–20 kHz RBJ EQ curve**, or ask the **AI Mix Engineer** bar (Fast `gemini-3.5-flash-lite` or Deep `gemini-4-hydrogen`).
+   - Load a commercial/Suno reference WAV in **Slot A** and click **Match Reference (Slot A)** to match both **Target LUFS** and **5-Band EQ** in one click.
+   - Toggle **Live EQ Preview ON** to audition your EQ moves in real time via matching Web Audio `BiquadFilterNode`s.
+4. **Fast Re-Master & Honest A/B Comparison:**
+   - Click **FULL CLEAN + MASTER** on raw stems, or **FAST RE-MASTER** after EQ / LUFS / Ceiling tweaks. The **Fast Re-Master RAM Cache** skips stem I/O and VST3 bus glue on subsequent passes (~3–5s), auto-loads the baked 24-bit WAV into **Slot B**, and **automatically switches Live EQ Preview OFF** so A↔B comparisons never double-EQ.
+   - Expand the **Pro Mixer, VST3 Overrides & Per-Stem Console** drawer anytime you want surgical bus weights, Track 1/2/3 per-stem controls, or named local presets (or click **Classic v1.8** in the top right to jump to the classic full-rack view).
+5. **QC, Lyrics & EP Batch Mastering (Tabs 1, 3 & 4):**
+   - Click **MASTER QC GATE** (`gemini-decision-2`, 0 output tokens) to display inline `PASS`/`REVIEW`/`FAIL` verdicts, 1–5 readiness scores, priority fix bus, and calibrated percentages (`Vocal Clarity`, `Harsh Sibilance`, `Diffusion Bleed`, `Low-End Mud`) directly on Tab 1 and Tab 3.
+   - Use **Tab 3 (AI & Lyrics)** for stateful multi-turn Mix Coaching and `gemini-transcribe-1` `.lrc` / `.srt` / REAPER `.csv` lyric exports, and **Tab 4 (EP & Telemetry)** for matched-LUFS multi-song EP mastering and full A/B WAV telemetry.
 
-> **Audition note:** The local A/B player does not run backend Track 1/2 processing. Render or glue a master with the desired settings, load that output into one A/B slot, and compare it with the source.
+> **Audition note:** Live EQ Preview auditions the 5-band Master Finishing EQ in real time in the browser; click **FAST RE-MASTER** to bake EQ, Auto-Target LUFS, and 4x True-Peak Limiting into your 24-bit master WAV.
 
 ---
 
-## Core v1.8.0 Repository Layout
-- `337_west_hms_unified_studio_web_daw_v1.4.html` — Canonical v1.8.0 Web-DAW UI with Free-Tier Gemini 4 Studio Suite (Live Mix Advisor & Stateful Coach, Vocal Lyric Extractor, Master & EP QC Gate, synced Tab 1/Tab 3 Fast/Deep selector), Unified Stem Separation Console (MVSep Cloud, Colab Drive Bridge T4 GPU, Local Offline), Auto-Target LUFS + Match Slot A LUFS, EP Batch Master & Multi-Format Exporter, Track 3 per-stem controls, A/B audition/telemetry, and Track 1/2 DSP controls.
-- `hms_gemini_studio.py` — Official `google-genai` Interactions API engine (`gemini-3.5-flash-lite` Fast / `gemini-4-hydrogen` Deep Free-Tier chains), multimodal audio listening, stateful `previous_interaction_id` coaching, studio-clamped lever recommendations, atomic JSON report saves, and offline local DSP fallback.
+## Core Repository Layout
+- `hms_studio_v2.html` — Default **HMS Studio v2** streamlined Web-DAW UI (unified Sound Profiles, 5-band RBJ Master Finishing EQ + live curve, 1-click Match Reference Slot A, honest A/B deck with auto-OFF Live EQ Preview, inline Master QC Gate scorecard, collapsible Pro Mixer/Per-Stem drawer, Split Stems, AI Coach & Lyrics, EP Batch & Telemetry, and 1-click Classic v1.8 switcher).
+- `337_west_hms_unified_studio_web_daw_v1.4.html` — Classic v1.8 full-rack Web-DAW UI (accessible via header switch, `--classic`, or `GET /classic`) including Track 6 Master Finishing EQ, Free-Tier Gemini 4 Studio Suite, Unified Stem Separation Console, Auto-Target LUFS, EP Batch Exporter, and Track 1–3 controls.
+- `Launch_HMS_Source.bat` — Portable Windows Source Mode launcher with WebView2 dark-lock guard, automatic Python/venv detection, and `--chrome` option.
+- `hms_dsp_v15_core.py` — Core DSP module: Voice-Activated Music Ducking, Sub-Bass Mono/Weight, 4x True-Peak Limiter, ITU-R BS.1770-4 Auto-Target LUFS, **5-Band RBJ Master Finishing EQ + 6 Genre Presets**, and **Loudness-Invariant Reference EQ Matcher**.
+- `hms_gemini_studio.py` — Official `google-genai` Interactions API engine (`gemini-3.5-flash-lite` Fast / `gemini-4-hydrogen` Deep Free-Tier chains, fail-fast 25s timeouts / 0 SDK retries), multimodal audio listening, stateful `previous_interaction_id` coaching, studio-clamped Mix + Master EQ recommendations, atomic JSON report saves, and offline local DSP fallback.
 - `hms_lyric_extractor.py` — Free-Tier `gemini-transcribe-1` (`v1beta`) vocal stem lyric & word-timing extractor with lead/backing speaker diarization and atomic `.lrc`, `.srt`, REAPER Regions `.csv`, and JSON exports.
 - `hms_master_qc.py` — Free-Tier `gemini-decision-2` (`v1beta` Decisions API, 0 output tokens) single-master and EP-batch QC gate with `PASS`/`REVIEW`/`FAIL` badges, local DSP fallback, and atomic `EP_BATCH_MANIFEST.json` enrichment.
-- `hms_stem_engine.py` — Unified stem separation engine (`MVSepCloudProvider`, optional `LocalAudioSeparatorProvider`, `AutoFallbackSeparationProvider`), Free-Tier Safe Mode guardrails, atomic `.part` downloads, and sequential single-job runner (`hms_mvsep_multipass.py` and `hms_stem_picker_engine.py` remain thin compatibility shims).
+- `hms_stem_engine.py` — Unified stem separation engine (`MVSepCloudProvider`, `ColabDriveBridge`, optional `LocalAudioSeparatorProvider`, `AutoFallbackSeparationProvider`), Free-Tier Safe Mode guardrails, atomic `.part` downloads, and sequential single-job runner.
 - `hms_batch_master.py` — Multi-song EP batch mastering queue with BS.1770-4 LUFS matching, 4x True-Peak limiting, atomic WAV/FLAC/MP3 export via Pedalboard, and `EP_BATCH_MANIFEST.json`.
-- `hms_web_daw_launcher.py` — Native Windows Edge WebView2 (`pywebview`) desktop launcher & shared singleton JS bridge.
+- `hms_web_daw_launcher.py` — Native Windows Edge WebView2 (`pywebview`) desktop launcher, v2/Classic UI router, song inspector, flattened WAV telemetry bridge, and shared singleton JS API.
 - `launch_chrome_web_daw.py` — Thin Chrome/browser launcher delegating to the canonical `:8765` server in `hms_ai_api_bridge.py`.
 - `hms_runtime_paths.py` — Frozen/non-portable path resolver routing writable vault, logs, presets, offline models, `runtime_ui`, and `WebView2Cache` into `%LOCALAPPDATA%\HMS Studio Suite`.
-- `hms_stem_cleaner_app.py` — Headless 64-bit VST3 & Pedalboard DSP engine, atomic WAV writer, and Rollback Vault.
-- `hms_gemini_tuner.py` & `hms_ai_api_bridge.py` — Gemini Interactions API on-the-fly tuner & canonical `:8765` REST/HTML/WAV-streaming server.
-- `hms_mix_json_manager.py` — Per-song `<Song_Name>_MIX_SETTINGS.json` preset persistence.
-- `fix_v1_4_html_and_rebuild.py` & `build_v1_4_windows_installer.py` — PyInstaller `--onedir` bundle compiler and Inno Setup 6 Admin installer builder.
-- `DEV_LOG.md` — Complete engineering notebook, VST3 C++ parameter tables, and troubleshooting history.
+- `hms_stem_cleaner_app.py` — Headless 64-bit VST3 & Pedalboard DSP engine, in-memory **Fast Re-Master Pre-EQ RAM Cache**, atomic WAV writer, and Rollback Vault.
+- `hms_gemini_tuner.py` & `hms_ai_api_bridge.py` — Balanced per-bus (`*_CLEAN.wav` priority) Gemini tuner & canonical `:8765` REST/HTML/WAV-streaming server.
+- `hms_mix_json_manager.py` — Per-song `<Song_Name>_MIX_SETTINGS.json` preset persistence (including Track 6 `v19_*` Master EQ keys).
+- `fix_v1_4_html_and_rebuild.py` & `build_v1_4_windows_installer.py` — PyInstaller `--onedir` bundle compiler (bundling both `hms_studio_v2.html` and Classic v1.8) and Inno Setup 6 Admin installer builder.
+- `test_track6_master_eq.py` & `test_v2_studio_ui_and_fast_remaster.py` — Automated integration tests for Track 6 Master EQ, Fast Re-Master RAM cache, v2/Classic routing, telemetry flattening, and per-bus stem scanning.
+- `DEV_LOG.md` & `UPDATE_STATUS_LOG.md` — Complete engineering notebook, VST3 C++ parameter tables, and live status ledger.
 
-The Web-DAW HTML filename retains its historical `v1.4` suffix for packaging/runtime compatibility; the application and installer metadata are **1.8.0**. Real-vocal Track 2/3 A/B listening sign-off passed on Signal With No Return (-16.68 LUFS / -0.31 dBFS); live Free-Tier verification passed on `gemini-3.5-flash-lite`, `gemini-4-hydrogen`, `gemini-transcribe-1`, and `gemini-decision-2` with 0 JS console errors.
+The Classic Web-DAW HTML filename retains its historical `v1.4` suffix for packaging/runtime compatibility; the installer metadata currently targets **1.8.0** while **Track 6 Master Finishing EQ** and **HMS Studio v2** are live on `main` (verified via 33/33 automated unit tests, all module `--selftest` gates, `node --check` on both HTMLs, and live browser + `gemini-decision-2` QC verification on `Signal_lost_554_Stems_Cleaned`).

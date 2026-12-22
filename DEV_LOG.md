@@ -1,8 +1,8 @@
 # HMS Stem Cleaner & Headless VST3 Master Engine — Engineering Notebook
 **Owner:** Charles Pinkerton Sr. / 337 West Productions
-**Last Updated:** 2026-12-18
-**Current Product Version:** `v1.8.0` (Free-Tier Gemini 4 Studio Suite merged to `main`)
-**Packaging Note:** PyInstaller `--onedir` spec and Inno Setup builder are bumped to `v1.8.0` and bundle `hms_gemini_studio.py`, `hms_lyric_extractor.py`, `hms_master_qc.py`, and `google.genai`. The portable app remains a folder-based PyInstaller `--onedir` build, not a single-file EXE.
+**Last Updated:** 2026-12-21
+**Current Product Version:** `v1.8.0` (+ Track 6 Master Finishing EQ, **HMS Studio v2** default UI, and Fast Re-Master RAM Cache on `main`)
+**Packaging Note:** PyInstaller `--onedir` spec and Inno Setup builder target `v1.8.0` and bundle both `hms_studio_v2.html` (default) and `337_west_hms_unified_studio_web_daw_v1.4.html` (Classic v1.8 fallback) alongside `hms_gemini_studio.py`, `hms_lyric_extractor.py`, `hms_master_qc.py`, and `google.genai`. The portable app remains a folder-based PyInstaller `--onedir` build, not a single-file EXE.
 **Historical Scope:** Sections 1–7 describe the original v1.0-era architecture; later sections record subsequent releases and changes.
 **Local Repository Path:** `C:\github\projects\hms-stem-cleaner`
 **GitHub Remote URL:** `https://github.com/bizmarke75/hms-stem-cleaner`
@@ -224,3 +224,20 @@ This utility automates the sorting, de-echoing, VST3 DSP cleanup, bus gluing, an
   - `gemini-4-hydrogen` defaults to `thinking_level="high"`; passing `thinking_level="low"` and adding a two-way synced **Fast (`gemini-3.5-flash-lite`) / Deep (`gemini-4-hydrogen`)** selector across Tab 1 (`GEMINI TUNE WAV`) and Tab 3 gives instant interactive tuning with deep Gemini 4 reasoning on demand.
   - Wired `browseNativeFolder()` in Chrome mode to fall back to `POST /api/browse_folder` and `POST /api/browse_song` so native Windows Explorer pickers work identically in Chrome and PyWebView.
 - **Verification:** All 6 module `--selftest` gates, `fix_v1_4_html_and_rebuild.py --selftest`, `node --check` (0 JS errors across 17 script blocks), live browser E2E checks, and live API calls across `gemini-3.5-flash-lite`, `gemini-4-hydrogen`, `gemini-transcribe-1`, and `gemini-decision-2` passed.
+
+---
+
+## 13. Track 6 Master Finishing EQ, HMS Studio v2 UI & Fast Re-Master RAM Cache (2026-12-21)
+- **Track 6 — 5-Band Master Finishing EQ & Reference Tone Matcher (`hms_dsp_v15_core.py`, `hms_stem_cleaner_app.py`, `hms_mix_json_manager.py`, `hms_gemini_studio.py`):**
+  - Added exact RBJ Audio EQ Cookbook biquad filters (`apply_master_finishing_eq`) matching browser Web Audio `BiquadFilterNode` 1-to-1 (`65 Hz` Low Shelf, `280 Hz` Mud, `2.2 kHz` Presence, `5.0 kHz` Bite, `11 kHz` Air Shelf, plus `1 kHz` Warm↔Bright Tone Tilt), wired directly before Auto-Target LUFS and the 4x True-Peak Limiter.
+  - Added 6 genre presets (`flat`, `industrial_metal`, `acoustic_rock`, `dark_synth_pop`, `hiphop_sub`, `warm_vintage`) and loudness-invariant median-normalized 5-band Reference WAV EQ matching (`match_reference_wav_eq`, `POST /api/eq/match-reference`).
+- **HMS Studio v2 Streamlined UI (`hms_studio_v2.html`, `hms_web_daw_launcher.py`, `hms_ai_api_bridge.py`):**
+  - Made `hms_studio_v2.html` the default UI on launch (`GET /`, `/v2`) with a 1-click **Classic v1.8** switch (`--classic`, `GET /classic`).
+  - Consolidated Mix Style + 5-Band EQ into one **Sound Profile**, defaulted Auto-Target LUFS ON at `-14.5 LUFS`, added 1-click **Match Reference (Slot A)** (LUFS + 5-Band EQ), and replaced ambiguous DSP/EQ bypass controls with a single **Live EQ Preview (`OFF` / `ON`)** toggle that automatically turns OFF when a rendered master loads into Slot B.
+- **Fast Re-Master Pre-EQ RAM Cache (`hms_stem_cleaner_app.py`):**
+  - Removed redundant `*_GLUED.wav` disk writes inside `render_master_mixdown()` and cached the summed pre-EQ master buffer in `_PRE_EQ_MASTER_CACHE` (auto-invalidated on stem mtime/size, bus weight, or pre-EQ parameter changes), cutting EQ/LUFS/Ceiling iteration time from ~84s to ~3–5s.
+- **Live-Test Reliability Fixes:**
+  - Configured `google-genai` client defaults to `timeout_ms=25_000` and `retry_options={"attempts": 1}` so `429`/`503` failover completes in ~3–5s instead of hanging 90–300s, and routed key verification through `GEMINI_FAST_FREE_TIER_MODELS`.
+  - Fixed `hms_studio_v2.html` Master QC Gate parsing (`average_score_5`, `tracks[0].primary_fix_bus`, `tracks[0].checks`, `tracks[0].reasons`) with an inline Tab 1 scorecard (`#inline-qc-panel`).
+  - Flattened `analyze_wav_lufs()` top-level keys (`lufs_integrated`, `peak_dbfs`, `bpm`, `spectral_centroid_hz`, `stereo_width_pct`, `phase_correlation`) and replaced the flat 18-WAV scan cap in `hms_gemini_tuner.py` with a per-bus cap (6 WAVs/bus) prioritizing `*_CLEAN.wav` so `Vocals/` is never skipped.
+- **Verification:** **33/33** unit tests (`test_v2_studio_ui_and_fast_remaster.py`, `test_track6_master_eq.py`, `test_track5_colab_and_lufs.py`, `test_track4_stem_consolidation.py`), all `--selftest` gates, `node --check` on both HTMLs, zero-byte check, and live browser + `gemini-decision-2` QC/Telemetry checks on `Signal_lost_554_Stems_Cleaned` all passed with 0 JS console errors.
