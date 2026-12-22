@@ -1303,6 +1303,135 @@
       </section>
       <!-- HMS_V15_SUB_BASS_UI_MARKER_CONTROLS_END -->
 
+      <!-- HMS_V19_MASTER_EQ_UI_START -->
+      <section id="master-eq-panel" class="rack-panel rounded-xl p-3.5 border border-cyan-500/35 bg-gradient-to-br from-[#0c1220] via-[#0b101b] to-[#090d14]">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div class="flex flex-wrap items-center gap-2.5">
+            <label class="flex items-center gap-2 font-mono font-bold text-xs text-cyan-200 cursor-pointer">
+              <input id="chk-v19_master_eq_enable" name="v19_master_eq_enable" type="checkbox"
+                class="accent-cyan-400 rounded"
+                onchange="updateParam('v19_master_eq_enable', this.checked)" />
+              <span><i class="fa-solid fa-wave-square mr-1 text-cyan-400"></i>MASTER FINISHING EQ &amp; TONE SHAPER (POST-CLEAN / GLUE ONLY)</span>
+            </label>
+            <span id="badge-v19-eq-preview"
+              class="px-2 py-0.5 rounded bg-slate-800/90 border border-slate-600/60 text-slate-400 font-mono text-[10px]">
+              EQ BYPASS
+            </span>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="select-v19_master_eq_preset" name="v19_master_eq_preset"
+              onchange="applyMasterEqPreset(this.value)"
+              class="bg-[#090b10] border border-cyan-500/40 rounded-md px-2.5 py-1 text-[11px] font-mono text-cyan-100 focus:outline-none">
+              <option value="flat">Preset: Flat / Neutral</option>
+              <option value="industrial_metal">Preset: Industrial / Alt-Metal</option>
+              <option value="acoustic_rock">Preset: Acoustic / Dynamic Rock</option>
+              <option value="dark_synth_pop">Preset: Modern Dark Synth / Pop</option>
+              <option value="hiphop_sub">Preset: Hip-Hop / Sub-Heavy</option>
+              <option value="warm_vintage">Preset: Warm Analog / Vintage</option>
+              <option value="matched_slot_a">Matched: Slot A Reference</option>
+              <option value="custom">Custom Curve</option>
+            </select>
+            <button type="button" id="btn-match-slot-a-eq" onclick="matchMasterEqToSlotA()"
+              class="studio-btn px-2.5 py-1 rounded bg-sky-500/20 hover:bg-sky-500/35 text-sky-200 border border-sky-400/50 font-mono text-[10px] font-semibold"
+              title="Match your cleaned master's 5-band tonal curve to the reference track loaded in Slot A">
+              <i class="fa-solid fa-wand-magic-sparkles mr-1"></i>Match Slot A Tone
+            </button>
+            <div class="flex items-center gap-1.5 bg-[#090b10] px-2 py-1 rounded border border-slate-700/80" title="Reference EQ Match Strength (0-100%)">
+              <span class="font-mono text-[10px] text-slate-400">STR</span>
+              <input id="slider-v19_eq_match_strength" name="v19_eq_match_strength" type="range" min="0" max="100" step="5" value="75"
+                class="w-16 accent-sky-400"
+                oninput="updateParam('v19_eq_match_strength', this.value)"
+                ondblclick="updateParam('v19_eq_match_strength', 75)" />
+              <output id="val-v19_eq_match_strength" class="font-mono text-[10px] text-sky-300 w-8 text-right">75%</output>
+            </div>
+            <button type="button" onclick="resetMasterEqFlat()"
+              class="studio-btn px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-600/60 font-mono text-[10px]">
+              Flat
+            </button>
+          </div>
+        </div>
+
+        <div class="mb-3 rounded-lg border border-cyan-500/20 bg-[#070a11] p-2">
+          <canvas id="canvas-v19-eq-curve" height="92" class="w-full h-[92px] block"></canvas>
+          <div class="flex justify-between text-[9px] font-mono text-slate-500 mt-1 px-1">
+            <span>20 Hz</span><span>65 Hz (Low)</span><span>280 Hz (Mud)</span><span>1 kHz (Tilt)</span><span>2.2 kHz (Pres)</span><span>5 kHz (Bite)</span><span>11 kHz (Air)</span><span>20 kHz</span>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2.5">
+          <div class="bg-[#090d16] p-2.5 rounded-lg border border-rose-500/25">
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="slider-v19_eq_low_db" class="font-mono font-bold text-[10px] text-rose-200">LOW 65Hz</label>
+              <output id="val-v19_eq_low_db" class="font-mono font-bold text-[11px] text-rose-200 bg-[#07090f] px-1.5 py-0.5 rounded border border-rose-500/30">+0.0 dB</output>
+            </div>
+            <input id="slider-v19_eq_low_db" name="v19_eq_low_db" type="range" min="-6" max="6" step="0.1" value="0"
+              class="fader-input" style="--thumb-glow: rgba(244,63,94,0.8);"
+              oninput="updateParam('v19_eq_low_db', this.value)"
+              ondblclick="updateParam('v19_eq_low_db', 0)" />
+          </div>
+
+          <div class="bg-[#090d16] p-2.5 rounded-lg border border-amber-500/25">
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="slider-v19_eq_mud_db" class="font-mono font-bold text-[10px] text-amber-200">MUD 280Hz</label>
+              <output id="val-v19_eq_mud_db" class="font-mono font-bold text-[11px] text-amber-200 bg-[#07090f] px-1.5 py-0.5 rounded border border-amber-500/30">+0.0 dB</output>
+            </div>
+            <input id="slider-v19_eq_mud_db" name="v19_eq_mud_db" type="range" min="-6" max="6" step="0.1" value="0"
+              class="fader-input" style="--thumb-glow: rgba(251,191,36,0.8);"
+              oninput="updateParam('v19_eq_mud_db', this.value)"
+              ondblclick="updateParam('v19_eq_mud_db', 0)" />
+          </div>
+
+          <div class="bg-[#090d16] p-2.5 rounded-lg border border-emerald-500/25">
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="slider-v19_eq_presence_db" class="font-mono font-bold text-[10px] text-emerald-200">PRES 2.2k</label>
+              <output id="val-v19_eq_presence_db" class="font-mono font-bold text-[11px] text-emerald-200 bg-[#07090f] px-1.5 py-0.5 rounded border border-emerald-500/30">+0.0 dB</output>
+            </div>
+            <input id="slider-v19_eq_presence_db" name="v19_eq_presence_db" type="range" min="-6" max="6" step="0.1" value="0"
+              class="fader-input" style="--thumb-glow: rgba(16,185,129,0.8);"
+              oninput="updateParam('v19_eq_presence_db', this.value)"
+              ondblclick="updateParam('v19_eq_presence_db', 0)" />
+          </div>
+
+          <div class="bg-[#090d16] p-2.5 rounded-lg border border-sky-500/25">
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="slider-v19_eq_bite_db" class="font-mono font-bold text-[10px] text-sky-200">BITE 5.0k</label>
+              <output id="val-v19_eq_bite_db" class="font-mono font-bold text-[11px] text-sky-200 bg-[#07090f] px-1.5 py-0.5 rounded border border-sky-500/30">+0.0 dB</output>
+            </div>
+            <input id="slider-v19_eq_bite_db" name="v19_eq_bite_db" type="range" min="-6" max="6" step="0.1" value="0"
+              class="fader-input" style="--thumb-glow: rgba(56,189,248,0.8);"
+              oninput="updateParam('v19_eq_bite_db', this.value)"
+              ondblclick="updateParam('v19_eq_bite_db', 0)" />
+          </div>
+
+          <div class="bg-[#090d16] p-2.5 rounded-lg border border-cyan-500/25">
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="slider-v19_eq_air_db" class="font-mono font-bold text-[10px] text-cyan-200">AIR 11kHz</label>
+              <output id="val-v19_eq_air_db" class="font-mono font-bold text-[11px] text-cyan-200 bg-[#07090f] px-1.5 py-0.5 rounded border border-cyan-500/30">+0.0 dB</output>
+            </div>
+            <input id="slider-v19_eq_air_db" name="v19_eq_air_db" type="range" min="-6" max="6" step="0.1" value="0"
+              class="fader-input" style="--thumb-glow: rgba(34,211,238,0.8);"
+              oninput="updateParam('v19_eq_air_db', this.value)"
+              ondblclick="updateParam('v19_eq_air_db', 0)" />
+          </div>
+
+          <div class="bg-[#090d16] p-2.5 rounded-lg border border-purple-500/30">
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="slider-v19_eq_tilt_db" class="font-mono font-bold text-[10px] text-purple-200">TILT W↔B</label>
+              <output id="val-v19_eq_tilt_db" class="font-mono font-bold text-[11px] text-purple-200 bg-[#07090f] px-1.5 py-0.5 rounded border border-purple-500/30">+0.0 dB</output>
+            </div>
+            <input id="slider-v19_eq_tilt_db" name="v19_eq_tilt_db" type="range" min="-3" max="3" step="0.1" value="0"
+              class="fader-input" style="--thumb-glow: rgba(192,132,252,0.8);"
+              oninput="updateParam('v19_eq_tilt_db', this.value)"
+              ondblclick="updateParam('v19_eq_tilt_db', 0)" />
+          </div>
+        </div>
+        <div class="mt-2 flex flex-wrap items-center justify-between text-[10px] font-mono text-slate-400 gap-2">
+          <span><i class="fa-solid fa-headphones mr-1 text-cyan-400"></i>Live Web Audio preview runs when PROCESS is set to DSP; click <strong class="text-sky-300">3. GLUE MASTER</strong> to bake into 24-bit WAV (pre-LUFS, pre-4x Limiter).</span>
+          <span id="v19-eq-match-status" class="text-slate-500">Double-click any band to reset to 0.0 dB</span>
+        </div>
+      </section>
+      <!-- HMS_V19_MASTER_EQ_UI_END -->
+
       <details id="stem-console-panel" class="rack-panel rounded-xl border border-cyan-500/25 bg-[#0b111a]">
         <summary class="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 p-3 font-mono">
           <span class="text-xs font-bold tracking-wider text-cyan-200">PER-STEM MICRO-CONSOLE</span>
@@ -1388,6 +1517,20 @@
 
           </button>
 
+        </div>
+
+        <div class="mt-2.5 pt-2 border-t border-slate-800/90 flex flex-wrap items-center justify-between gap-3 text-[11px] font-mono text-slate-300">
+          <div class="flex flex-wrap items-center gap-4">
+            <label class="flex items-center gap-1.5 cursor-pointer hover:text-cyan-200">
+              <input id="chk-v19-auto-load-slot-b" type="checkbox" checked class="accent-cyan-400 rounded" />
+              <span>Auto-Load Rendered Master &rarr; Slot B (instant A/B)</span>
+            </label>
+            <label class="flex items-center gap-1.5 cursor-pointer hover:text-emerald-200">
+              <input id="chk-v19-auto-run-qc" type="checkbox" class="accent-emerald-400 rounded" />
+              <span>Auto-Run Master QC Gate after render</span>
+            </label>
+          </div>
+          <span class="text-[10px] text-slate-500">Tip: Keep Reference or Raw in Slot A, then Glue Master into Slot B</span>
         </div>
 
       </section>
@@ -2120,9 +2263,38 @@
 
       v15_auto_lufs_enable: false,
 
-      v15_target_lufs: -16.0
+      v15_target_lufs: -16.0,
+
+      v19_master_eq_enable: false,
+
+      v19_master_eq_preset: 'flat',
+
+      v19_eq_low_db: 0.0,
+
+      v19_eq_mud_db: 0.0,
+
+      v19_eq_presence_db: 0.0,
+
+      v19_eq_bite_db: 0.0,
+
+      v19_eq_air_db: 0.0,
+
+      v19_eq_tilt_db: 0.0,
+
+      v19_eq_match_strength: 75.0
 
     };
+
+    const V19_MASTER_EQ_PRESETS = {
+      flat: { label: 'Flat / Neutral', v19_eq_low_db: 0.0, v19_eq_mud_db: 0.0, v19_eq_presence_db: 0.0, v19_eq_bite_db: 0.0, v19_eq_air_db: 0.0, v19_eq_tilt_db: 0.0 },
+      industrial_metal: { label: 'Industrial / Alt-Metal', v19_eq_low_db: 1.5, v19_eq_mud_db: -2.2, v19_eq_presence_db: 1.2, v19_eq_bite_db: 1.6, v19_eq_air_db: 0.8, v19_eq_tilt_db: 0.3 },
+      acoustic_rock: { label: 'Acoustic / Dynamic Rock', v19_eq_low_db: 0.8, v19_eq_mud_db: -1.0, v19_eq_presence_db: 0.8, v19_eq_bite_db: 0.5, v19_eq_air_db: 1.6, v19_eq_tilt_db: 0.2 },
+      dark_synth_pop: { label: 'Modern Dark Synth / Pop', v19_eq_low_db: 2.2, v19_eq_mud_db: -1.8, v19_eq_presence_db: 0.6, v19_eq_bite_db: 1.0, v19_eq_air_db: 2.2, v19_eq_tilt_db: 0.5 },
+      hiphop_sub: { label: 'Hip-Hop / Sub-Heavy', v19_eq_low_db: 2.8, v19_eq_mud_db: -1.5, v19_eq_presence_db: 1.5, v19_eq_bite_db: 0.8, v19_eq_air_db: 1.8, v19_eq_tilt_db: 0.0 },
+      warm_vintage: { label: 'Warm Analog / Vintage', v19_eq_low_db: 1.4, v19_eq_mud_db: 0.4, v19_eq_presence_db: 0.5, v19_eq_bite_db: -1.2, v19_eq_air_db: -1.4, v19_eq_tilt_db: -0.8 }
+    };
+    const V19_EQ_BAND_KEYS = ['v19_eq_low_db', 'v19_eq_mud_db', 'v19_eq_presence_db', 'v19_eq_bite_db', 'v19_eq_air_db'];
+    let _v19ApplyingPreset = false;
 
 
 
@@ -2831,7 +3003,14 @@
         v15_sub_weight_db: [-3, 3],
         v15_deesser_max_reduction_db: [0, 12],
         v15_vocal_rider_range_db: [0, 9],
-        v15_target_lufs: [-20, -10]
+        v15_target_lufs: [-20, -10],
+        v19_eq_low_db: [-6, 6],
+        v19_eq_mud_db: [-6, 6],
+        v19_eq_presence_db: [-6, 6],
+        v19_eq_bite_db: [-6, 6],
+        v19_eq_air_db: [-6, 6],
+        v19_eq_tilt_db: [-3, 3],
+        v19_eq_match_strength: [0, 100]
       };
       const applyNumber = (key, value) => {
         const range = ranges[key];
@@ -2852,9 +3031,16 @@
       if (settings.vst_overrides && typeof settings.vst_overrides === 'object') {
         const vstOverrides = settings.vst_overrides;
         Object.entries(vstOverrides).forEach(([key, value]) => {
-          if (key === 'v15_auto_lufs_enable') {
+          if (key === 'v15_auto_lufs_enable' || key === 'v19_master_eq_enable') {
             if (typeof value === 'boolean') {
-              updateParam('v15_auto_lufs_enable', value);
+              updateParam(key, value);
+              applied = true;
+            }
+          } else if (key === 'v19_master_eq_preset') {
+            if (typeof value === 'string' && value.trim()) {
+              studioState.v19_master_eq_preset = value.trim().toLowerCase();
+              const eqSel = document.getElementById('select-v19_master_eq_preset');
+              if (eqSel) eqSel.value = studioState.v19_master_eq_preset;
               applied = true;
             }
           } else if (key !== 'chow_rhythm_drive' && key !== 'rhythm_tape_drive') {
@@ -3569,6 +3755,24 @@
         return;
       }
 
+      if (key === 'v19_master_eq_enable') {
+        const enabled = Boolean(rawValue);
+        studioState.v19_master_eq_enable = enabled;
+        const chk = document.getElementById('chk-v19_master_eq_enable');
+        if (chk && chk.checked !== enabled) chk.checked = enabled;
+        syncWebAudioDSP();
+        if (typeof drawMasterEqCurveCanvas === 'function') drawMasterEqCurveCanvas();
+        return;
+      }
+
+      if (key === 'v19_master_eq_preset') {
+        const pid = String(rawValue || 'flat').trim().toLowerCase();
+        studioState.v19_master_eq_preset = pid;
+        const sel = document.getElementById('select-v19_master_eq_preset');
+        if (sel && sel.value !== pid) sel.value = pid;
+        return;
+      }
+
       let val = parseFloat(rawValue);
 
       if (Number.isNaN(val)) return;
@@ -3576,8 +3780,22 @@
       if (key === 'v15_sub_xover_hz') val = Math.max(60, Math.min(250, val));
       if (key === 'v15_sub_weight_db') val = Math.max(-3, Math.min(3, val));
       if (key === 'v15_target_lufs') val = Math.max(-20, Math.min(-10, val));
+      if (V19_EQ_BAND_KEYS.includes(key)) val = Math.max(-6, Math.min(6, val));
+      if (key === 'v19_eq_tilt_db') val = Math.max(-3, Math.min(3, val));
+      if (key === 'v19_eq_match_strength') val = Math.max(0, Math.min(100, val));
 
       studioState[key] = val;
+
+      if (!_v19ApplyingPreset && (V19_EQ_BAND_KEYS.includes(key) || key === 'v19_eq_tilt_db')) {
+        if (!studioState.v19_master_eq_enable && Math.abs(val) >= 0.05) {
+          studioState.v19_master_eq_enable = true;
+          const eqChk = document.getElementById('chk-v19_master_eq_enable');
+          if (eqChk) eqChk.checked = true;
+        }
+        studioState.v19_master_eq_preset = 'custom';
+        const eqSel = document.getElementById('select-v19_master_eq_preset');
+        if (eqSel) eqSel.value = 'custom';
+      }
 
 
 
@@ -3597,8 +3815,10 @@
           badge.textContent = `${val.toFixed(rotaryCfg.decimals)}${rotaryCfg.unit}`;
         } else if (key === 'v15_sub_xover_hz') {
           badge.textContent = `${val.toFixed(0)} Hz`;
-        } else if (key === 'v15_sub_weight_db') {
+        } else if (key === 'v15_sub_weight_db' || V19_EQ_BAND_KEYS.includes(key) || key === 'v19_eq_tilt_db') {
           badge.textContent = `${val >= 0 ? '+' : ''}${val.toFixed(1)} dB`;
+        } else if (key === 'v19_eq_match_strength') {
+          badge.textContent = `${val.toFixed(0)}%`;
         } else if (key === 'v15_target_lufs') {
           badge.textContent = `${val.toFixed(1)} LUFS`;
         } else {
@@ -3620,6 +3840,10 @@
       }
 
       syncWebAudioDSP();
+
+      if (typeof drawMasterEqCurveCanvas === 'function' && (V19_EQ_BAND_KEYS.includes(key) || key === 'v19_eq_tilt_db')) {
+        drawMasterEqCurveCanvas();
+      }
 
       drawWaveformCanvas();
 
@@ -3655,6 +3879,345 @@
       logConsole(`[SUCCESS] Auto-Target LUFS matched to Slot A baseline (${slotALufs.toFixed(2)} -> ${clamped.toFixed(1)} LUFS).`);
       return true;
     }
+
+    function applyMasterEqPreset(presetId, silent = false) {
+      const pid = String(presetId || 'flat').trim().toLowerCase();
+      const preset = V19_MASTER_EQ_PRESETS[pid];
+      if (!preset) {
+        studioState.v19_master_eq_preset = pid;
+        return;
+      }
+      _v19ApplyingPreset = true;
+      try {
+        studioState.v19_master_eq_preset = pid;
+        const sel = document.getElementById('select-v19_master_eq_preset');
+        if (sel && sel.value !== pid) sel.value = pid;
+        V19_EQ_BAND_KEYS.forEach((k) => updateParam(k, preset[k]));
+        updateParam('v19_eq_tilt_db', preset.v19_eq_tilt_db);
+        updateParam('v19_master_eq_enable', pid !== 'flat');
+      } finally {
+        _v19ApplyingPreset = false;
+      }
+      drawMasterEqCurveCanvas();
+      const statusEl = document.getElementById('v19-eq-match-status');
+      if (statusEl) statusEl.textContent = `Active curve: ${preset.label}`;
+      if (!silent) {
+        logConsole(
+          `[INFO] Master Finishing EQ preset -> ${preset.label} ` +
+          `(Low ${preset.v19_eq_low_db >= 0 ? '+' : ''}${preset.v19_eq_low_db}, ` +
+          `Mud ${preset.v19_eq_mud_db >= 0 ? '+' : ''}${preset.v19_eq_mud_db}, ` +
+          `Pres ${preset.v19_eq_presence_db >= 0 ? '+' : ''}${preset.v19_eq_presence_db}, ` +
+          `Bite ${preset.v19_eq_bite_db >= 0 ? '+' : ''}${preset.v19_eq_bite_db}, ` +
+          `Air ${preset.v19_eq_air_db >= 0 ? '+' : ''}${preset.v19_eq_air_db}, ` +
+          `Tilt ${preset.v19_eq_tilt_db >= 0 ? '+' : ''}${preset.v19_eq_tilt_db} dB).`
+        );
+      }
+    }
+
+    function resetMasterEqFlat() {
+      applyMasterEqPreset('flat', false);
+    }
+
+    function _rbjBiquadMagDb(type, fc, gainDb, q, freqHz, sr = 44100) {
+      if (Math.abs(gainDb) < 0.01) return 0;
+      const A = Math.pow(10, gainDb / 40);
+      const w0 = (2 * Math.PI * fc) / sr;
+      const cosW0 = Math.cos(w0);
+      const sinW0 = Math.sin(w0);
+      let b0, b1, b2, a0, a1, a2;
+      if (type === 'peaking') {
+        const alpha = sinW0 / (2 * q);
+        b0 = 1 + alpha * A; b1 = -2 * cosW0; b2 = 1 - alpha * A;
+        a0 = 1 + alpha / A; a1 = -2 * cosW0; a2 = 1 - alpha / A;
+      } else if (type === 'lowshelf') {
+        const beta = Math.sqrt(2 * A) * sinW0;
+        b0 = A * ((A + 1) - (A - 1) * cosW0 + beta);
+        b1 = 2 * A * ((A - 1) - (A + 1) * cosW0);
+        b2 = A * ((A + 1) - (A - 1) * cosW0 - beta);
+        a0 = (A + 1) + (A - 1) * cosW0 + beta;
+        a1 = -2 * ((A - 1) + (A + 1) * cosW0);
+        a2 = (A + 1) + (A - 1) * cosW0 - beta;
+      } else {
+        const beta = Math.sqrt(2 * A) * sinW0;
+        b0 = A * ((A + 1) + (A - 1) * cosW0 + beta);
+        b1 = -2 * A * ((A - 1) + (A + 1) * cosW0);
+        b2 = A * ((A + 1) + (A - 1) * cosW0 - beta);
+        a0 = (A + 1) - (A - 1) * cosW0 + beta;
+        a1 = 2 * ((A - 1) - (A + 1) * cosW0);
+        a2 = (A + 1) - (A - 1) * cosW0 - beta;
+      }
+      const w = (2 * Math.PI * freqHz) / sr;
+      const c1 = Math.cos(w), s1 = Math.sin(w);
+      const c2 = Math.cos(2 * w), s2 = Math.sin(2 * w);
+      const numRe = (b0 + b1 * c1 + b2 * c2) / a0;
+      const numIm = (-b1 * s1 - b2 * s2) / a0;
+      const denRe = 1 + (a1 * c1 + a2 * c2) / a0;
+      const denIm = (-a1 * s1 - a2 * s2) / a0;
+      const magSq = (numRe * numRe + numIm * numIm) / Math.max(1e-12, denRe * denRe + denIm * denIm);
+      return 10 * Math.log10(Math.max(1e-12, magSq));
+    }
+
+    function drawMasterEqCurveCanvas() {
+      const canvas = document.getElementById('canvas-v19-eq-curve');
+      if (!canvas) return;
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      const width = Math.max(320, Math.round(rect.width || 640));
+      const height = Math.max(84, Math.round(rect.height || 92));
+      if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
+        canvas.width = width * dpr;
+        canvas.height = height * dpr;
+      }
+      const ctx = canvas.getContext('2d');
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.fillStyle = '#070a11';
+      ctx.fillRect(0, 0, width, height);
+
+      const minF = 20, maxF = 20000;
+      const logMin = Math.log10(minF), logMax = Math.log10(maxF);
+      const freqToX = (f) => ((Math.log10(f) - logMin) / (logMax - logMin)) * width;
+      const dbToY = (db) => height * 0.5 - (Math.max(-8, Math.min(8, db)) / 8) * (height * 0.44);
+
+      [-6, -3, 0, 3, 6].forEach((db) => {
+        const y = dbToY(db);
+        ctx.strokeStyle = db === 0 ? 'rgba(148,163,184,0.35)' : 'rgba(51,65,85,0.45)';
+        ctx.lineWidth = db === 0 ? 1.2 : 0.8;
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke();
+      });
+
+      [65, 280, 1000, 2200, 5000, 11000].forEach((f) => {
+        const x = freqToX(f);
+        ctx.strokeStyle = 'rgba(56,189,248,0.16)';
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke();
+      });
+
+      const active = Boolean(studioState.v19_master_eq_enable);
+      const lowG = active ? Number(studioState.v19_eq_low_db || 0) : 0;
+      const mudG = active ? Number(studioState.v19_eq_mud_db || 0) : 0;
+      const presG = active ? Number(studioState.v19_eq_presence_db || 0) : 0;
+      const biteG = active ? Number(studioState.v19_eq_bite_db || 0) : 0;
+      const airG = active ? Number(studioState.v19_eq_air_db || 0) : 0;
+      const tiltG = active ? Number(studioState.v19_eq_tilt_db || 0) : 0;
+
+      const pts = [];
+      const steps = 140;
+      for (let i = 0; i <= steps; i++) {
+        const f = Math.pow(10, logMin + (i / steps) * (logMax - logMin));
+        const totalDb =
+          _rbjBiquadMagDb('lowshelf', 65, lowG, 0.707, f) +
+          _rbjBiquadMagDb('peaking', 280, mudG, 1.1, f) +
+          _rbjBiquadMagDb('peaking', 2200, presG, 1.0, f) +
+          _rbjBiquadMagDb('peaking', 5000, biteG, 1.2, f) +
+          _rbjBiquadMagDb('highshelf', 11000, airG, 0.707, f) +
+          _rbjBiquadMagDb('lowshelf', 1000, -tiltG, 0.5, f) +
+          _rbjBiquadMagDb('highshelf', 1000, tiltG, 0.5, f);
+        pts.push([freqToX(f), dbToY(totalDb)]);
+      }
+
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], dbToY(0));
+      pts.forEach(([x, y]) => ctx.lineTo(x, y));
+      ctx.lineTo(pts[pts.length - 1][0], dbToY(0));
+      ctx.closePath();
+      ctx.fillStyle = active ? 'rgba(34,211,238,0.16)' : 'rgba(100,116,139,0.08)';
+      ctx.fill();
+
+      ctx.beginPath();
+      pts.forEach(([x, y], idx) => (idx === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+      ctx.strokeStyle = active ? '#22d3ee' : '#64748b';
+      ctx.lineWidth = active ? 2.2 : 1.4;
+      ctx.stroke();
+
+      [
+        { f: 65, g: lowG, c: '#fb7185' },
+        { f: 280, g: mudG, c: '#fbbf24' },
+        { f: 2200, g: presG, c: '#34d399' },
+        { f: 5000, g: biteG, c: '#38bdf8' },
+        { f: 11000, g: airG, c: '#22d3ee' }
+      ].forEach((node) => {
+        ctx.beginPath();
+        ctx.arc(freqToX(node.f), dbToY(node.g), active ? 3.5 : 2.5, 0, Math.PI * 2);
+        ctx.fillStyle = active ? node.c : '#475569';
+        ctx.fill();
+      });
+
+      ctx.restore();
+    }
+
+    function _radix2FftPower(realArr) {
+      const n = realArr.length;
+      const re = new Float64Array(n);
+      const im = new Float64Array(n);
+      for (let i = 0; i < n; i++) re[i] = realArr[i];
+      for (let i = 1, j = 0; i < n; i++) {
+        let bit = n >> 1;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j ^= bit;
+        if (i < j) { const tmp = re[i]; re[i] = re[j]; re[j] = tmp; }
+      }
+      for (let len = 2; len <= n; len <<= 1) {
+        const ang = (-2 * Math.PI) / len;
+        const wLenRe = Math.cos(ang), wLenIm = Math.sin(ang);
+        for (let i = 0; i < n; i += len) {
+          let wRe = 1, wIm = 0;
+          const half = len >> 1;
+          for (let j = 0; j < half; j++) {
+            const uRe = re[i + j], uIm = im[i + j];
+            const vRe = re[i + j + half] * wRe - im[i + j + half] * wIm;
+            const vIm = re[i + j + half] * wIm + im[i + j + half] * wRe;
+            re[i + j] = uRe + vRe; im[i + j] = uIm + vIm;
+            re[i + j + half] = uRe - vRe; im[i + j + half] = uIm - vIm;
+            const nextRe = wRe * wLenRe - wIm * wLenIm;
+            wIm = wRe * wLenIm + wIm * wLenRe;
+            wRe = nextRe;
+          }
+        }
+      }
+      const halfN = (n >> 1) + 1;
+      const pwr = new Float64Array(halfN);
+      for (let k = 0; k < halfN; k++) pwr[k] = re[k] * re[k] + im[k] * im[k];
+      return pwr;
+    }
+
+    function _computeBrowser5BandSpectrumDb(audioBuffer) {
+      const sr = audioBuffer.sampleRate;
+      const ch0 = audioBuffer.getChannelData(0);
+      const ch1 = audioBuffer.numberOfChannels > 1 ? audioBuffer.getChannelData(1) : ch0;
+      const len = ch0.length;
+      const fftSize = 4096;
+      const halfN = (fftSize >> 1) + 1;
+      const avgPwr = new Float64Array(halfN);
+      const win = new Float64Array(fftSize);
+      for (let i = 0; i < fftSize; i++) win[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (fftSize - 1)));
+      const maxFrames = 72;
+      const step = Math.max(fftSize, Math.floor((len - fftSize) / maxFrames));
+      const frame = new Float64Array(fftSize);
+      let used = 0;
+      const threshLin = Math.pow(10, -45 / 20);
+      for (let start = 0; start + fftSize <= len && used < maxFrames; start += step) {
+        let sumSq = 0;
+        for (let i = 0; i < fftSize; i++) {
+          const s = 0.5 * (ch0[start + i] + ch1[start + i]);
+          sumSq += s * s;
+          frame[i] = s * win[i];
+        }
+        if (Math.sqrt(sumSq / fftSize) < threshLin) continue;
+        const pwr = _radix2FftPower(frame);
+        for (let k = 0; k < halfN; k++) avgPwr[k] += pwr[k];
+        used++;
+      }
+      if (used === 0) return null;
+      const bandRanges = {
+        v19_eq_low_db: [35, 130],
+        v19_eq_mud_db: [150, 500],
+        v19_eq_presence_db: [1100, 3400],
+        v19_eq_bite_db: [3400, 7500],
+        v19_eq_air_db: [7500, 16500]
+      };
+      const out = {};
+      Object.entries(bandRanges).forEach(([key, [lo, hi]]) => {
+        const kLo = Math.max(1, Math.floor((lo * fftSize) / sr));
+        const kHi = Math.min(halfN - 1, Math.ceil((Math.min(hi, sr * 0.48) * fftSize) / sr));
+        let sum = 0, cnt = 0;
+        for (let k = kLo; k <= kHi; k++) { sum += avgPwr[k] / used; cnt++; }
+        out[key] = 10 * Math.log10(Math.max(1e-18, sum / Math.max(1, cnt)));
+      });
+      return out;
+    }
+
+    async function matchMasterEqToSlotA() {
+      const btn = document.getElementById('btn-match-slot-a-eq');
+      const statusEl = document.getElementById('v19-eq-match-status');
+      const strengthPct = Number(studioState.v19_eq_match_strength ?? 75);
+      const slotAPath = (window.__HMS_AB_SOURCES__?.A?.path || window.__HMS_TELEMETRY_BASELINE__?.wav_path || '').trim();
+      const slotBPath = (window.__HMS_AB_SOURCES__?.B?.path || '').trim();
+      const songDir = (document.getElementById('input-source-dir')?.value || '').trim();
+
+      if (btn) btn.disabled = true;
+      if (statusEl) statusEl.textContent = 'Analyzing Slot A reference spectrum...';
+
+      try {
+        let matchedBands = null;
+        let matchSummary = '';
+
+        if (slotAPath) {
+          const payload = {
+            reference_wav_path: slotAPath,
+            target_wav_path: slotBPath,
+            song_dir: songDir,
+            strength_pct: strengthPct
+          };
+          let res = null;
+          if (hasPythonBridge() && typeof window.pywebview.api.match_reference_eq === 'function') {
+            res = await window.pywebview.api.match_reference_eq(payload);
+          } else {
+            const apiBase = (window.location && window.location.origin && window.location.origin.startsWith('http'))
+              ? window.location.origin
+              : 'http://127.0.0.1:8765';
+            const resp = await fetch(`${apiBase}/api/eq/match-reference`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+            });
+            res = await resp.json();
+          }
+          if (res && res.status === 'ok' && res.bands) {
+            matchedBands = res.bands;
+            matchSummary = `Matched "${res.target_file || 'Master'}" -> Slot A "${res.reference_file || 'Reference'}" (${res.strength_pct}%)`;
+          } else if (!auditionSources.A?.audioBuffer || !auditionSources.B?.audioBuffer) {
+            throw new Error((res && res.message) || 'Backend reference EQ match failed.');
+          }
+        }
+
+        if (!matchedBands) {
+          const bufA = auditionSources.A?.audioBuffer;
+          const bufB = auditionSources.B?.audioBuffer;
+          if (!bufA || !bufB) {
+            throw new Error('Load your reference track into Slot A and your cleaned master into Slot B (or select a song folder with a rendered master) first.');
+          }
+          const specA = _computeBrowser5BandSpectrumDb(bufA);
+          const specB = _computeBrowser5BandSpectrumDb(bufB);
+          if (!specA || !specB) throw new Error('Audio in Slot A or Slot B is too quiet to measure.');
+          const med = (obj) => {
+            const vals = V19_EQ_BAND_KEYS.map((k) => obj[k]).sort((a, b) => a - b);
+            return vals[Math.floor(vals.length / 2)];
+          };
+          const medA = med(specA), medB = med(specB);
+          const scale = Math.max(0, Math.min(100, strengthPct)) / 100;
+          matchedBands = { v19_eq_tilt_db: 0.0 };
+          V19_EQ_BAND_KEYS.forEach((k) => {
+            const delta = (specA[k] - medA) - (specB[k] - medB);
+            matchedBands[k] = Number(Math.max(-4.5, Math.min(4.5, delta * scale)).toFixed(1));
+          });
+          matchSummary = `Matched Slot B "${auditionSources.B.file.name}" -> Slot A "${auditionSources.A.file.name}" (${strengthPct}%)`;
+        }
+
+        _v19ApplyingPreset = true;
+        try {
+          V19_EQ_BAND_KEYS.forEach((k) => updateParam(k, Number(matchedBands[k] || 0)));
+          updateParam('v19_eq_tilt_db', Number(matchedBands.v19_eq_tilt_db || 0));
+          studioState.v19_master_eq_preset = 'matched_slot_a';
+          const sel = document.getElementById('select-v19_master_eq_preset');
+          if (sel) sel.value = 'matched_slot_a';
+          updateParam('v19_master_eq_enable', true);
+        } finally {
+          _v19ApplyingPreset = false;
+        }
+        drawMasterEqCurveCanvas();
+        if (statusEl) statusEl.textContent = matchSummary;
+        logConsole(`[SUCCESS] ${matchSummary}`);
+      } catch (err) {
+        if (statusEl) statusEl.textContent = `Match skipped: ${err.message || err}`;
+        logConsole(`[INFO] Match Slot A Tone: ${err.message || err}`);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    window.addEventListener('DOMContentLoaded', () => setTimeout(drawMasterEqCurveCanvas, 120));
+    window.addEventListener('resize', drawMasterEqCurveCanvas);
 
     function resetAllMixerControls() {
 
@@ -3742,7 +4305,24 @@
               ? document.getElementById('chk-v15_auto_lufs_enable').checked
               : studioState.v15_auto_lufs_enable
           ),
-          v15_target_lufs: Number(studioState.v15_target_lufs)
+          v15_target_lufs: Number(studioState.v15_target_lufs),
+          v19_master_eq_enable: Boolean(
+            document.getElementById('chk-v19_master_eq_enable')
+              ? document.getElementById('chk-v19_master_eq_enable').checked
+              : studioState.v19_master_eq_enable
+          ),
+          v19_master_eq_preset: String(
+            document.getElementById('select-v19_master_eq_preset')?.value
+              || studioState.v19_master_eq_preset
+              || 'flat'
+          ),
+          v19_eq_low_db: Number(studioState.v19_eq_low_db || 0),
+          v19_eq_mud_db: Number(studioState.v19_eq_mud_db || 0),
+          v19_eq_presence_db: Number(studioState.v19_eq_presence_db || 0),
+          v19_eq_bite_db: Number(studioState.v19_eq_bite_db || 0),
+          v19_eq_air_db: Number(studioState.v19_eq_air_db || 0),
+          v19_eq_tilt_db: Number(studioState.v19_eq_tilt_db || 0),
+          v19_eq_match_strength: Number(studioState.v19_eq_match_strength ?? 75)
 
         },
 
@@ -3835,6 +4415,7 @@
     let gainNode = null;
 
     let pocketFilterNode = null;
+    let masterEqNodes = null;
 
     let audioElement = null;
 
@@ -3913,11 +4494,35 @@
 
         pocketFilterNode.gain.value = studioState.nova_music_pocket_db;
 
-
+        // Track 6B: 5-Band Master Finishing EQ + Tone Tilt (exact RBJ mirror of hms_dsp_v15_core)
+        const mkEq = (type, freq, q) => {
+          const n = audioCtx.createBiquadFilter();
+          n.type = type;
+          n.frequency.value = freq;
+          if (q !== undefined) n.Q.value = q;
+          n.gain.value = 0;
+          return n;
+        };
+        masterEqNodes = {
+          low: mkEq('lowshelf', 65),
+          mud: mkEq('peaking', 280, 1.1),
+          presence: mkEq('peaking', 2200, 1.0),
+          bite: mkEq('peaking', 5000, 1.2),
+          air: mkEq('highshelf', 11000),
+          tiltLow: mkEq('lowshelf', 1000),
+          tiltHigh: mkEq('highshelf', 1000)
+        };
 
         gainNode = audioCtx.createGain();
 
-        pocketFilterNode.connect(gainNode);
+        pocketFilterNode.connect(masterEqNodes.low);
+        masterEqNodes.low.connect(masterEqNodes.mud);
+        masterEqNodes.mud.connect(masterEqNodes.presence);
+        masterEqNodes.presence.connect(masterEqNodes.bite);
+        masterEqNodes.bite.connect(masterEqNodes.air);
+        masterEqNodes.air.connect(masterEqNodes.tiltLow);
+        masterEqNodes.tiltLow.connect(masterEqNodes.tiltHigh);
+        masterEqNodes.tiltHigh.connect(gainNode);
 
         gainNode.connect(analyserNode);
 
@@ -3934,6 +4539,21 @@
 
 
     function syncWebAudioDSP() {
+
+      const eqBadge = document.getElementById('badge-v19-eq-preview');
+      const eqLiveActive = Boolean(studioState.v19_master_eq_enable) && activeABMode !== 'raw';
+      if (eqBadge) {
+        if (eqLiveActive) {
+          eqBadge.textContent = 'LIVE EQ PREVIEW ON';
+          eqBadge.className = 'px-2 py-0.5 rounded bg-cyan-950/80 border border-cyan-400/60 text-cyan-200 font-mono text-[10px] font-bold';
+        } else if (studioState.v19_master_eq_enable) {
+          eqBadge.textContent = 'EQ ARMED (RAW BYPASS)';
+          eqBadge.className = 'px-2 py-0.5 rounded bg-amber-950/70 border border-amber-400/50 text-amber-200 font-mono text-[10px]';
+        } else {
+          eqBadge.textContent = 'EQ BYPASS';
+          eqBadge.className = 'px-2 py-0.5 rounded bg-slate-800/90 border border-slate-600/60 text-slate-400 font-mono text-[10px]';
+        }
+      }
 
       if (!audioCtx || !gainNode || !pocketFilterNode) return;
 
@@ -3952,6 +4572,19 @@
       gainNode.gain.value = activeABMode === 'raw' ? 0.85 : Math.min(1.4, avgBus * ceilingGain);
 
       pocketFilterNode.gain.value = activeABMode === 'raw' ? 0 : studioState.nova_music_pocket_db;
+
+      if (masterEqNodes) {
+        const now = audioCtx.currentTime;
+        const setG = (node, g) => node.gain.setTargetAtTime(eqLiveActive ? Number(g || 0) : 0, now, 0.015);
+        setG(masterEqNodes.low, studioState.v19_eq_low_db);
+        setG(masterEqNodes.mud, studioState.v19_eq_mud_db);
+        setG(masterEqNodes.presence, studioState.v19_eq_presence_db);
+        setG(masterEqNodes.bite, studioState.v19_eq_bite_db);
+        setG(masterEqNodes.air, studioState.v19_eq_air_db);
+        const tilt = Number(studioState.v19_eq_tilt_db || 0);
+        setG(masterEqNodes.tiltLow, -tilt);
+        setG(masterEqNodes.tiltHigh, tilt);
+      }
 
     }
 
@@ -4098,11 +4731,24 @@
     }
 
     window.hmsLoadStemAudioIntoSlot = async function(path, slot) {
-      const result = await window.pywebview.api.read_audio_file_data(path);
-      if (!result || result.status !== 'ok') throw new Error((result && result.message) || 'Could not load WAV.');
-      const bytes = Uint8Array.from(atob(result.data), ch => ch.charCodeAt(0));
-      const file = new File([bytes], result.name, { type: 'audio/wav' });
-      Object.defineProperty(file, 'path', { value: result.path });
+      let file = null;
+      if (hasPythonBridge() && typeof window.pywebview.api.read_audio_file_data === 'function') {
+        const result = await window.pywebview.api.read_audio_file_data(path);
+        if (!result || result.status !== 'ok') throw new Error((result && result.message) || 'Could not load WAV.');
+        const bytes = Uint8Array.from(atob(result.data), ch => ch.charCodeAt(0));
+        file = new File([bytes], result.name, { type: 'audio/wav' });
+        Object.defineProperty(file, 'path', { value: result.path });
+      } else {
+        const apiBase = (window.location && window.location.origin && window.location.origin.startsWith('http'))
+          ? window.location.origin
+          : 'http://127.0.0.1:8765';
+        const resp = await fetch(`${apiBase}/api/stream_wav?path=${encodeURIComponent(path)}`);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status} streaming rendered WAV`);
+        const blob = await resp.blob();
+        const name = String(path).split(/[\\/]/).pop() || 'MASTER_MIX.wav';
+        file = new File([blob], name, { type: 'audio/wav' });
+        Object.defineProperty(file, 'path', { value: path });
+      }
       await loadUserAudioFile({ target: { files: [file], value: '' } }, slot);
     };
 
@@ -4689,6 +5335,37 @@
 
 
 
+    async function handlePostRenderHandoff(actionType, res) {
+      if (!res || res.status !== 'ok') return;
+      if (actionType !== 'live_clean' && actionType !== 'glue_only' && actionType !== 'gemini_tune') return;
+      const masterPath = (
+        res.summary?.master_wav_path
+        || res.result?.master_wav_path
+        || res.master_wav_path
+        || ''
+      ).trim();
+
+      const autoSlotB = Boolean(document.getElementById('chk-v19-auto-load-slot-b')?.checked);
+      if (autoSlotB && masterPath && typeof window.hmsLoadStemAudioIntoSlot === 'function') {
+        try {
+          await window.hmsLoadStemAudioIntoSlot(masterPath, 'B');
+          logConsole(`[SUCCESS] Auto-loaded rendered master into Audition Slot B -> ${masterPath}`);
+        } catch (err) {
+          logConsole(`[INFO] Auto-load Slot B skipped: ${err.message || err}`);
+        }
+      }
+
+      const autoQc = Boolean(document.getElementById('chk-v19-auto-run-qc')?.checked);
+      if (autoQc && typeof runMasterQcGateFromUI === 'function') {
+        try {
+          logConsole('[RUN] Auto-running Master QC Gate (gemini-decision-2) on newly rendered master...');
+          await runMasterQcGateFromUI();
+        } catch (err) {
+          logConsole(`[INFO] Auto-QC skipped: ${err.message || err}`);
+        }
+      }
+    }
+
     async function triggerAction(actionType) {
 
       const payload = buildCurrentMixPayload();
@@ -4715,11 +5392,12 @@
 
           if (res && res.status === 'error') {
 
-            logConsole(`[ERROR] Backend rejected "${actionType}": ${res.error}`);
+            logConsole(`[ERROR] Backend rejected "${actionType}": ${res.error || res.message}`);
 
           } else {
 
             logConsole(`[INFO] Backend accepted "${actionType}": ${JSON.stringify(res)}`);
+            await handlePostRenderHandoff(actionType, res);
 
           }
 
@@ -4752,6 +5430,7 @@
           const json = await resp.json();
 
           logConsole(`[SUCCESS] Local REST API (:8765) -> ${JSON.stringify(json)}`);
+          await handlePostRenderHandoff(actionType, json);
 
           return;
 
@@ -4967,7 +5646,10 @@
         `<span class="text-slate-300">De-Ess:</span> ${vst.v15_deesser_max_reduction_db ?? '-'} dB`,
         `<span class="text-slate-300">Rider:</span> ±${vst.v15_vocal_rider_range_db ?? '-'} dB`,
         `<span class="text-slate-300">Tape:</span> ${vst.rhythm_tape_drive ?? '-'}`,
-        `<span class="text-slate-300">Sub:</span> ${vst.v15_sub_xover_hz ?? '-'}Hz / ${vst.v15_sub_weight_db ?? '-'}dB`
+        `<span class="text-slate-300">Sub:</span> ${vst.v15_sub_xover_hz ?? '-'}Hz / ${vst.v15_sub_weight_db ?? '-'}dB`,
+        vst.v19_master_eq_enable
+          ? `<span class="text-cyan-300">Master EQ (${escapeGeminiHtml(String(vst.v19_master_eq_preset || 'custom'))}):</span> L:${vst.v19_eq_low_db ?? 0} M:${vst.v19_eq_mud_db ?? 0} P:${vst.v19_eq_presence_db ?? 0} B:${vst.v19_eq_bite_db ?? 0} A:${vst.v19_eq_air_db ?? 0} T:${vst.v19_eq_tilt_db ?? 0}dB`
+          : `<span class="text-slate-500">Master EQ:</span> Flat`
       ].join(' • ');
     }
 
