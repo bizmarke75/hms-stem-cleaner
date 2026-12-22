@@ -47,6 +47,7 @@ if os.path.isdir(HMS_REPO_DIR) and HMS_REPO_DIR not in sys.path:
     sys.path.insert(0, HMS_REPO_DIR)
 
 APP_VERSION = "1.8.0"
+V2_HTML_NAME = "hms_studio_v2.html"
 V14_HTML_NAME = "337_west_hms_unified_studio_web_daw_v1.4.html"
 LEGACY_HTML_NAME = "hms_web_daw.html"
 ACTIVE_SONG_DIR = ""
@@ -185,6 +186,39 @@ def resolve_v1_4_ui_html(override_path=None):
                 return str(dl)
 
     return os.path.join(HMS_REPO_DIR, V14_HTML_NAME)
+
+
+def resolve_ui_html(mode: str = "v2", override_path: Optional[str] = None) -> str:
+    """Resolve the active Studio UI HTML (v2 Studio default or Classic v1.8 fallback).
+
+    Parameters:
+        mode: ``"v2"`` (default clean Studio UI) or ``"classic"`` (legacy v1.8 console).
+        override_path: Optional explicit HTML file path override.
+
+    Returns:
+        Normalized path to the resolved HTML file.
+    """
+    if override_path and os.path.isfile(override_path):
+        return os.path.normpath(override_path)
+
+    clean_mode = str(mode or "v2").strip().lower()
+    if clean_mode == "classic":
+        return resolve_v1_4_ui_html()
+
+    search_dirs = [
+        _HMS_PATHS.get("bundle_dir"),
+        _HMS_PATHS.get("install_dir"),
+        HMS_REPO_DIR,
+    ]
+    for base in search_dirs:
+        if not base:
+            continue
+        cand = os.path.join(base, V2_HTML_NAME)
+        if os.path.isfile(cand):
+            print(f"[SUCCESS] Resolved HMS Studio v2 UI file: {cand}")
+            return os.path.normpath(cand)
+
+    return resolve_v1_4_ui_html()
 
 
 # ==============================================================================
@@ -660,22 +694,23 @@ def ensure_local_rest_server_running(host="127.0.0.1", port=8765):
     return False, None
 
 
-def launch_hms_web_daw_desktop(html_path=None, width=1520, height=920):
+def launch_hms_web_daw_desktop(html_path=None, width=1520, height=920, ui_mode="v2"):
     bridge = get_shared_bridge()
     ensure_local_rest_server_running(port=8765)
-    resolved_html = resolve_v1_4_ui_html(html_path)
+    resolved_html = resolve_ui_html(mode=ui_mode, override_path=html_path)
     if not os.path.isfile(resolved_html):
         print(f"[ERROR] Missing Web-DAW UI HTML: {resolved_html}")
         return False
     try:
         import webview
+        mode_tag = "Classic Console" if str(ui_mode).lower() == "classic" else "Studio v2"
         window = webview.create_window(
-            title=f"337 West Productions — HMS Unified Studio Suite v{APP_VERSION} (Web-DAW)",
+            title=f"337 West Productions — HMS Unified Studio Suite v{APP_VERSION} ({mode_tag})",
             url=resolved_html,
             js_api=bridge,
             width=width,
             height=height,
-            min_size=(1180, 740),
+            min_size=(1120, 720),
             background_color="#07090e",
         )
         bridge.set_window(window)
@@ -1744,6 +1779,109 @@ def _attach_verify_api_keys_to_bridge():
             print(f"[ERROR] HMSWebDawBridge.match_reference_eq failed:\n{err}")
             return {"status": "error", "message": err}
 
+    def switch_ui_mode(self, mode="classic"):
+        """Switch the active PyWebView desktop window between 'v2' and 'classic' UIs."""
+        try:
+            clean_mode = "classic" if str(mode or "").strip().lower() == "classic" else "v2"
+            target_html = resolve_ui_html(mode=clean_mode)
+            if not os.path.isfile(target_html):
+                return {"status": "error", "message": f"UI HTML not found: {target_html}"}
+            win = getattr(self, "_window", None)
+            if win is not None:
+                win.load_url(Path(target_html).as_uri())
+                return {"status": "ok", "mode": clean_mode, "path": target_html}
+            return {"status": "ok", "mode": clean_mode, "path": target_html, "url": "/classic" if clean_mode == "classic" else "/"}
+        except Exception as exc:
+            return {"status": "error", "message": str(exc)}
+
+    def get_song_inspection(self, folder_path=None):
+        """Inspect a song directory to detect raw stems, cleaned stems, master WAV, and saved JSON."""
+        import os as _os
+        try:
+            target = str(folder_path or self.active_song_dir or ACTIVE_SONG_DIR or "").strip()
+            if not target or not _os.path.isdir(target):
+                return {"status": "error", "message": "Select a valid song folder first."}
+            norm_dir = _os.path.normpath(target)
+            clean_count = 0
+            raw_count = 0
+            master_candidates = []
+            for bus_name in ("Vocals", "Rhythm", "Music"):
+                bdir = _os.path.join(norm_dir, bus_name)
+                if _os.path.isdir(bdir):
+                    for fn in sorted(_os.listdir(bdir)):
+                        if fn.lower().endswith(".wav"):
+                            if fn.upper().endswith("_CLEAN.WAV"):
+                                clean_count += 1
+                            else:
+                                raw_count += 1
+            for fn in sorted(_os.listdir(norm_dir)):
+                fpath = _os.path.join(norm_dir, fn)
+                if not _os.path.isfile(fpath) or _os.path.getsize(fpath) <= 0:
+                    continue
+                low = fn.lower()
+                if low.endswith("_master_mix.wav") or low.endswith("_gemini_tuned_master.wav"):
+                    master_candidates.append(fpath)
+                elif low.endswith(".wav") and not low.endswith("_glued.wav") and not low.endswith("_clean.wav"):
+                    raw_count += 1
+            latest_master = max(master_candidates, key=_os.path.getmtime) if master_candidates else ""
+            saved_mix = None
+            if self.json_mgr:
+                saved_mix = self.json_mgr.load_song_mix_json(norm_dir, log_callback=lambda _: None)
+            return {
+                "status": "ok",
+                "song_dir": norm_dir,
+                "song_name": _os.path.basename(norm_dir),
+                "has_clean_stems": clean_count > 0,
+                "clean_stem_count": clean_count,
+                "raw_stem_count": raw_count,
+                "latest_master_wav": latest_master,
+                "saved_mix": saved_mix,
+            }
+        except Exception as exc:
+            return {"status": "error", "message": str(exc)}
+
+    def analyze_wav_lufs(self, payload=None):
+        """Run full WAV telemetry (LUFS, Peak, BPM, Centroid, L/M/H, Width, Phase) on a WAV path."""
+        import json as _json
+        try:
+            if isinstance(payload, str):
+                try:
+                    payload = _json.loads(payload)
+                except Exception:
+                    payload = {"wav_path": payload}
+            payload = payload or {}
+            wav_path = str(payload.get("wav_path") or payload.get("path") or "").strip()
+            if not wav_path or not os.path.isfile(wav_path):
+                return {"status": "error", "message": f"WAV file not found: {wav_path}"}
+            import hms_wav_telemetry as wt
+
+            pcm = wt.read_pcm_wav_channels(wav_path)
+            if pcm.get("status") != "ok":
+                return pcm
+            metrics = wt.compute_telemetry_metrics(pcm)
+            if isinstance(metrics, dict) and metrics.get("status") == "ok":
+                inner = metrics.get("metrics") or {}
+                bands = inner.get("bands_pct") or {}
+                flattened = dict(metrics)
+                flattened.update({
+                    "wav_path": wav_path,
+                    "lufs_integrated": inner.get("lufs"),
+                    "lufs": inner.get("lufs"),
+                    "peak_dbfs": inner.get("peak_dbfs"),
+                    "bpm": inner.get("bpm"),
+                    "spectral_centroid_hz": inner.get("centroid_hz"),
+                    "centroid_hz": inner.get("centroid_hz"),
+                    "stereo_width_pct": inner.get("stereo_width_pct"),
+                    "phase_correlation": inner.get("phase_correlation"),
+                    "low_energy_pct": bands.get("low"),
+                    "mid_energy_pct": bands.get("mid"),
+                    "high_energy_pct": bands.get("high"),
+                })
+                return flattened
+            return metrics
+        except Exception as exc:
+            return {"status": "error", "message": str(exc)}
+
     HMSWebDawBridge.generate_gemini_mix_advisor = generate_gemini_mix_advisor
     HMSWebDawBridge.chat_gemini_mix_coach = chat_gemini_mix_coach
     HMSWebDawBridge.reset_gemini_coach_session = reset_gemini_coach_session
@@ -1751,6 +1889,9 @@ def _attach_verify_api_keys_to_bridge():
     HMSWebDawBridge.run_master_qc_gate = run_master_qc_gate
     HMSWebDawBridge.get_master_eq_presets = get_master_eq_presets
     HMSWebDawBridge.match_reference_eq = match_reference_eq
+    HMSWebDawBridge.switch_ui_mode = switch_ui_mode
+    HMSWebDawBridge.get_song_inspection = get_song_inspection
+    HMSWebDawBridge.analyze_wav_lufs = analyze_wav_lufs
 
 
 _attach_verify_api_keys_to_bridge()
@@ -2499,6 +2640,7 @@ if __name__ == "__main__":
     parser.add_argument("--test-bridge", action="store_true", help="Verify HMSWebDawBridge in isolation")
     parser.add_argument("--test-server", action="store_true", help="Verify Local REST API (:8765)")
     parser.add_argument("--html", type=str, default=None, help="Optional explicit HTML path")
+    parser.add_argument("--classic", action="store_true", help="Launch the Classic v1.8 Web-DAW UI")
     args = parser.parse_args()
 
     if args.selftest or args.test_bridge:
@@ -2510,5 +2652,8 @@ if __name__ == "__main__":
             srv.shutdown()
         print("[SUCCESS] LOCAL REST SERVER (:8765) VERIFICATION PASSED 100%!")
     else:
-        launch_hms_web_daw_desktop(html_path=args.html)
+        launch_hms_web_daw_desktop(
+            html_path=args.html,
+            ui_mode="classic" if args.classic else "v2",
+        )
 

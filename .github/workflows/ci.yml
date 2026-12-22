@@ -70,7 +70,7 @@ jobs:
 
       - name: Validate inline Web-DAW JavaScript syntax
         run: |
-          python -c "import re, subprocess, sys, pathlib; html = pathlib.Path('337_west_hms_unified_studio_web_daw_v1.4.html').read_text(encoding='utf-8'); scripts = re.findall(r'<script(?:\s[^>]*)?>([\s\S]*?)</script>', html); errs = 0; [errs := errs + (0 if subprocess.run(['node', '--check'], input=s.encode('utf-8'), capture_output=True).returncode == 0 else (print('JS ERR block', i, subprocess.run(['node', '--check'], input=s.encode('utf-8'), capture_output=True).stderr.decode('utf-8', 'replace')) or 1)) for i, s in enumerate(scripts) if s.strip()]; print('SCRIPT_BLOCKS:', len(scripts), 'JS_SYNTAX_ERRORS:', errs); sys.exit(1 if errs else 0)"
+          python -c "import re, subprocess, sys, pathlib; errs = 0; total = 0; [ (lambda p: [ (lambda s: (globals().__setitem__('total', total + 1), globals().__setitem__('errs', errs + (0 if subprocess.run(['node', '--check'], input=s.encode('utf-8'), capture_output=True).returncode == 0 else (print('JS ERR', p, i, subprocess.run(['node', '--check'], input=s.encode('utf-8'), capture_output=True).stderr.decode('utf-8', 'replace')) or 1))))) (s) for i, s in enumerate(re.findall(r'<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)</script>', pathlib.Path(p).read_text(encoding='utf-8'), flags=re.I)) if s.strip() ])(f) for f in ('hms_studio_v2.html', '337_west_hms_unified_studio_web_daw_v1.4.html') ]; print('SCRIPT_BLOCKS:', total, 'JS_SYNTAX_ERRORS:', errs); sys.exit(1 if errs else 0)"
 
       - name: Zero-byte & JSON integrity gate
         run: |

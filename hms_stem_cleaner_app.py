@@ -260,6 +260,7 @@ def restore_song_checkpoint(song_name, vault_root=None):
     Restores the most recent safety checkpoint for song_name from vault_root
     back to its original directory byte-for-byte.
     """
+    clear_master_render_cache()
     if vault_root is None:
         vault_root = os.path.join(get_app_base_dir(), "_HMS_Rollback_Vault")
 
@@ -849,6 +850,7 @@ def resum_clean_stems_with_overrides(
     stem_overrides=None,
     song_name=None,
     log_callback=print,
+    write_glued_files=True,
 ):
     """
     Re-load individual *_CLEAN.wav stems, apply Track 3 console settings, and
@@ -984,10 +986,13 @@ def resum_clean_stems_with_overrides(
 
             bus_buffers[bus_name] = np.ascontiguousarray(bus_sum, dtype=np.float32)
             bus_file_path = os.path.join(norm_song_dir, f"{song_name}_{bus_name}_GLUED.wav")
-            if write_wav_atomic(bus_file_path, bus_buffers[bus_name], target_sr, bit_depth=24):
-                bus_file_paths.append(bus_file_path)
+            if write_glued_files:
+                if write_wav_atomic(bus_file_path, bus_buffers[bus_name], target_sr, bit_depth=24):
+                    bus_file_paths.append(bus_file_path)
+                else:
+                    log_callback(f"[ERROR] Failed atomically refreshing [{bus_name}] glued bus.")
             else:
-                log_callback(f"[ERROR] Failed atomically refreshing [{bus_name}] glued bus.")
+                bus_file_paths.append(bus_file_path)
 
         return {
             "bus_buffers": bus_buffers,
@@ -1279,6 +1284,92 @@ def apply_v15_vocal_deesser(
     return _v15_apply_frame_gain(signal, -reduction_db, hop, attenuated_component=band)
 
 
+_PRE_EQ_MASTER_CACHE_LOCK = threading.Lock()
+_PRE_EQ_MASTER_CACHE = {
+    "key": None,
+    "buffer": None,
+    "sr": None,
+    "glued_bus_paths": [],
+    "sub_mono_stats": None,
+}
+
+_FAST_REMASTER_ONLY_KEYS = {
+    "master_ceiling_db",
+    "v15_auto_lufs_enable",
+    "v15_target_lufs",
+    "v19_master_eq_enable",
+    "v19_master_eq_preset",
+    "v19_eq_low_db",
+    "v19_eq_mud_db",
+    "v19_eq_presence_db",
+    "v19_eq_bite_db",
+    "v19_eq_air_db",
+    "v19_eq_tilt_db",
+    "v19_eq_match_strength",
+}
+
+
+def clear_master_render_cache() -> None:
+    """Invalidate the in-memory Pre-EQ Fast Re-Master buffer cache."""
+    with _PRE_EQ_MASTER_CACHE_LOCK:
+        _PRE_EQ_MASTER_CACHE["key"] = None
+        _PRE_EQ_MASTER_CACHE["buffer"] = None
+        _PRE_EQ_MASTER_CACHE["sr"] = None
+        _PRE_EQ_MASTER_CACHE["glued_bus_paths"] = []
+        _PRE_EQ_MASTER_CACHE["sub_mono_stats"] = None
+
+
+def _compute_master_cache_key(
+    norm_dest: str,
+    bus_weights: dict,
+    vocal_gate_db: float,
+    stem_overrides: dict,
+    vst_overrides: dict,
+    vst3_status: dict,
+) -> str:
+    """Build a deterministic fingerprint covering all upstream inputs before Master EQ/LUFS/Limiter."""
+    stem_fp = []
+    for bus_name in ("Vocals", "Rhythm", "Music"):
+        bus_dir = os.path.join(norm_dest, bus_name)
+        if os.path.isdir(bus_dir):
+            for fname in sorted(os.listdir(bus_dir)):
+                if fname.upper().endswith("_CLEAN.WAV"):
+                    fpath = os.path.join(bus_dir, fname)
+                    try:
+                        st = os.stat(fpath)
+                        stem_fp.append((bus_name, fname, st.st_size, st.st_mtime_ns))
+                    except OSError:
+                        pass
+    if not stem_fp and os.path.isdir(norm_dest):
+        for fname in sorted(os.listdir(norm_dest)):
+            if fname.lower().endswith("_glued.wav"):
+                fpath = os.path.join(norm_dest, fname)
+                try:
+                    st = os.stat(fpath)
+                    stem_fp.append(("GLUED", fname, st.st_size, st.st_mtime_ns))
+                except OSError:
+                    pass
+
+    upstream_vst = {
+        k: v for k, v in sorted((vst_overrides or {}).items())
+        if k not in _FAST_REMASTER_ONLY_KEYS
+    }
+    vst_bins = {
+        k: str(v or "") for k, v in sorted((vst3_status or {}).items())
+        if k in ("TDR Nova.vst3", "CHOWTapeModel.vst3")
+    }
+    payload = {
+        "dest": os.path.abspath(norm_dest).lower(),
+        "weights": {k: round(float(bus_weights.get(k, 1.0)), 4) for k in ("Vocals", "Rhythm", "Music")},
+        "vocal_gate_db": round(float(vocal_gate_db), 2),
+        "stem_overrides": stem_overrides,
+        "upstream_vst": upstream_vst,
+        "vst_bins": vst_bins,
+        "stems": stem_fp,
+    }
+    return json.dumps(payload, sort_keys=True, default=str)
+
+
 @_vst3_host_thread
 def render_master_mixdown(
     dest_song_dir,
@@ -1326,71 +1417,14 @@ def render_master_mixdown(
     result = {
         "master_wav_path": None,
         "glued_bus_paths": [],
-        "peak_db": None
+        "peak_db": None,
+        "fast_remaster_cache_hit": False,
     }
 
     try:
         if not os.path.exists(norm_dest):
             print(f"[ERROR] Destination song directory does not exist: {norm_dest}")
             return result
-
-        resum_result = resum_clean_stems_with_overrides(
-            norm_dest,
-            stem_overrides=stem_overrides,
-            song_name=song_name,
-            log_callback=print,
-        )
-        bus_buffers = resum_result["bus_buffers"]
-        target_sr = resum_result["target_sr"]
-        global_max_frames = resum_result["global_max_frames"]
-
-        if not bus_buffers or global_max_frames == 0 or target_sr is None:
-            print(f"[ERROR] No valid WAV stems found inside {norm_dest}\\Vocals, Rhythm, or Music!")
-            return result
-
-        if "Music" in bus_buffers and "Vocals" in bus_buffers:
-            _v15_ovr = vst_overrides if isinstance(vst_overrides, dict) else {}
-            _duck_db = float(_v15_ovr.get("v15_duck_max_db", _v15_ovr.get("nova_music_pocket_db", -3.2)))
-            bus_buffers["Music"] = suppress_vocal_bleed_in_music(
-                bus_buffers["Music"], bus_buffers["Vocals"], target_sr, max_duck_db=_duck_db
-            )
-
-        if "Vocals" in bus_buffers:
-            print("[RUN] Applying post-glue tail gate (-30.0 dB) to [Vocals] bus...")
-            vox_tightener = Pedalboard([
-                NoiseGate(threshold_db=-30.0, ratio=3.0, attack_ms=1.5, release_ms=85.0)
-            ])
-            bus_buffers["Vocals"] = np.ascontiguousarray(
-                vox_tightener(bus_buffers["Vocals"], target_sr), dtype=np.float32
-            )
-            rider_range_db = _v15_control_value(vst_overrides, "v15_vocal_rider_range_db", 4.0, 9.0)
-            print(f"[RUN] Applying pre-master vocal rider (±{rider_range_db:.1f} dB) to [Vocals] bus...")
-            bus_buffers["Vocals"] = apply_v15_vocal_rider(
-                bus_buffers["Vocals"], target_sr, max_adjustment_db=rider_range_db
-            )
-            deesser_reduction_db = _v15_control_value(
-                vst_overrides, "v15_deesser_max_reduction_db", 4.0, 12.0
-            )
-            print(
-                f"[RUN] Applying 5.5–8.5 kHz vocal de-esser "
-                f"(max {deesser_reduction_db:.1f} dB) to [Vocals] bus..."
-            )
-            bus_buffers["Vocals"] = apply_v15_vocal_deesser(
-                bus_buffers["Vocals"], target_sr, max_reduction_db=deesser_reduction_db
-            )
-
-        for bus_name, b_buf in bus_buffers.items():
-            glued_path = os.path.join(norm_dest, f"{song_name}_{bus_name}_GLUED.wav")
-            if write_wav_atomic(glued_path, b_buf, samplerate=target_sr, bit_depth=24):
-                result["glued_bus_paths"].append(glued_path)
-
-        print(f"[RUN] Summing {len(bus_buffers)} buses into Master Stereo Mix ({global_max_frames} frames)...")
-        master_raw = np.zeros((2, global_max_frames), dtype=np.float32)
-        for bus_name, b_buf in bus_buffers.items():
-            weight = float(bus_weights.get(bus_name, 1.0))
-            master_raw += (b_buf * weight * 0.707)
-
-        master_raw = np.ascontiguousarray(master_raw, dtype=np.float32)
 
         _v15_ovr = vst_overrides if isinstance(vst_overrides, dict) else {}
         _ceiling_dbtp = min(-0.1, float(_v15_ovr.get("master_ceiling_db", -0.5)))
@@ -1402,10 +1436,9 @@ def render_master_mixdown(
         except (TypeError, ValueError):
             _raw_target_lufs = -16.0
         _target_lufs = max(-20.0, min(-10.0, _raw_target_lufs))
-        _v15_track1_active = False
-
-        # [v1.5.0 Track 1] Function 2: Pre-Glue Sub-145 Hz Bass Mono & Low-End Weight Recovery
         _master_eq_enable = bool(_v15_ovr.get("v19_master_eq_enable", False))
+
+        _v15_track1_active = False
         try:
             from hms_dsp_v15_core import (
                 apply_auto_target_lufs,
@@ -1413,43 +1446,143 @@ def render_master_mixdown(
                 apply_sub_bass_mono_and_weight,
                 apply_true_peak_limiter,
             )
-            _master_nx2, _mono_stats = apply_sub_bass_mono_and_weight(
-                stereo_audio=np.ascontiguousarray(master_raw[:2, :].T, dtype=np.float32),
-                sample_rate=int(target_sr),
-                crossover_hz=_sub_xover_hz,
-                mono_blend=1.0,
-                sub_weight_db=_sub_weight_db,
-                sub_rumble_hpf_hz=25.0,
-            )
-            master_raw = np.ascontiguousarray(_master_nx2.T, dtype=np.float32)
-            result["v15_sub_mono_stats"] = _mono_stats
             _v15_track1_active = True
         except Exception:
-            print("[ERROR] [v1.5.0 Track 1] Sub-Bass Mono failed — continuing with raw stereo bus:")
+            print("[ERROR] Failed importing hms_dsp_v15_core — falling back to legacy Pedalboard chain:")
             print(traceback.format_exc())
 
-        print("[RUN] Building Master Bus Finishing Chain...")
-        master_chain = Pedalboard([HighpassFilter(cutoff_frequency_hz=28.0)])
+        cache_key = _compute_master_cache_key(
+            norm_dest, bus_weights, vocal_gate_db, stem_overrides, _v15_ovr, vst3_status
+        )
+        cached_buf = None
+        cached_sr = None
+        cached_glued = []
+        cached_sub_stats = None
+        with _PRE_EQ_MASTER_CACHE_LOCK:
+            if _PRE_EQ_MASTER_CACHE["key"] == cache_key and _PRE_EQ_MASTER_CACHE["buffer"] is not None:
+                cached_buf = _PRE_EQ_MASTER_CACHE["buffer"].copy()
+                cached_sr = _PRE_EQ_MASTER_CACHE["sr"]
+                cached_glued = list(_PRE_EQ_MASTER_CACHE["glued_bus_paths"])
+                cached_sub_stats = _PRE_EQ_MASTER_CACHE["sub_mono_stats"]
 
-        nova_master = load_vst3_safe(vst3_status.get("TDR Nova.vst3"))
-        if nova_master:
-            configure_tdr_nova(nova_master, role="Master")
-            master_chain.append(nova_master)
+        if cached_buf is not None and cached_sr is not None and _v15_track1_active:
+            print("[FAST RE-MASTER] Cache hit — reusing summed pre-EQ master bus (skipping stem I/O & VST3 glue)!")
+            master_finished = np.ascontiguousarray(cached_buf, dtype=np.float32)
+            target_sr = int(cached_sr)
+            result["glued_bus_paths"] = cached_glued
+            if cached_sub_stats is not None:
+                result["v15_sub_mono_stats"] = cached_sub_stats
+            result["fast_remaster_cache_hit"] = True
+        else:
+            resum_result = resum_clean_stems_with_overrides(
+                norm_dest,
+                stem_overrides=stem_overrides,
+                song_name=song_name,
+                log_callback=print,
+                write_glued_files=False,
+            )
+            bus_buffers = resum_result["bus_buffers"]
+            target_sr = resum_result["target_sr"]
+            global_max_frames = resum_result["global_max_frames"]
 
-        chow_master = load_vst3_safe(vst3_status.get("CHOWTapeModel.vst3"))
-        if chow_master:
-            configure_chow_tape(chow_master, drive=0.25, sat=0.30, dry_wet=25.0, bass=0.05, treble=0.05)
-            master_chain.append(chow_master)
+            if not bus_buffers or global_max_frames == 0 or target_sr is None:
+                print(f"[ERROR] No valid WAV stems found inside {norm_dest}\\Vocals, Rhythm, or Music!")
+                return result
 
-        master_chain.append(Compressor(threshold_db=-12.0, ratio=2.0, attack_ms=25.0, release_ms=120.0))
-        master_chain.append(Gain(gain_db=1.0))
+            if "Music" in bus_buffers and "Vocals" in bus_buffers:
+                _duck_db = float(_v15_ovr.get("v15_duck_max_db", _v15_ovr.get("nova_music_pocket_db", -3.2)))
+                bus_buffers["Music"] = suppress_vocal_bleed_in_music(
+                    bus_buffers["Music"], bus_buffers["Vocals"], target_sr, max_duck_db=_duck_db
+                )
 
-        # Only append 1x Pedalboard Limiter as fallback when v1.5.0 4x True-Peak Limiter is unavailable
-        if not _v15_track1_active:
-            master_chain.append(Limiter(threshold_db=_ceiling_dbtp, release_ms=40.0))
+            if "Vocals" in bus_buffers:
+                print("[RUN] Applying post-glue tail gate (-30.0 dB) to [Vocals] bus...")
+                vox_tightener = Pedalboard([
+                    NoiseGate(threshold_db=-30.0, ratio=3.0, attack_ms=1.5, release_ms=85.0)
+                ])
+                bus_buffers["Vocals"] = np.ascontiguousarray(
+                    vox_tightener(bus_buffers["Vocals"], target_sr), dtype=np.float32
+                )
+                rider_range_db = _v15_control_value(vst_overrides, "v15_vocal_rider_range_db", 4.0, 9.0)
+                print(f"[RUN] Applying pre-master vocal rider (±{rider_range_db:.1f} dB) to [Vocals] bus...")
+                bus_buffers["Vocals"] = apply_v15_vocal_rider(
+                    bus_buffers["Vocals"], target_sr, max_adjustment_db=rider_range_db
+                )
+                deesser_reduction_db = _v15_control_value(
+                    vst_overrides, "v15_deesser_max_reduction_db", 4.0, 12.0
+                )
+                print(
+                    f"[RUN] Applying 5.5–8.5 kHz vocal de-esser "
+                    f"(max {deesser_reduction_db:.1f} dB) to [Vocals] bus..."
+                )
+                bus_buffers["Vocals"] = apply_v15_vocal_deesser(
+                    bus_buffers["Vocals"], target_sr, max_reduction_db=deesser_reduction_db
+                )
 
-        print("[RUN] Rendering Master Stereo Buffer through Master Bus Chain...")
-        master_finished = np.ascontiguousarray(master_chain(master_raw, target_sr), dtype=np.float32)
+            for bus_name, b_buf in bus_buffers.items():
+                glued_path = os.path.join(norm_dest, f"{song_name}_{bus_name}_GLUED.wav")
+                if write_wav_atomic(glued_path, b_buf, samplerate=target_sr, bit_depth=24):
+                    result["glued_bus_paths"].append(glued_path)
+
+            print(f"[RUN] Summing {len(bus_buffers)} buses into Master Stereo Mix ({global_max_frames} frames)...")
+            master_raw = np.zeros((2, global_max_frames), dtype=np.float32)
+            for bus_name, b_buf in bus_buffers.items():
+                weight = float(bus_weights.get(bus_name, 1.0))
+                master_raw += (b_buf * weight * 0.707)
+
+            master_raw = np.ascontiguousarray(master_raw, dtype=np.float32)
+
+            # [v1.5.0 Track 1] Function 2: Pre-Glue Sub-145 Hz Bass Mono & Low-End Weight Recovery
+            if _v15_track1_active:
+                try:
+                    _master_nx2, _mono_stats = apply_sub_bass_mono_and_weight(
+                        stereo_audio=np.ascontiguousarray(master_raw[:2, :].T, dtype=np.float32),
+                        sample_rate=int(target_sr),
+                        crossover_hz=_sub_xover_hz,
+                        mono_blend=1.0,
+                        sub_weight_db=_sub_weight_db,
+                        sub_rumble_hpf_hz=25.0,
+                    )
+                    master_raw = np.ascontiguousarray(_master_nx2.T, dtype=np.float32)
+                    result["v15_sub_mono_stats"] = _mono_stats
+                except Exception:
+                    print("[ERROR] [v1.5.0 Track 1] Sub-Bass Mono failed — continuing with raw stereo bus:")
+                    print(traceback.format_exc())
+
+            print("[RUN] Building Master Bus Finishing Chain...")
+            master_chain = Pedalboard([HighpassFilter(cutoff_frequency_hz=28.0)])
+
+            nova_master = load_vst3_safe(vst3_status.get("TDR Nova.vst3"))
+            if nova_master:
+                configure_tdr_nova(nova_master, role="Master")
+                master_chain.append(nova_master)
+
+            chow_master = load_vst3_safe(vst3_status.get("CHOWTapeModel.vst3"))
+            if chow_master:
+                configure_chow_tape(chow_master, drive=0.25, sat=0.30, dry_wet=25.0, bass=0.05, treble=0.05)
+                master_chain.append(chow_master)
+
+            master_chain.append(Compressor(threshold_db=-12.0, ratio=2.0, attack_ms=25.0, release_ms=120.0))
+            master_chain.append(Gain(gain_db=1.0))
+
+            # Only append 1x Pedalboard Limiter as fallback when v1.5.0 4x True-Peak Limiter is unavailable
+            if not _v15_track1_active:
+                master_chain.append(Limiter(threshold_db=_ceiling_dbtp, release_ms=40.0))
+
+            print("[RUN] Rendering Master Stereo Buffer through Master Bus Chain...")
+            master_finished = np.ascontiguousarray(master_chain(master_raw, target_sr), dtype=np.float32)
+
+            if _v15_track1_active:
+                # Store fresh post-glue, pre-EQ master buffer in RAM for instant EQ/LUFS Re-Masters
+                refreshed_key = _compute_master_cache_key(
+                    norm_dest, bus_weights, vocal_gate_db, stem_overrides, _v15_ovr, vst3_status
+                )
+                with _PRE_EQ_MASTER_CACHE_LOCK:
+                    _PRE_EQ_MASTER_CACHE["key"] = refreshed_key
+                    _PRE_EQ_MASTER_CACHE["buffer"] = master_finished.copy()
+                    _PRE_EQ_MASTER_CACHE["sr"] = int(target_sr)
+                    _PRE_EQ_MASTER_CACHE["glued_bus_paths"] = list(result["glued_bus_paths"])
+                    _PRE_EQ_MASTER_CACHE["sub_mono_stats"] = result.get("v15_sub_mono_stats")
 
         # [v1.9.0 Track 6A] Optional 5-Band Master Finishing EQ + Tone Tilt (pre-LUFS, pre-Limiter)
         if _v15_track1_active and _master_eq_enable:
@@ -1677,6 +1810,8 @@ def execute_stem_cleanup(
     4. Glues buses and renders the 24-bit Master Mix.
     """
     start_time = time.time()
+    if not dry_run:
+        clear_master_render_cache()
     manifest = scan_and_plan_dry_run(source_dir, dest_root, vst3_root, vocal_gate_db=vocal_gate_db)
 
     summary = {
