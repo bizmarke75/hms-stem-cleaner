@@ -366,6 +366,9 @@
             <span class="text-[10px] font-normal text-rose-300/75">Restore Pre-Clean Snapshot</span>
           </button>
         </div>
+
+        <!-- INLINE MASTER QC GATE RESULTS BANNER (SHOWN AUTOMATICALLY AFTER QC RUNS) -->
+        <div id="inline-qc-panel" class="hidden mt-3 p-3 rounded-xl bg-[#080d18] border border-indigo-500/40 font-mono text-xs text-slate-200"></div>
       </section>
 
       <!-- COLLAPSIBLE PRO MIXER & PER-STEM DRAWER (CLOSED BY DEFAULT) -->
@@ -1434,9 +1437,10 @@
           if (eqRes && eqRes.status === 'ok' && eqRes.bands) matchedBands = eqRes.bands;
 
           const telRes = await apiCall('analyze_wav_lufs', '/api/telemetry/analyze', { wav_path: pathA });
-          if (telRes && telRes.status === 'ok' && Number.isFinite(telRes.lufs_integrated)) {
-            matchedLufs = telRes.lufs_integrated;
-            state.telemetry.A = telRes;
+          const telLufs = Number(telRes?.lufs_integrated ?? telRes?.lufs ?? telRes?.metrics?.lufs);
+          if (telRes && telRes.status === 'ok' && Number.isFinite(telLufs)) {
+            matchedLufs = telLufs;
+            state.telemetry.A = normalizeTelemetryPayload(telRes);
           }
         }
 
@@ -1627,24 +1631,119 @@
       if (el) el.value = state.lyricsCache[fmt] || '';
     }
 
+    function escapeHtml(raw) {
+      return String(raw ?? '').replace(/[&<>"']/g, (ch) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[ch]));
+    }
+
+    function formatQcMarkup(res) {
+      const tracks = Array.isArray(res?.tracks) ? res.tracks : [];
+      const t0 = tracks[0] || {};
+      const verdict = String(res?.overall_verdict || t0.verdict || 'REVIEW').toUpperCase();
+      const rawScore = res?.average_score_5 ?? t0.release_score_5 ?? res?.readiness_score;
+      const scoreText = Number.isFinite(Number(rawScore)) ? Number(rawScore).toFixed(1) : '-';
+      const fixBus = String(t0.primary_fix_bus || res?.priority_fix_bus || 'none_release_ready');
+      const source = String(t0.source || (Array.isArray(res?.sources) && res.sources[0]) || res?.source || 'qc');
+      const trackName = String(t0.track_name || (tracks.length > 1 ? `${tracks.length} tracks` : 'Active Master'));
+      const checks = (t0.checks && typeof t0.checks === 'object') ? t0.checks : {};
+      const reasons = Array.isArray(t0.reasons) ? t0.reasons : [];
+
+      const pillCls = verdict === 'PASS'
+        ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+        : verdict === 'FAIL'
+          ? 'bg-rose-500/20 border-rose-400/60 text-rose-200'
+          : 'bg-amber-500/20 border-amber-400/60 text-amber-200';
+
+      const pct = (key) => {
+        const p = Number(checks[key]?.probability);
+        return Number.isFinite(p) ? `${Math.round(p * 100)}%` : '—';
+      };
+
+      const checksHtml = Object.keys(checks).length ? `
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-2">
+          <div class="px-2 py-1 rounded-lg bg-slate-900/90 border border-slate-800"><span class="text-slate-400 text-[10px] block">Vocal Clarity</span><span class="text-emerald-300 font-bold">${pct('vocal_clarity')}</span></div>
+          <div class="px-2 py-1 rounded-lg bg-slate-900/90 border border-slate-800"><span class="text-slate-400 text-[10px] block">Harsh Sibilance</span><span class="text-amber-300 font-bold">${pct('harsh_sibilance')}</span></div>
+          <div class="px-2 py-1 rounded-lg bg-slate-900/90 border border-slate-800"><span class="text-slate-400 text-[10px] block">Diffusion Bleed</span><span class="text-sky-300 font-bold">${pct('diffusion_bleed')}</span></div>
+          <div class="px-2 py-1 rounded-lg bg-slate-900/90 border border-slate-800"><span class="text-slate-400 text-[10px] block">Low-End Mud</span><span class="text-rose-300 font-bold">${pct('low_end_mud')}</span></div>
+        </div>` : '';
+
+      const reasonsHtml = reasons.length
+        ? `<ul class="mt-2 space-y-0.5 text-[11px] text-slate-300 list-disc pl-4">${reasons.map((r) => `<li>${escapeHtml(r)}</li>`).join('')}</ul>`
+        : '';
+
+      return {
+        verdict,
+        scoreText,
+        fixBus,
+        source,
+        html: `
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="px-2 py-0.5 rounded border font-bold text-[11px] ${pillCls}">${escapeHtml(verdict)}</span>
+              <span class="font-bold text-slate-100">Score ${escapeHtml(scoreText)} / 5.0</span>
+              <span class="text-indigo-200">Priority Fix: <strong>${escapeHtml(fixBus)}</strong></span>
+            </div>
+            <span class="text-[10px] text-slate-400">${escapeHtml(trackName)} · ${escapeHtml(source)}</span>
+          </div>
+          ${checksHtml}
+          ${reasonsHtml}`
+      };
+    }
+
     async function runMasterQcFromStudio() {
+      const btn = document.getElementById('btn-quick-qc');
       const badge = document.getElementById('inline-qc-badge');
+      const panel = document.getElementById('inline-qc-panel');
       const detail = document.getElementById('qc-detail-body');
-      if (badge) badge.textContent = 'Running QC Gate...';
+      const targetPath = deck.B?.path || state.song_dir || '';
+      if (!targetPath) {
+        const msg = 'Pick an Active Song folder or load a Master WAV into Slot B first.';
+        if (badge) badge.textContent = 'Select a song first';
+        if (detail) detail.textContent = msg;
+        logLine(`[INFO] Master QC Gate: ${msg}`);
+        return;
+      }
+      if (btn) btn.disabled = true;
+      if (badge) {
+        badge.className = 'text-[10px] font-normal text-indigo-200/80';
+        badge.textContent = 'Running QC Gate...';
+      }
+      if (detail) detail.textContent = 'Evaluating master via Gemini Decisions QC...';
       try {
         const res = await apiCall('run_master_qc_gate', '/api/gemini/qc', {
-          target_path: deck.B?.path || state.song_dir, batch_mode: false, save_report: true
+          target_path: targetPath, batch_mode: false, save_report: true
         });
         if (!res || res.status !== 'ok') throw new Error((res && res.message) || 'QC failed');
-        const v = res.overall_verdict || 'REVIEW';
-        const score = res.readiness_score ?? '-';
-        const fix = res.priority_fix_bus || 'none';
-        if (badge) badge.textContent = `${v} · Score ${score}/5 · Priority: ${fix}`;
-        if (detail) detail.textContent = `Verdict: ${v} (${score}/5) | Priority Bus: ${fix} | Source: ${res.source || 'qc'}`;
-        logLine(`[SUCCESS] Master QC Gate -> ${v} (${score}/5, priority fix: ${fix}).`);
+        const formatted = formatQcMarkup(res);
+        if (badge) {
+          badge.className = formatted.verdict === 'PASS'
+            ? 'text-[10px] font-semibold text-emerald-300'
+            : formatted.verdict === 'FAIL'
+              ? 'text-[10px] font-semibold text-rose-300'
+              : 'text-[10px] font-semibold text-amber-300';
+          badge.textContent = `${formatted.verdict} · ${formatted.scoreText}/5 · Fix: ${formatted.fixBus}`;
+        }
+        if (panel) {
+          panel.innerHTML = formatted.html;
+          panel.classList.remove('hidden');
+        }
+        if (detail) detail.innerHTML = formatted.html;
+        logLine(`[SUCCESS] Master QC Gate (${formatted.source}) -> ${formatted.verdict} (${formatted.scoreText}/5.0, priority fix: ${formatted.fixBus}).`);
       } catch (e) {
-        if (badge) badge.textContent = 'QC Error';
-        logLine(`[ERROR] Master QC Gate: ${e.message || e}`);
+        const errMsg = e.message || String(e);
+        if (badge) {
+          badge.className = 'text-[10px] font-semibold text-rose-300';
+          badge.textContent = 'QC Error';
+        }
+        if (panel) {
+          panel.innerHTML = `<span class="text-rose-300">QC Error: ${escapeHtml(errMsg)}</span>`;
+          panel.classList.remove('hidden');
+        }
+        if (detail) detail.innerHTML = `<span class="text-rose-300">QC Error: ${escapeHtml(errMsg)}</span>`;
+        logLine(`[ERROR] Master QC Gate: ${errMsg}`);
+      } finally {
+        if (btn) btn.disabled = false;
       }
     }
 
@@ -1792,14 +1891,29 @@
     }
     async function cancelEpBatch() { await apiCall('cancel_ep_batch', '/api/batch/cancel', {}); }
 
+    function normalizeTelemetryPayload(res) {
+      const m = (res && typeof res.metrics === 'object' && res.metrics) ? res.metrics : {};
+      const numOrNull = (val) => (val !== null && val !== undefined && Number.isFinite(Number(val))) ? Number(val) : null;
+      return {
+        ...res,
+        lufs_integrated: numOrNull(res?.lufs_integrated ?? res?.lufs ?? m.lufs),
+        peak_dbfs: numOrNull(res?.peak_dbfs ?? m.peak_dbfs),
+        bpm: numOrNull(res?.bpm ?? m.bpm),
+        spectral_centroid_hz: numOrNull(res?.spectral_centroid_hz ?? res?.centroid_hz ?? m.centroid_hz),
+        stereo_width_pct: numOrNull(res?.stereo_width_pct ?? m.stereo_width_pct),
+        phase_correlation: numOrNull(res?.phase_correlation ?? m.phase_correlation)
+      };
+    }
+
     async function scanTelemetrySlot(slot) {
       const path = deck[slot]?.path || '';
       if (!path) { logLine(`[INFO] Slot ${slot} needs a file from disk (Browse / Auto-Load) for full Python telemetry.`); return; }
       const res = await apiCall('analyze_wav_lufs', '/api/telemetry/analyze', { wav_path: path });
       if (!res || res.status !== 'ok') { logLine(`[ERROR] Telemetry scan failed: ${res?.message}`); return; }
-      state.telemetry[slot] = res;
+      const norm = normalizeTelemetryPayload(res);
+      state.telemetry[slot] = norm;
       renderTelemetryTable();
-      logLine(`[SUCCESS] Telemetry Slot ${slot}: ${res.lufs_integrated} LUFS | Peak ${res.peak_dbfs} dBFS | BPM ${res.bpm}`);
+      logLine(`[SUCCESS] Telemetry Slot ${slot}: ${norm.lufs_integrated ?? '—'} LUFS | Peak ${norm.peak_dbfs ?? '—'} dBFS | BPM ${norm.bpm ?? '—'}`);
     }
 
     function renderTelemetryTable() {

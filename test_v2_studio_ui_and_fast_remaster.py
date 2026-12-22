@@ -13,6 +13,7 @@ import numpy as np
 import requests
 
 import hms_ai_api_bridge as api_bridge
+import hms_gemini_tuner as gemini_tuner
 import hms_stem_cleaner_app as hms_app
 import hms_web_daw_launcher as launcher
 
@@ -100,6 +101,11 @@ class TestV2StudioUIAndFastRemaster(unittest.TestCase):
             "btn-switch-classic",
             "pro-mixer-drawer",
             "v15_target_lufs: -14.5",
+            "inline-qc-panel",
+            "formatQcMarkup",
+            "average_score_5",
+            "primary_fix_bus",
+            "normalizeTelemetryPayload",
         ):
             self.assertIn(marker, html, f"Missing v2 UI marker: {marker}")
 
@@ -147,10 +153,51 @@ class TestV2StudioUIAndFastRemaster(unittest.TestCase):
 
                 r_tel = requests.post(f"{base}/api/telemetry/analyze", json={"wav_path": j_insp["latest_master_wav"]}, timeout=5)
                 self.assertEqual(r_tel.status_code, 200)
-                self.assertEqual(r_tel.json().get("status"), "ok")
+                j_tel = r_tel.json()
+                self.assertEqual(j_tel.get("status"), "ok")
+                for key in (
+                    "lufs_integrated",
+                    "peak_dbfs",
+                    "bpm",
+                    "spectral_centroid_hz",
+                    "stereo_width_pct",
+                    "phase_correlation",
+                    "metrics",
+                ):
+                    self.assertIn(key, j_tel, f"Missing flattened telemetry key: {key}")
+                    self.assertIsNotNone(j_tel[key], f"Telemetry key {key} was None")
         finally:
             srv.shutdown()
             srv.server_close()
+
+    def test_04_tuner_per_bus_scan_prefers_clean_and_includes_vocals(self) -> None:
+        sr = 16000
+        t = np.linspace(0.0, 1.0, sr, endpoint=False, dtype=np.float64)
+        raw_loud = np.column_stack((0.45 * np.sin(2.0 * np.pi * 220.0 * t), 0.45 * np.sin(2.0 * np.pi * 220.0 * t)))
+        clean_sig = np.column_stack((0.25 * np.sin(2.0 * np.pi * 330.0 * t), 0.25 * np.sin(2.0 * np.pi * 330.0 * t)))
+        vox_sig = np.column_stack((0.22 * np.sin(2.0 * np.pi * 550.0 * t), 0.22 * np.sin(2.0 * np.pi * 550.0 * t)))
+
+        with tempfile.TemporaryDirectory(prefix="hms_v2_bus_scan_") as tmp:
+            song_dir = Path(tmp) / "Busy_Song_Stems_Cleaned"
+            # Populate Music/ and Rhythm/ with >18 WAVs total (raw + _CLEAN duplicates)
+            for idx in range(6):
+                _write_stereo_wav(song_dir / "Music" / f"synth_{idx}.wav", raw_loud, sr)
+                _write_stereo_wav(song_dir / "Music" / f"synth_{idx}_CLEAN.wav", clean_sig, sr)
+                _write_stereo_wav(song_dir / "Rhythm" / f"drums_{idx}.wav", raw_loud, sr)
+                _write_stereo_wav(song_dir / "Rhythm" / f"drums_{idx}_CLEAN.wav", clean_sig, sr)
+            _write_stereo_wav(song_dir / "Vocals" / "lead_vocal.wav", raw_loud, sr)
+            _write_stereo_wav(song_dir / "Vocals" / "lead_vocal_CLEAN.wav", vox_sig, sr)
+
+            tel = gemini_tuner.extract_audio_snippet_and_telemetry(
+                str(song_dir), clip_duration_sec=1.0, log_callback=lambda _: None
+            )
+            buses = tel.get("buses", {})
+            self.assertEqual(set(buses.keys()), {"Music", "Rhythm", "Vocals"}, buses)
+            for bus_name in ("Music", "Rhythm", "Vocals"):
+                self.assertTrue(
+                    buses[bus_name]["primary_file"].endswith("_CLEAN.wav"),
+                    f"{bus_name} should prefer *_CLEAN.wav over raw duplicate: {buses[bus_name]}",
+                )
 
 
 if __name__ == "__main__":

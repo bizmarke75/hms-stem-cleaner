@@ -1859,6 +1859,25 @@ def _attach_verify_api_keys_to_bridge():
             if pcm.get("status") != "ok":
                 return pcm
             metrics = wt.compute_telemetry_metrics(pcm)
+            if isinstance(metrics, dict) and metrics.get("status") == "ok":
+                inner = metrics.get("metrics") or {}
+                bands = inner.get("bands_pct") or {}
+                flattened = dict(metrics)
+                flattened.update({
+                    "wav_path": wav_path,
+                    "lufs_integrated": inner.get("lufs"),
+                    "lufs": inner.get("lufs"),
+                    "peak_dbfs": inner.get("peak_dbfs"),
+                    "bpm": inner.get("bpm"),
+                    "spectral_centroid_hz": inner.get("centroid_hz"),
+                    "centroid_hz": inner.get("centroid_hz"),
+                    "stereo_width_pct": inner.get("stereo_width_pct"),
+                    "phase_correlation": inner.get("phase_correlation"),
+                    "low_energy_pct": bands.get("low"),
+                    "mid_energy_pct": bands.get("mid"),
+                    "high_energy_pct": bands.get("high"),
+                })
+                return flattened
             return metrics
         except Exception as exc:
             return {"status": "error", "message": str(exc)}

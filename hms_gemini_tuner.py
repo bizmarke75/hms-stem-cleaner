@@ -322,8 +322,14 @@ def extract_audio_snippet_and_telemetry(target_path, clip_duration_sec=12.0, log
         preview_sr = None
         max_preview_frames = 0
 
-        scanned_wavs = 0
-        max_scan_wavs = 18
+        bus_scan_counts = {}
+        max_per_bus = 6
+        excluded_suffixes = (
+            "_GLUED.WAV",
+            "_MASTER_MIX.WAV",
+            "_VOCAL_TUCKED_MASTER.WAV",
+            "_GEMINI_TUNED_MASTER.WAV",
+        )
         for root, dirs, files in os.walk(norm_path):
             # Guard against accidentally scanning deep multi-song archive trees
             rel_depth = os.path.relpath(root, norm_path).count(os.sep) if root != norm_path else 0
@@ -332,23 +338,34 @@ def extract_audio_snippet_and_telemetry(target_path, clip_duration_sec=12.0, log
                 continue
             dirs[:] = [d for d in sorted(dirs) if d != "_HMS_Rollback_Vault"]
             parent_folder = os.path.basename(root)
-            for fname in sorted(files):
-                if scanned_wavs >= max_scan_wavs:
-                    break
-                upper_f = fname.upper()
-                if not upper_f.endswith(".WAV"):
-                    continue
-                if any(
-                    upper_f.endswith(t)
-                    for t in ["_GLUED.WAV", "_MASTER_MIX.WAV", "_VOCAL_TUCKED_MASTER.WAV", "_GEMINI_TUNED_MASTER.WAV"]
-                ):
+
+            # Prefer *_CLEAN.wav over raw duplicates in the same folder so cleaned songs
+            # don't burn the scan budget on uncleaned stems or skip the Vocals/ bus.
+            candidate_wavs = [
+                f for f in sorted(files)
+                if f.upper().endswith(".WAV")
+                and not any(f.upper().endswith(t) for t in excluded_suffixes)
+            ]
+            clean_bases = {
+                f.upper()[:-10] for f in candidate_wavs if f.upper().endswith("_CLEAN.WAV")
+            }
+            if clean_bases:
+                candidate_wavs = [
+                    f for f in candidate_wavs
+                    if f.upper().endswith("_CLEAN.WAV") or f.upper()[:-4] not in clean_bases
+                ]
+                # Scan *_CLEAN.wav first within the folder
+                candidate_wavs.sort(key=lambda f: (0 if f.upper().endswith("_CLEAN.WAV") else 1, f.lower()))
+
+            for fname in candidate_wavs:
+                bus_cat = _classify_stem_bus(fname, parent_folder)
+                if bus_scan_counts.get(bus_cat, 0) >= max_per_bus:
                     continue
 
                 wav_path = os.path.join(root, fname)
                 if not os.path.isfile(wav_path) or os.path.getsize(wav_path) <= 0:
                     continue
-                scanned_wavs += 1
-                bus_cat = _classify_stem_bus(fname, parent_folder)
+                bus_scan_counts[bus_cat] = bus_scan_counts.get(bus_cat, 0) + 1
                 buf, sr = _read_wav_stereo_float32(wav_path)
                 metrics = _compute_buffer_metrics(buf, sr)
 
