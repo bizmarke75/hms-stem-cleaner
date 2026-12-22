@@ -1657,11 +1657,100 @@ def _attach_verify_api_keys_to_bridge():
             print(f"[ERROR] HMSWebDawBridge.run_master_qc_gate failed:\n{err}")
             return {"status": "error", "message": err, "tracks": []}
 
+    def get_master_eq_presets(self):
+        """Return the Track 6 5-Band Master Finishing EQ band specs and genre tone presets."""
+        try:
+            from hms_dsp_v15_core import MASTER_EQ_BANDS, MASTER_EQ_PRESETS
+
+            return {
+                "status": "ok",
+                "bands": [dict(b) for b in MASTER_EQ_BANDS],
+                "presets": {k: dict(v) for k, v in MASTER_EQ_PRESETS.items()},
+            }
+        except Exception as exc:
+            return {"status": "error", "message": str(exc), "bands": [], "presets": {}}
+
+    def match_reference_eq(self, payload=None):
+        """Compute a loudness-normalized 5-Band Master EQ match from a Slot A reference WAV."""
+        import json as _json
+        import os as _os
+        import traceback as _tb
+        try:
+            if isinstance(payload, str):
+                payload = _json.loads(payload)
+            payload = payload or {}
+            ref_path = str(
+                payload.get("reference_wav_path")
+                or payload.get("slot_a_path")
+                or payload.get("ref_path")
+                or ""
+            ).strip()
+            target_path = str(
+                payload.get("target_wav_path")
+                or payload.get("slot_b_path")
+                or payload.get("master_wav_path")
+                or ""
+            ).strip()
+
+            if not target_path:
+                song_dir = str(
+                    payload.get("song_dir")
+                    or self.active_song_dir
+                    or ACTIVE_SONG_DIR
+                    or ""
+                ).strip()
+                if song_dir and _os.path.isdir(song_dir):
+                    masters = [
+                        _os.path.join(song_dir, f)
+                        for f in sorted(_os.listdir(song_dir))
+                        if f.lower().endswith("_master_mix.wav")
+                        and _os.path.isfile(_os.path.join(song_dir, f))
+                        and _os.path.getsize(_os.path.join(song_dir, f)) > 0
+                    ]
+                    if masters:
+                        target_path = max(masters, key=_os.path.getmtime)
+
+            if not ref_path:
+                return {
+                    "status": "error",
+                    "message": "No Slot A reference WAV path provided. Load a reference track in Slot A first.",
+                }
+            if not target_path:
+                return {
+                    "status": "error",
+                    "message": "No target Master WAV found. Load a cleaned master in Slot B or render a Master Mix first.",
+                }
+
+            strength = float(payload.get("strength_pct", payload.get("v19_eq_match_strength", 75.0)))
+            from hms_dsp_v15_core import match_reference_wav_eq
+
+            res = match_reference_wav_eq(
+                reference_wav_path=ref_path,
+                target_wav_path=target_path,
+                strength_pct=strength,
+            )
+            log_cb = self._push_ui_log if hasattr(self, "_push_ui_log") else print
+            if res.get("status") == "ok":
+                b = res.get("bands", {})
+                log_cb(
+                    f"[SUCCESS] Match Slot A Tone ({res.get('reference_file')} -> {res.get('target_file')}, "
+                    f"{res.get('strength_pct')}%): Low={b.get('v19_eq_low_db', 0):+.1f} | "
+                    f"Mud={b.get('v19_eq_mud_db', 0):+.1f} | Pres={b.get('v19_eq_presence_db', 0):+.1f} | "
+                    f"Bite={b.get('v19_eq_bite_db', 0):+.1f} | Air={b.get('v19_eq_air_db', 0):+.1f} dB"
+                )
+            return res
+        except Exception:
+            err = _tb.format_exc()
+            print(f"[ERROR] HMSWebDawBridge.match_reference_eq failed:\n{err}")
+            return {"status": "error", "message": err}
+
     HMSWebDawBridge.generate_gemini_mix_advisor = generate_gemini_mix_advisor
     HMSWebDawBridge.chat_gemini_mix_coach = chat_gemini_mix_coach
     HMSWebDawBridge.reset_gemini_coach_session = reset_gemini_coach_session
     HMSWebDawBridge.extract_vocal_lyrics = extract_vocal_lyrics
     HMSWebDawBridge.run_master_qc_gate = run_master_qc_gate
+    HMSWebDawBridge.get_master_eq_presets = get_master_eq_presets
+    HMSWebDawBridge.match_reference_eq = match_reference_eq
 
 
 _attach_verify_api_keys_to_bridge()
@@ -2320,6 +2409,9 @@ def run_selftest() -> bool:
             })
             assert coach_res.get("status") == "ok" and coach_res.get("has_lever_changes") is True
             assert b.reset_gemini_coach_session({"session_id": adv_res["session_id"]}).get("status") == "ok"
+            eq_presets_res = b.get_master_eq_presets()
+            assert eq_presets_res.get("status") == "ok" and "industrial_metal" in eq_presets_res.get("presets", {}), eq_presets_res
+            assert b.match_reference_eq({}).get("status") == "error"
 
             lyric_res = b.extract_vocal_lyrics({"target_path": str(stem_path), "offline_only": True})
             assert lyric_res.get("status") == "needs_key" and lyric_res.get("vocal_file")
