@@ -76,7 +76,7 @@ jobs:
             python -u $mod --selftest
             if ($LASTEXITCODE -ne 0) { throw "Selftest failed: $mod" }
           }
-          python -c "import re, subprocess, sys, pathlib; html = pathlib.Path('337_west_hms_unified_studio_web_daw_v1.4.html').read_text(encoding='utf-8'); scripts = re.findall(r'<script(?:\s[^>]*)?>([\s\S]*?)</script>', html); errs = sum(1 for s in scripts if s.strip() and subprocess.run(['node', '--check'], input=s.encode('utf-8'), capture_output=True).returncode != 0); sys.exit(1 if errs else 0)"
+          python -c "import re, subprocess, sys, pathlib; errs = sum(1 for f in ('hms_studio_v2.html', '337_west_hms_unified_studio_web_daw_v1.4.html') for s in re.findall(r'<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)</script>', pathlib.Path(f).read_text(encoding='utf-8'), flags=re.I) if s.strip() and subprocess.run(['node', '--check'], input=s.encode('utf-8'), capture_output=True).returncode != 0); sys.exit(1 if errs else 0)"
 
       - name: Ensure Inno Setup 6 (ISCC.exe) is available
         run: |

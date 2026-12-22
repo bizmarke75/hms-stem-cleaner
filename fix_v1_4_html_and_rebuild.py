@@ -271,7 +271,8 @@ def run_selftest() -> bool:
     print("[RUN] fix_v1_4_html_and_rebuild self-test")
     try:
         staged = resolve_and_stage_v1_5_html(HMS_REPO_DIR)
-        assert len(staged) == 1 and os.path.basename(staged[0]) == CURRENT_UI_HTML_NAME, staged
+        staged_names = [os.path.basename(p) for p in staged]
+        assert CURRENT_UI_HTML_NAME in staged_names and V2_UI_HTML_NAME in staged_names, staged
         for req_file in (
             "hms_stem_engine.py",
             "hms_batch_master.py",
