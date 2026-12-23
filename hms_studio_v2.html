@@ -142,14 +142,16 @@
           </div>
 
           <div class="flex flex-wrap items-center gap-2">
-            <label class="px-2.5 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-200 font-mono text-[11px] cursor-pointer">
-              <i class="fa-solid fa-upload mr-1"></i>Load Slot A (Ref / Orig)
-              <input id="file-slot-a" type="file" accept="audio/*" class="hidden" onchange="loadSlotFromFileInput(event, 'A')" />
-            </label>
-            <label class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 font-mono text-[11px] cursor-pointer">
-              <i class="fa-solid fa-upload mr-1"></i>Load Slot B (Master)
-              <input id="file-slot-b" type="file" accept="audio/*" class="hidden" onchange="loadSlotFromFileInput(event, 'B')" />
-            </label>
+            <button type="button" id="btn-load-slot-a" onclick="browseAndLoadSlot('A')"
+              class="px-2.5 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-200 font-mono text-[11px] cursor-pointer">
+              <i class="fa-solid fa-folder-open mr-1"></i>Load Slot A (Ref / Orig)
+            </button>
+            <input id="file-slot-a" type="file" accept="audio/*" class="hidden" onchange="loadSlotFromFileInput(event, 'A')" />
+            <button type="button" id="btn-load-slot-b" onclick="browseAndLoadSlot('B')"
+              class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 font-mono text-[11px] cursor-pointer">
+              <i class="fa-solid fa-folder-open mr-1"></i>Load Slot B (Master)
+            </button>
+            <input id="file-slot-b" type="file" accept="audio/*" class="hidden" onchange="loadSlotFromFileInput(event, 'B')" />
             <button type="button" id="btn-live-eq-preview" onclick="toggleLiveEqPreview()"
               class="px-3 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-300 font-mono text-[11px] font-semibold transition"
               title="Preview the 5-Band EQ sliders live on the currently playing slot. Automatically turns OFF when a freshly rendered master loads into Slot B so you never double-EQ.">
@@ -671,13 +673,24 @@
 
         <!-- A/B TELEMETRY COMPARISON -->
         <section class="studio-card rounded-2xl p-4 space-y-3">
-          <div class="flex items-center justify-between">
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <h2 class="font-mono font-bold text-sm text-sky-200"><i class="fa-solid fa-chart-line mr-1.5"></i>A / B WAV Telemetry Comparison</h2>
-            <div class="flex gap-2">
-              <button type="button" onclick="scanTelemetrySlot('A')" class="px-2.5 py-1 rounded-lg bg-sky-500/20 border border-sky-400/50 text-sky-200 font-mono text-[11px]">Scan Slot A</button>
-              <button type="button" onclick="scanTelemetrySlot('B')" class="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 font-mono text-[11px]">Scan Slot B</button>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" onclick="browseAndLoadSlot('A', true)" class="px-2.5 py-1 rounded-lg bg-sky-950/60 hover:bg-sky-900/60 border border-sky-400/40 text-sky-200 font-mono text-[11px]"><i class="fa-solid fa-folder-open mr-1"></i>Load Slot A</button>
+              <button type="button" onclick="scanTelemetrySlot('A')" class="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/50 text-sky-200 font-mono text-[11px]">Scan Slot A</button>
+              <button type="button" onclick="browseAndLoadSlot('B', true)" class="px-2.5 py-1 rounded-lg bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-400/40 text-emerald-200 font-mono text-[11px]"><i class="fa-solid fa-folder-open mr-1"></i>Load Slot B</button>
+              <button type="button" onclick="scanTelemetrySlot('B')" class="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-200 font-mono text-[11px]">Scan Slot B</button>
             </div>
           </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] font-mono">
+            <div class="px-2.5 py-1.5 rounded-lg bg-[#070a12] border border-sky-500/25 truncate text-slate-300">
+              <span class="text-sky-300 font-bold">Slot A:</span> <span id="telemetry-slot-a-name">No file loaded</span>
+            </div>
+            <div class="px-2.5 py-1.5 rounded-lg bg-[#070a12] border border-emerald-500/25 truncate text-slate-300">
+              <span class="text-emerald-300 font-bold">Slot B:</span> <span id="telemetry-slot-b-name">No file loaded</span>
+            </div>
+          </div>
+          <div id="telemetry-status-note" class="font-mono text-[11px] text-slate-400">Load or click Scan Slot A / Scan Slot B to measure BS.1770-4 LUFS, Peak, BPM, Spectral Centroid, Stereo Width, and Phase.</div>
           <div class="overflow-x-auto bg-[#070a12] rounded-xl border border-slate-800 p-3 font-mono text-xs">
             <table class="w-full text-left">
               <thead class="text-slate-400 border-b border-slate-800">
@@ -968,6 +981,8 @@
       if (prev && prev.url) URL.revokeObjectURL(prev.url);
       const lbl = document.getElementById(`label-slot-${slot.toLowerCase()}`);
       if (lbl) lbl.textContent = file.name;
+      const telLbl = document.getElementById(`telemetry-slot-${slot.toLowerCase()}-name`);
+      if (telLbl) telLbl.textContent = entry.path ? `${file.name}` : `${file.name} (browser-only, pick via Load for full telemetry)`;
       selectSlot(slot, false);
       try {
         ensureAudioGraph();
@@ -990,6 +1005,34 @@
       logLine(`[SUCCESS] Loaded "${file.name}" into Slot ${slot}.`);
     }
 
+    async function browseAndLoadSlot(slot, autoScanTelemetry = false) {
+      try {
+        const res = await apiCall('browse_audio_file', '/api/browse_file', null);
+        if (res && res.status === 'cancelled') return null;
+        const picked = typeof res === 'string'
+          ? res
+          : (res && (res.path || res.file_path || res.file || ''));
+        if (!picked) {
+          // Fallback to browser file input only if native picker returned nothing / error
+          if (res && res.status === 'error') {
+            logLine(`[WARN] Native picker unavailable (${res.message || 'error'}); falling back to browser picker.`);
+            document.getElementById(`file-slot-${slot.toLowerCase()}`)?.click();
+          }
+          return null;
+        }
+        await loadDiskWavIntoSlot(picked, slot);
+        logLine(`[SUCCESS] Loaded "${deck[slot]?.name || picked}" into Slot ${slot} (disk path linked).`);
+        if (autoScanTelemetry) {
+          await scanTelemetrySlot(slot);
+        }
+        return picked;
+      } catch (err) {
+        logLine(`[WARN] Native audio picker failed (${err.message || err}); opening browser picker.`);
+        document.getElementById(`file-slot-${slot.toLowerCase()}`)?.click();
+        return null;
+      }
+    }
+
     async function loadDiskWavIntoSlot(wavPath, slot) {
       let file = null;
       if (hasPyBridge() && typeof window.pywebview.api.read_audio_file_data === 'function') {
@@ -1002,7 +1045,7 @@
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const blob = await resp.blob();
         const name = String(wavPath).split(/[\\/]/).pop() || 'MASTER_MIX.wav';
-        file = new File([blob], name, { type: 'audio/wav' });
+        file = new File([blob], name, { type: blob.type || 'audio/wav' });
       }
       await loadSlotFile(file, slot, wavPath);
     }
@@ -2067,14 +2110,31 @@
     }
 
     async function scanTelemetrySlot(slot) {
-      const path = deck[slot]?.path || '';
-      if (!path) { logLine(`[INFO] Slot ${slot} needs a file from disk (Browse / Auto-Load) for full Python telemetry.`); return; }
+      const noteEl = document.getElementById('telemetry-status-note');
+      let path = deck[slot]?.path || '';
+      if (!path) {
+        if (noteEl) noteEl.textContent = `Select a WAV file for Slot ${slot} to run Python telemetry...`;
+        const picked = await browseAndLoadSlot(slot, false);
+        path = picked || deck[slot]?.path || '';
+        if (!path) {
+          if (noteEl) noteEl.textContent = `Slot ${slot} scan cancelled — click Load Slot ${slot} or Scan Slot ${slot} to pick a WAV.`;
+          return;
+        }
+      }
+      if (noteEl) noteEl.textContent = `Scanning Slot ${slot} (${deck[slot]?.name || path})...`;
       const res = await apiCall('analyze_wav_lufs', '/api/telemetry/analyze', { wav_path: path });
-      if (!res || res.status !== 'ok') { logLine(`[ERROR] Telemetry scan failed: ${res?.message}`); return; }
+      if (!res || res.status !== 'ok') {
+        const errMsg = res?.message || 'Unknown telemetry error';
+        if (noteEl) noteEl.textContent = `Slot ${slot} telemetry error: ${errMsg}`;
+        logLine(`[ERROR] Telemetry scan failed: ${errMsg}`);
+        return;
+      }
       const norm = normalizeTelemetryPayload(res);
       state.telemetry[slot] = norm;
       renderTelemetryTable();
-      logLine(`[SUCCESS] Telemetry Slot ${slot}: ${norm.lufs_integrated ?? '—'} LUFS | Peak ${norm.peak_dbfs ?? '—'} dBFS | BPM ${norm.bpm ?? '—'}`);
+      const summary = `Telemetry Slot ${slot}: ${norm.lufs_integrated ?? '—'} LUFS | Peak ${norm.peak_dbfs ?? '—'} dBFS | BPM ${norm.bpm ?? '—'}`;
+      if (noteEl) noteEl.textContent = summary;
+      logLine(`[SUCCESS] ${summary}`);
     }
 
     function renderTelemetryTable() {
