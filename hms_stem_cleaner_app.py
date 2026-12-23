@@ -14,6 +14,7 @@ import threading
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 from functools import wraps
+from typing import Any, Dict
 
 # ==============================================================================
 # MIX SETTINGS JSON MANAGER HOOK (AUTO-SAVE & LOAD PRESETS)
@@ -657,6 +658,72 @@ def scan_and_plan_dry_run(source_dir, dest_root=None, vst3_root=r"C:\Program Fil
         return manifest
 
 
+VOCAL_GATE_BYPASS_DB = -55.0
+VOCAL_GATE_GENTLE_DB = -42.0
+
+
+def resolve_gate_profile(vocal_gate_db: float) -> Dict[str, Any]:
+    """Compute reverb-safe pre-VST3, post-glue, and rhythm noise-gate parameters.
+
+    Args:
+        vocal_gate_db: User vocal gate threshold in dBFS (clamped to [-60.0, -18.0]).
+
+    Returns:
+        Dict describing whether each gate stage is active and its threshold, ratio,
+        attack_ms, and release_ms so baked-in reverb tails are never guillotined by
+        a hardcoded post-glue threshold.
+    """
+    gate = max(-60.0, min(-18.0, float(vocal_gate_db)))
+    if gate <= VOCAL_GATE_BYPASS_DB:
+        return {
+            "mode": "bypass",
+            "vocal_gate_db": gate,
+            "vocal_pre": None,
+            "vocal_post": None,
+            "rhythm": None,
+        }
+    if gate <= VOCAL_GATE_GENTLE_DB:
+        return {
+            "mode": "gentle",
+            "vocal_gate_db": gate,
+            "vocal_pre": {
+                "threshold_db": gate,
+                "ratio": 1.8,
+                "attack_ms": 2.0,
+                "release_ms": 260.0,
+            },
+            "vocal_post": None,
+            "rhythm": {
+                "threshold_db": round(min(-42.0, gate - 4.0), 1),
+                "ratio": 1.8,
+                "attack_ms": 1.5,
+                "release_ms": 180.0,
+            },
+        }
+    return {
+        "mode": "standard",
+        "vocal_gate_db": gate,
+        "vocal_pre": {
+            "threshold_db": gate,
+            "ratio": 2.5,
+            "attack_ms": 2.0,
+            "release_ms": 160.0,
+        },
+        "vocal_post": {
+            "threshold_db": round(min(-30.0, gate + 2.0), 1),
+            "ratio": 2.2,
+            "attack_ms": 1.5,
+            "release_ms": 160.0,
+        },
+        "rhythm": {
+            "threshold_db": -42.0,
+            "ratio": 2.0,
+            "attack_ms": 1.0,
+            "release_ms": 120.0,
+        },
+    }
+
+
 def build_hms_bus_chain(bus_category, vst3_status, preset_map=None, vocal_gate_db=-36.0, vst_overrides=None):
     """
     Builds the Anti-Echo Dry Studio DSP chain for 'Vocals', 'Rhythm', or 'Music'
@@ -666,6 +733,7 @@ def build_hms_bus_chain(bus_category, vst3_status, preset_map=None, vocal_gate_d
     board = Pedalboard()
     preset_map = preset_map or {}
     vst_overrides = vst_overrides or {}
+    gate_profile = resolve_gate_profile(vocal_gate_db)
 
     try:
         nova_path = vst3_status.get("TDR Nova.vst3")
@@ -674,8 +742,25 @@ def build_hms_bus_chain(bus_category, vst3_status, preset_map=None, vocal_gate_d
 
         if bus_category == "Vocals":
             board.append(HighpassFilter(cutoff_frequency_hz=95.0))
-            print(f"[INFO]   Configuring Vocals NoiseGate Threshold = {float(vocal_gate_db):.1f} dB")
-            board.append(NoiseGate(threshold_db=float(vocal_gate_db), ratio=2.5, attack_ms=2.0, release_ms=120.0))
+            v_pre = gate_profile["vocal_pre"]
+            if v_pre is not None:
+                print(
+                    f"[INFO]   Configuring Vocals NoiseGate Threshold = {v_pre['threshold_db']:.1f} dB "
+                    f"(ratio={v_pre['ratio']}, release={v_pre['release_ms']:.0f} ms, mode={gate_profile['mode']})"
+                )
+                board.append(
+                    NoiseGate(
+                        threshold_db=v_pre["threshold_db"],
+                        ratio=v_pre["ratio"],
+                        attack_ms=v_pre["attack_ms"],
+                        release_ms=v_pre["release_ms"],
+                    )
+                )
+            else:
+                print(
+                    f"[INFO]   Vocals NoiseGate BYPASSED (Gate={gate_profile['vocal_gate_db']:.1f} dB <= "
+                    f"{VOCAL_GATE_BYPASS_DB:.1f} dB — preserving baked-in reverb tails)"
+                )
 
             nova_inst = load_vst3_safe(nova_path, preset_map.get(("Vocals", "TDR Nova.vst3")))
             if nova_inst:
@@ -697,7 +782,22 @@ def build_hms_bus_chain(bus_category, vst3_status, preset_map=None, vocal_gate_d
 
         elif bus_category == "Rhythm":
             board.append(HighpassFilter(cutoff_frequency_hz=30.0))
-            board.append(NoiseGate(threshold_db=-42.0, ratio=2.0, attack_ms=1.0, release_ms=90.0))
+            r_gate = gate_profile["rhythm"]
+            if r_gate is not None:
+                print(
+                    f"[INFO]   Configuring Rhythm NoiseGate Threshold = {r_gate['threshold_db']:.1f} dB "
+                    f"(release={r_gate['release_ms']:.0f} ms)"
+                )
+                board.append(
+                    NoiseGate(
+                        threshold_db=r_gate["threshold_db"],
+                        ratio=r_gate["ratio"],
+                        attack_ms=r_gate["attack_ms"],
+                        release_ms=r_gate["release_ms"],
+                    )
+                )
+            else:
+                print("[INFO]   Rhythm NoiseGate BYPASSED (preserve-tails mode active)")
 
             chow_inst = load_vst3_safe(chow_path, preset_map.get(("Rhythm", "CHOWTapeModel.vst3")))
             if chow_inst:
@@ -1536,13 +1636,29 @@ def render_master_mixdown(
                 )
 
             if "Vocals" in bus_buffers:
-                print("[RUN] Applying post-glue tail gate (-30.0 dB) to [Vocals] bus...")
-                vox_tightener = Pedalboard([
-                    NoiseGate(threshold_db=-30.0, ratio=3.0, attack_ms=1.5, release_ms=85.0)
-                ])
-                bus_buffers["Vocals"] = np.ascontiguousarray(
-                    vox_tightener(bus_buffers["Vocals"], target_sr), dtype=np.float32
-                )
+                _gate_prof = resolve_gate_profile(vocal_gate_db)
+                _v_post = _gate_prof["vocal_post"]
+                if _v_post is not None:
+                    print(
+                        f"[RUN] Applying post-glue tail gate ({_v_post['threshold_db']:.1f} dB, "
+                        f"release={_v_post['release_ms']:.0f} ms) to [Vocals] bus..."
+                    )
+                    vox_tightener = Pedalboard([
+                        NoiseGate(
+                            threshold_db=_v_post["threshold_db"],
+                            ratio=_v_post["ratio"],
+                            attack_ms=_v_post["attack_ms"],
+                            release_ms=_v_post["release_ms"],
+                        )
+                    ])
+                    bus_buffers["Vocals"] = np.ascontiguousarray(
+                        vox_tightener(bus_buffers["Vocals"], target_sr), dtype=np.float32
+                    )
+                else:
+                    print(
+                        f"[INFO] Bypassing post-glue tail gate on [Vocals] bus "
+                        f"(Vocal Gate={_gate_prof['vocal_gate_db']:.1f} dB, mode={_gate_prof['mode']} — preserving reverb tails)."
+                    )
                 rider_range_db = _v15_control_value(vst_overrides, "v15_vocal_rider_range_db", 4.0, 9.0)
                 print(f"[RUN] Applying pre-master vocal rider (±{rider_range_db:.1f} dB) to [Vocals] bus...")
                 bus_buffers["Vocals"] = apply_v15_vocal_rider(
@@ -3197,6 +3313,17 @@ def run_selftest() -> bool:
             assert os.path.normpath(dry_m["dest_song_dir"]) == os.path.normpath(
                 os.path.join(temp_dir, "Demo_Song", "Demo_Song_Cleaned")
             ), dry_m
+        # Verify reverb-safe noise-gate profiles (bypass, gentle, standard slider-tracking)
+        gp_off = resolve_gate_profile(-60.0)
+        assert gp_off["mode"] == "bypass" and gp_off["vocal_pre"] is None and gp_off["vocal_post"] is None and gp_off["rhythm"] is None, gp_off
+        gp_gentle = resolve_gate_profile(-48.0)
+        assert gp_gentle["mode"] == "gentle" and gp_gentle["vocal_post"] is None and gp_gentle["vocal_pre"]["release_ms"] >= 240.0, gp_gentle
+        assert gp_gentle["rhythm"]["threshold_db"] <= -48.0, gp_gentle
+        gp_std = resolve_gate_profile(-36.0)
+        assert gp_std["mode"] == "standard" and gp_std["vocal_post"]["threshold_db"] == -34.0, gp_std
+        gp_hot = resolve_gate_profile(-28.0)
+        assert gp_hot["vocal_post"]["threshold_db"] == -30.0, gp_hot
+
         _run_v15_track2_self_test()
         print("[SUCCESS] hms_stem_cleaner_app --selftest PASSED 100%.")
         return True

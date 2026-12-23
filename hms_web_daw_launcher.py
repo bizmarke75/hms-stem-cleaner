@@ -1413,7 +1413,7 @@ def _hms_attach_v1_4_bridge_methods():
                 "vocal_gate_db": _bounded_number(
                     raw_settings.get("vocal_gate_db", mix_defaults["vocal_gate_db"]),
                     mix_defaults["vocal_gate_db"],
-                    -48.0,
+                    -60.0,
                     -18.0,
                 ),
                 "bus_weights": {},

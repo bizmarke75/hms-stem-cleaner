@@ -400,8 +400,8 @@
             <div class="bg-[#080d18] p-3 rounded-xl border border-slate-800 space-y-2.5">
               <div class="font-mono text-[11px] font-bold text-emerald-300">VOCAL BOX &amp; TRACK 2 DSP</div>
               <div>
-                <div class="flex justify-between font-mono text-[10px] mb-1"><span>Vocal Gate</span><span id="val-vocal_gate_db">-33.0 dB</span></div>
-                <input id="slider-vocal_gate_db" type="range" min="-48" max="-18" step="0.5" value="-33" class="studio-range" oninput="setParam('vocal_gate_db', this.value)" />
+                <div class="flex justify-between font-mono text-[10px] mb-1"><span>Vocal Gate <span class="text-slate-500">(-60 = Off / Tails)</span></span><span id="val-vocal_gate_db">-33.0 dB</span></div>
+                <input id="slider-vocal_gate_db" type="range" min="-60" max="-18" step="0.5" value="-33" class="studio-range" oninput="setParam('vocal_gate_db', this.value)" ondblclick="setParam('vocal_gate_db', -33)" />
               </div>
               <div>
                 <div class="flex justify-between font-mono text-[10px] mb-1"><span>Vocal De-Esser (5.5-8.5k)</span><span id="val-v15_deesser_max_reduction_db">4.0 dB</span></div>
@@ -1158,6 +1158,10 @@
           out.textContent = `${val.toFixed(1)} dBTP`;
           const mini = document.getElementById('val-ceiling-mini');
           if (mini) mini.textContent = `${val.toFixed(1)} dBTP`;
+        } else if (key === 'vocal_gate_db') {
+          if (val <= -55) out.textContent = `${val.toFixed(1)} dB (OFF)`;
+          else if (val <= -42) out.textContent = `${val.toFixed(1)} dB (Gentle)`;
+          else out.textContent = `${val.toFixed(1)} dB`;
         } else if (key === 'rhythm_tape_drive') {
           out.textContent = val.toFixed(2);
         } else {

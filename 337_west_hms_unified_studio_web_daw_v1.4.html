@@ -2318,7 +2318,7 @@
 
     const ROTARY_CONFIGS = [
 
-      { key: 'vocal_gate_db', num: '4', title: 'VOCAL GATE THRESHOLD', subtitle: 'Pre-VST3 Noise Gate', min: -48.0, max: -18.0, step: 0.5, unit: ' dB', color: '#f39c12', decimals: 1 },
+      { key: 'vocal_gate_db', num: '4', title: 'VOCAL GATE THRESHOLD', subtitle: 'Noise Gate (-60 = OFF / Preserve Tails)', min: -60.0, max: -18.0, step: 0.5, unit: ' dB', color: '#f39c12', decimals: 1 },
 
       { key: 'nova_music_pocket_db', num: '5', title: 'TDR NOVA VOCAL POCKET', subtitle: '2.5kHz Mid/Side Carve', min: -6.0, max: 0.0, step: 0.1, unit: ' dB', color: '#ff88aa', decimals: 1 },
 
@@ -2993,7 +2993,7 @@
         vocals_weight: [0.4, 1.6],
         rhythm_weight: [0.4, 1.6],
         music_weight: [0.4, 1.6],
-        vocal_gate_db: [-48, -18],
+        vocal_gate_db: [-60, -18],
         nova_music_pocket_db: [-6, 0],
         mjuc_compress: [0, 40],
         mjuc_makeup: [0, 6],
