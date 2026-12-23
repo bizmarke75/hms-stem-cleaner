@@ -46,7 +46,7 @@ HMS_REPO_DIR = _HMS_PATHS.get("bundle_dir") or (
 if os.path.isdir(HMS_REPO_DIR) and HMS_REPO_DIR not in sys.path:
     sys.path.insert(0, HMS_REPO_DIR)
 
-APP_VERSION = "2.0.2"
+APP_VERSION = "2.0.3"
 V2_HTML_NAME = "hms_studio_v2.html"
 V14_HTML_NAME = "337_west_hms_unified_studio_web_daw_v1.4.html"
 LEGACY_HTML_NAME = "hms_web_daw.html"

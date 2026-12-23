@@ -1,4 +1,4 @@
-# HMS Unified Studio Suite (`v2.0.2`)
+# HMS Unified Studio Suite (`v2.0.3`)
 **By 337 West Productions** | Automated MVSep Cloud Stem Splitting, Headless 64-Bit VST3 Stem Cleanup & 24-Bit Master Mixdown
 
 > **PROVIDED STRICTLY "AS-IS" (MIT LICENSE — NO WARRANTY OR SUPPORT)**  
@@ -24,14 +24,14 @@ The application does not replace a full DAW: its browser A/B audition DSP is a l
 ## Quick Start (Any Skill Level)
 
 ### Option A: Windows Installer (Recommended — No Python Required)
-1. Download **`HMS_Studio_Suite_v2.0.2_Setup.exe`** from [GitHub Releases](https://github.com/bizmarke75/hms-stem-cleaner/releases/tag/v2.0.2) and run it.
+1. Download **`HMS_Studio_Suite_v2.0.3_Setup.exe`** from [GitHub Releases](https://github.com/bizmarke75/hms-stem-cleaner/releases/tag/v2.0.3) and run it.
 2. Approve the Administrator prompt to install into `C:\Program Files\HMS Studio Suite` (or pick any drive/folder during setup).
 3. *(Optional, Recommended)* Install the 3 free 64-bit `.vst3` plugins into `C:\Program Files\Common Files\VST3`:
    - **TDR Nova** (Dynamic EQ)
    - **Klanghelm MJUCjr** (Variable-Mu Vocal Compressor)
    - **CHOWTapeModel** (Analog Tape Saturation)
 4. Launch **HMS Unified Studio Suite** from your Desktop or Start Menu.
-**Package format:** HMS is built as a PyInstaller `--onedir` application, not a single-file EXE. Run `HMS_Studio_Suite.exe` from its complete application folder; do not copy the EXE by itself. The v2.0.2 release ships **HMS Studio v2** (streamlined default UI with 1-click Classic v1.8 switch, full Colab Drive Bridge 1-Pass/2-Pass + 44.1/48 kHz + 16/24/32-bit Float controls), per-song `<Song>\<Song>_stems\` + `<Song>_Cleaned\` folder layout with Colab `Done\` original WAV auto-move, sequential final-mix versioning on reglue (`_v2_MASTER_MIX.wav`, `_v3_MASTER_MIX.wav`, …), persistent session `.log` files in `%LOCALAPPDATA%\HMS Studio Suite\logs\`, **Track 6** (5-Band RBJ Master Finishing EQ, Genre Tone Presets, Live Web Audio Preview, 1-Click Match Reference Slot A), the **Fast Re-Master Pre-EQ RAM Cache** (~3–5s re-masters), the Free-Tier Gemini 4 Studio Suite, Track 5 (HMS_Audio Colab Drive Bridge T4 GPU + Auto-Target LUFS defaulting to `-14.5 LUFS`), Track 4 (Unified Stem Engine, EP Batch Mastering, offline `audio-separator` fallback, canonical `:8765` server), Track 3, and A/B telemetry.
+**Package format:** HMS is built as a PyInstaller `--onedir` application, not a single-file EXE. Run `HMS_Studio_Suite.exe` from its complete application folder; do not copy the EXE by itself. The v2.0.3 release ships **HMS Studio v2** (streamlined default UI with 1-click Classic v1.8 switch, native Windows Slot A/B & Telemetry file loading, reverb-safe Vocal/Rhythm gating with `-60 dB (OFF)` tail-preserve bypass, full Colab Drive Bridge 1-Pass/2-Pass + 44.1/48 kHz + 16/24/32-bit Float controls), per-song `<Song>\<Song>_stems\` + `<Song>_Cleaned\` folder layout with Colab `Done\` original WAV auto-move, sequential final-mix versioning on reglue (`_v2_MASTER_MIX.wav`, `_v3_MASTER_MIX.wav`, …), persistent session `.log` files in `%LOCALAPPDATA%\HMS Studio Suite\logs\`, **Track 6** (5-Band RBJ Master Finishing EQ, Genre Tone Presets, Live Web Audio Preview, 1-Click Match Reference Slot A), the **Fast Re-Master Pre-EQ RAM Cache** (~3–5s re-masters), the Free-Tier Gemini 4 Studio Suite, Track 5 (HMS_Audio Colab Drive Bridge T4 GPU + Auto-Target LUFS defaulting to `-14.5 LUFS`), Track 4 (Unified Stem Engine, EP Batch Mastering, offline `audio-separator` fallback, canonical `:8765` server), Track 3, and A/B telemetry.
 
 ### Option B: Run From Source (Python 3.11+ on Windows)
 ```powershell
@@ -55,7 +55,7 @@ python .\fix_v1_4_html_and_rebuild.py
 winget install JRSoftware.InnoSetup
 python .\build_v1_4_windows_installer.py
 ```
-The portable bundle and installer are written under `dist\` and `installer_out\HMS_Studio_Suite_v2.0.2_Setup.exe`. If that exact installer already exists, the builder preserves a timestamped backup in `installer_out\backups` before replacing it. The build scripts use their own repository location, so they can be run from any checkout.
+The portable bundle and installer are written under `dist\` and `installer_out\HMS_Studio_Suite_v2.0.3_Setup.exe`. If that exact installer already exists, the builder preserves a timestamped backup in `installer_out\backups` before replacing it. The build scripts use their own repository location, so they can be run from any checkout.
 
 To watch logs from the portable build in PowerShell, run `& ".\dist\HMS_Studio_Suite\HMS_Studio_Suite.exe"` from the repository root. The current WebView2 UI also keeps its own in-app log console.
 
@@ -138,4 +138,4 @@ Suppose you exported `My_Song.wav` from Suno and want clean vocals, tighter low 
 - `test_track6_master_eq.py` & `test_v2_studio_ui_and_fast_remaster.py` — Automated integration tests for Track 6 Master EQ, Fast Re-Master RAM cache, v2/Classic routing, telemetry flattening, and per-bus stem scanning.
 - `DEV_LOG.md` & `UPDATE_STATUS_LOG.md` — Complete engineering notebook, VST3 C++ parameter tables, and live status ledger.
 
-The Classic Web-DAW HTML filename retains its historical `v1.4` suffix for packaging/runtime compatibility; the application and installer metadata are **2.0.2** (verified via automated unit tests, all module `--selftest` gates, `node --check` on both HTMLs, GitHub Actions CI + Windows Installer build, and live browser + `gemini-decision-2` QC verification on a cleaned multitrack test song).
+The Classic Web-DAW HTML filename retains its historical `v1.4` suffix for packaging/runtime compatibility; the application and installer metadata are **2.0.3** (verified via automated unit tests, all module `--selftest` gates, `node --check` on both HTMLs, GitHub Actions CI + Windows Installer build, and live browser + `gemini-decision-2` QC verification on a cleaned multitrack test song).

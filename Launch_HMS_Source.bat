@@ -1,6 +1,6 @@
 @echo off
 setlocal
-title HMS Unified Studio Suite v2.0.2 (Source Mode)
+title HMS Unified Studio Suite v2.0.3 (Source Mode)
 
 :: Resolve repo root (supports running from repo OR copied to Desktop/Start Menu)
 set "REPO_DIR=%~dp0"

@@ -1,7 +1,7 @@
 {
   "project": "HMS Stem Cleaner & HMS Unified Studio Suite",
   "owner": "Charles Pinkerton Sr. / 337 West Productions",
-  "version": "v2.0.2",
+  "version": "v2.0.3",
   "entries": [
     {
       "id": "FIX-141-01",
@@ -453,6 +453,25 @@
       "description": "v2.0.2 release: fixed Studio v2 stem split payload/endpoint, per-song <Song>/<Song>_stems + Colab Done WAV auto-move + nested <Song>_Cleaned layout, sequential reglue master versioning (_v2/_v3_MASTER_MIX.wav) without rewriting *_GLUED.wav, Studio v2 Colab 1-Pass/2-Pass/48kHz/32-bit Float controls, Classic UI post-clean sync + busy guard, persistent %LOCALAPPDATA% session .log files, and native Node 24 v7 GitHub Actions workflows",
       "status": "PUSHED",
       "updated_at": "2026-12-22 17:45",
+      "live_sync": {
+        "source": "OK",
+        "exe": "OK",
+        "git": "Synced"
+      }
+    },
+    {
+      "id": "REL-203-01",
+      "category": "RELEASE",
+      "modules": [
+        "hms_stem_cleaner_app.py",
+        "hms_web_daw_launcher.py",
+        "hms_studio_v2.html",
+        "337_west_hms_unified_studio_web_daw_v1.4.html",
+        "build_v1_4_windows_installer.py"
+      ],
+      "description": "v2.0.3 release: fixed Full Clean dry_run action/mode mapping in Chrome Mode & Studio v2, added reverb-safe resolve_gate_profile() with -60 dB (OFF) tail-preserve bypass and slider-tracking post-glue/rhythm gates, and switched Studio v2 Slot A/B & Telemetry to native bridge file picker with auto-pick scan",
+      "status": "PUSHED",
+      "updated_at": "2026-12-22 20:38",
       "live_sync": {
         "source": "OK",
         "exe": "OK",

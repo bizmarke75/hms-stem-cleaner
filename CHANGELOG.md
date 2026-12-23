@@ -1,5 +1,13 @@
 # Changelog — HMS Unified Studio Suite
 
+## [2.0.3] - 2026-12-22
+### Added
+- **Reverb-Safe Noise-Gate Profiles & `-60 dB (OFF)` Tail-Preserve Bypass (`hms_stem_cleaner_app.py`, `hms_studio_v2.html`, `337_west_hms_unified_studio_web_daw_v1.4.html`, `hms_web_daw_launcher.py`):** Added `resolve_gate_profile(vocal_gate_db)` and extended the Vocal Gate slider and recipe clamp down to `-60.0 dB` (`-60` to `-55 dB` bypasses pre-VST3 Vocal, post-glue Vocal, and Rhythm gates to preserve baked-in reverb tails; `-54.5` to `-42 dB` runs a single smooth `1.8:1 / 260 ms` pre-gate with post-glue gate bypassed; `> -42 dB` tracks the slider smoothly instead of using a hardcoded `-30.0 dB / 85 ms` tail gate).
+
+### Fixed
+- **Full Clean Triggering `dry_run` in Chrome Mode & Studio v2 (`hms_web_daw_launcher.py`, `hms_studio_v2.html`):** Mapped both `mode` and `action` (`live`, `live_clean`, `autotune`, `ai_autotune`, `glue_only`, `gemini_tune`, `rollback`, `dry_run`) in `run_clean()` and `execute_stem_cleanup()` and emitted both keys from `buildMixPayload()`.
+- **Studio v2 Slot A/B & Telemetry File Loading (`hms_studio_v2.html`):** Switched **Load Slot A** / **Load Slot B** on the A/B Deck to the native Windows bridge file picker (`/api/browse_file`) so full disk paths are always linked for **Tab 4 Telemetry** and **Match Reference (Slot A)**, added dedicated **Load Slot A / B** buttons + loaded-filename readouts inside the Telemetry card, and made **Scan Slot A / B** auto-prompt for a WAV when no disk path is linked.
+
 ## [2.0.2] - 2026-12-22
 ### Fixed
 - **Windows 8.3 Short-Path Normalization (`hms_stem_engine.py`):** Called `.resolve()` inside `resolve_raw_stems_subdir()` so destination paths match canonical long paths on Windows CI runners (`RUNNER~1` → `runneradmin`).
