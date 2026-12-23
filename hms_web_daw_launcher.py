@@ -553,7 +553,19 @@ class HMSWebDawBridge:
         try:
             if isinstance(payload, str):
                 payload = json.loads(payload)
-            mode = payload.get("mode", "dry_run")
+            payload = dict(payload or {})
+            action_map = {
+                "ai_autotune": "autotune",
+                "autotune": "autotune",
+                "dry_run": "dry_run",
+                "live_clean": "live",
+                "live": "live",
+                "glue_only": "glue_only",
+                "gemini_tune": "gemini_tune",
+                "rollback": "rollback",
+            }
+            raw_mode = str(payload.get("mode") or payload.get("action") or "dry_run").strip().lower()
+            mode = action_map.get(raw_mode, raw_mode)
             song_dir = str(payload.get("song_dir") or payload.get("source_dir") or ACTIVE_SONG_DIR or "").strip()
             if song_dir:
                 self.active_song_dir = _set_active_song_dir(song_dir)
@@ -570,7 +582,7 @@ class HMSWebDawBridge:
             if mode in ("dry_run", "live"):
                 summary = self.hms_app.execute_stem_cleanup(
                     source_dir=song_dir, dest_root=dest_root, dry_run=(mode == "dry_run"),
-                    move_source_files=bool(payload.get("move_files", False)), render_master=True,
+                    move_source_files=bool(payload.get("move_files", payload.get("move_source_files", False))), render_master=True,
                     vocal_gate_db=vocal_gate_db, bus_weights=bus_weights, vst_overrides=vst_overrides,
                     stem_overrides=stem_overrides,
                 )
@@ -1543,13 +1555,16 @@ def _hms_attach_v1_4_bridge_methods():
         payload = dict(payload or {})
         action_map = {
             "ai_autotune": "autotune",
+            "autotune": "autotune",
             "dry_run": "dry_run",
             "live_clean": "live",
+            "live": "live",
             "glue_only": "glue_only",
             "gemini_tune": "gemini_tune",
             "rollback": "rollback",
         }
-        payload["mode"] = action_map.get(payload.get("action", ""), payload.get("mode", "dry_run"))
+        raw_action = str(payload.get("action") or payload.get("mode") or "dry_run").strip().lower()
+        payload["mode"] = action_map.get(raw_action, raw_action)
         if hasattr(self, "run_clean"):
             return self.run_clean(payload)
         return {"status": "error", "error": "run_clean() not found on bridge."}
@@ -2784,6 +2799,18 @@ def run_selftest() -> bool:
             assert b.cancel_stem_split({}).get("status") == "ok"
             insp_dict = b.get_song_inspection({"song_dir": stem_dir})
             assert insp_dict.get("status") == "ok" and insp_dict.get("raw_stem_count", 0) >= 1, insp_dict
+
+            # Action/mode mapping verification (Chrome REST /api/clean sends action without mode)
+            empty_dir = stem_path / "empty_mode_check"
+            empty_dir.mkdir()
+            res_live_action = b.run_clean({"action": "live", "song_dir": str(empty_dir)})
+            assert res_live_action.get("status") == "ok" and res_live_action.get("mode") == "live", res_live_action
+            res_live_clean = b.run_clean({"action": "live_clean", "song_dir": str(empty_dir)})
+            assert res_live_clean.get("status") == "ok" and res_live_clean.get("mode") == "live", res_live_clean
+            res_exec_live = b.execute_stem_cleanup({"action": "live", "song_dir": str(empty_dir)})
+            assert res_exec_live.get("status") == "ok" and res_exec_live.get("mode") == "live", res_exec_live
+            res_glue_action = b.run_clean({"action": "glue_only", "song_dir": str(empty_dir)})
+            assert res_glue_action.get("status") == "ok" and res_glue_action.get("mode") == "glue_only", res_glue_action
 
             # Persistent session log verification in isolated temp directory
             iso_logs = stem_path / "session_logs"
