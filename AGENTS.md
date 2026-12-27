@@ -14,12 +14,16 @@ You are working on **HMS Unified Studio Suite** (`bizmarke75/hms-stem-cleaner`),
 
 ---
 
-## 2. Modular Python Standards
+## 2. Modular Python Standards & Debug-Friendly Commenting
 
 * **Single-Responsibility Functions:** Break logic into small, pure, testable functions. Never dump multi-step DSP, file I/O, and UI state into one monolithic function.
+* **Frequent, High-Signal Inline Commenting:** Comment often throughout every Python script so debugging and troubleshooting are fast and painless:
+  * Begin every module with a concise top-level docstring explaining its purpose, inputs/outputs, dependencies, and CLI flags.
+  * Separate major stages with clear section banners (e.g., `# === 1. CONFIG & PATHS ===`, `# === 2. DSP CORE ===`, `# === 3. CLI & SELFTEST ===`).
+  * Place plain-English inline `# WHY / WHAT` comments directly above non-obvious logic, branch conditions, DSP/math formulas, regex patterns, API payloads, retry/fallback paths, and file-system mutations so a reader can trace what each step does and why it exists.
 * **Explicit Type Hints & Docstrings:** Every public function must declare input/output types and a concise docstring explaining parameters, return values, and failure modes.
-* **Debuggable Logging:** Use Python's `logging` module with structured context (module name, function, file path, and exception traceback). Never swallow exceptions with bare `except:` blocks.
-* **No Silent Data Loss:** Validate file existence, non-zero byte size, and sample rate before processing any `.wav` or `.json` file.
+* **Traceable Step-by-Step Debug Logging:** Use Python's `logging` module with structured context (module name, function, target file path, key counts/settings, and full exception tracebacks via `logger.exception(...)`) at every major step start, fallback branch, and completion boundary. Never swallow exceptions with bare `except:` blocks.
+* **No Silent Data Loss:** Validate file existence, non-zero byte size, required keys, and sample rate up front with actionable error messages before processing any `.wav` or `.json` file.
 
 ---
 
